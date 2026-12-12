@@ -36,6 +36,10 @@ try {
   if ($plan.SeedLocalOnly -ne $false -or -not (& $server @params -LocalBuiltin).SeedLocalOnly) {
     throw 'Local-only seeding must be opt-in on first installation'
   }
+  $exampleDB = Join-Path $package 'geoip/ipip.ipdb'
+  New-Item -ItemType Directory -Path (Split-Path $exampleDB) | Out-Null
+  Set-Content -LiteralPath $exampleDB -Value 'package example'
+  if ((& $server @params).IPIPCopySource -ne $exampleDB) { throw 'Missing first-install IPIP seed' }
   Assert-Rejected { & $server @params -Listen '2001:db8::1:8080' } '*bracket IPv6*'
   Assert-Rejected { & $server @params -AgentListen ':65536' } '*between 1 and 65535*'
   Assert-Rejected { & $server @params -ConsoleTLS } '*cannot be used together*'
@@ -60,6 +64,16 @@ ai:
   enabled: false
 '@ | Set-Content -LiteralPath $config
   $before = (Get-FileHash $config).Hash
+  $localDB = Join-Path $env:ProgramData 'Honeynet/ipip.ipdb'
+  Set-Content -LiteralPath $localDB -Value 'managed database'
+  $localHash = (Get-FileHash $localDB).Hash
+  if ((& $server @params).IPIPCopySource) { throw 'Upgrade would overwrite the existing IPIP database' }
+  $replaceParams = $params.Clone()
+  $replaceParams.IPIPDBPath = $exampleDB
+  if ((& $server @replaceParams).IPIPCopySource -ne $exampleDB) { throw 'Explicit IPIP replacement ignored' }
+  $replaceParams.IPIPDBPath = Join-Path $package 'missing.ipdb'
+  Assert-Rejected { & $server @replaceParams } '*IPIP database does not exist*'
+  if ((Get-FileHash $localDB).Hash -ne $localHash) { throw 'IPIP validation modified the existing database' }
   $plan = & $server @params -Listen ':8000' -AgentListen ':8001'
   if ($plan.FirstInstall -or $plan.ConsoleProbeURL -ne 'https://[::1]:8444' -or $plan.AgentProbeURL -ne 'https://127.0.0.1:9443' -or $plan.PublicURL -ne 'https://console.test:8444' -or $plan.AgentPublicURL -ne 'https://agent.test:9443') {
     throw 'Upgrade probes must follow the preserved server.yaml'

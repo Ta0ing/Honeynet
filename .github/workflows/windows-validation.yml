@@ -31,7 +31,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Check Windows binaries, installers and a temporary loopback service
+      - name: Check Windows installers, signed Agent upgrade and business rollback
         shell: pwsh
         run: |
           try {

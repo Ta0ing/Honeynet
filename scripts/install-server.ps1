@@ -182,6 +182,7 @@ $webSource = Join-Path $packageRoot "web\dist"
 $templateSource = Join-Path $packageRoot "templates\web\services"
 $ruleSource = Join-Path $packageRoot "rules\builtin"
 $bundledIPIPDB = Join-Path $packageRoot "geoip\ipip.ipdb"
+$installedIPIPDB = Join-Path $configDir "ipip.ipdb"
 $seedLocalOnly = $LocalBuiltin.IsPresent
 if (Test-Path -LiteralPath $configPath -PathType Leaf) {
   # Upgrades preserve server.yaml, including non-default IPv4 and IPv6 ports.
@@ -200,8 +201,11 @@ $agentPort = $agentListenEndpoint.Port
 $consoleProbeHost = Get-HoneynetProbeHost $listenEndpoint.Host
 $agentProbeHost = Get-HoneynetProbeHost $agentListenEndpoint.Host
 
-if (-not $IPIPDBPath -and (Test-Path $bundledIPIPDB)) { $IPIPDBPath = $bundledIPIPDB }
-if ($IPIPDBPath -and -not (Test-Path $IPIPDBPath -PathType Leaf)) { throw "IPIP database does not exist: $IPIPDBPath" }
+# A bundled example may seed a missing database. Only an explicit option or
+# HONEYPOT_IPIP_DB_PATH may replace a database already managed by the user.
+if (-not $IPIPDBPath -and -not (Test-Path -LiteralPath $installedIPIPDB) -and
+    (Test-Path -LiteralPath $bundledIPIPDB -PathType Leaf)) { $IPIPDBPath = $bundledIPIPDB }
+if ($IPIPDBPath -and -not (Test-Path -LiteralPath $IPIPDBPath -PathType Leaf)) { throw "IPIP database does not exist: $IPIPDBPath" }
 foreach ($required in @($serverSource, (Join-Path $webSource "index.html"))) {
   if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Incomplete release package: missing $required" }
 }
@@ -240,6 +244,7 @@ if ($ValidateOnly) {
     AgentProbeURL = $agentProbeURL
     PublicURL = $PublicURL
     AgentPublicURL = $AgentPublicURL
+    IPIPCopySource = $IPIPDBPath
   }
 }
 
@@ -259,10 +264,9 @@ if ($newConfig) {
 if (-not $SkipBuiltinAgent) { Remove-HoneynetService "HoneynetAgent" }
 Remove-HoneynetService "HoneynetServer"
 New-Item -ItemType Directory -Force -Path (Join-Path $prefix "bin"), (Join-Path $prefix "web"), (Join-Path $prefix "downloads"), (Join-Path $prefix "templates\web"), (Join-Path $prefix "rules\builtin"), $configDir, $agentState, $pkiDir | Out-Null
-$installedIPIPDB = Join-Path $configDir "ipip.ipdb"
 if ($IPIPDBPath) {
-  $resolvedIPIPDB = (Resolve-Path $IPIPDBPath).Path
-  if ($resolvedIPIPDB -ne $installedIPIPDB) { Copy-Item -Force $resolvedIPIPDB $installedIPIPDB }
+  $resolvedIPIPDB = (Resolve-Path -LiteralPath $IPIPDBPath).Path
+  if ($resolvedIPIPDB -ne $installedIPIPDB) { Copy-Item -Force -LiteralPath $resolvedIPIPDB -Destination $installedIPIPDB }
 }
 Copy-Item -Force $serverSource (Join-Path $prefix "bin\honeynet-server.exe")
 Copy-Item -Recurse -Force $webSource (Join-Path $prefix "web")
