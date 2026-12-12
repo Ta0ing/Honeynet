@@ -41,6 +41,9 @@ func MigrateAndSeed(db *gorm.DB, cfg config.Config) error {
 		return err
 	}
 	if users == 0 {
+		if strings.TrimSpace(cfg.AdminPassword) == "" {
+			return errors.New("auth.admin_password or HONEYPOT_ADMIN_PASSWORD is required for initial setup")
+		}
 		hash, err := bcrypt.GenerateFromPassword([]byte(cfg.AdminPassword), 12)
 		if err != nil {
 			return err

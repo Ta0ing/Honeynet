@@ -24,7 +24,7 @@ func TestPresentAttackEventTargetAddressPriority(t *testing.T) {
 		node eventNodeView
 		want string
 	}{
-		{name: "public address", node: eventNodeView{Name: "杭州节点", IP: "192.168.16.2", PublicIP: "47.96.80.162"}, want: "47.96.80.162"},
+		{name: "public address", node: eventNodeView{Name: "示例节点", IP: "192.168.16.2", PublicIP: "203.0.113.40"}, want: "203.0.113.40"},
 		{name: "selected address", node: eventNodeView{Name: "内网节点", IP: "10.3.0.6"}, want: "10.3.0.6"},
 		{name: "observed address", node: eventNodeView{}, want: "172.18.0.4"},
 	}

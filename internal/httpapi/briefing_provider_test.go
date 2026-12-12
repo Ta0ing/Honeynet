@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -61,6 +62,8 @@ func TestLocalBriefingOnly(t *testing.T) {
 	t.Setenv("HONEYPOT_PI_LOCAL_MODEL", "local-briefing")
 	t.Setenv("HONEYPOT_PI_LOCAL_PORT", port)
 	t.Setenv("HONEYPOT_PI_LOCAL_KEY_FILE", file)
+	t.Setenv("HONEYPOT_DATABASE_DSN", "test")
+	t.Setenv("HONEYPOT_JWT_SECRET", rand.Text())
 	cfg, err := config.Load("")
 	if err != nil {
 		t.Fatal(err)

@@ -1,7 +1,7 @@
 #!/bin/sh
 
-honeynet_require_go_1265() {
-  command -v go >/dev/null 2>&1 || { echo "Go 1.26.5 or newer is required to build Honeynet release artifacts." >&2; return 1; }
+honeynet_require_release_go() {
+  command -v go >/dev/null 2>&1 || { echo "Go 1.26.12 or newer is required to build Honeynet release artifacts." >&2; return 1; }
   version=$(go env GOVERSION 2>/dev/null || true)
   case "$version" in
     go*) version=${version#go} ;;
@@ -17,8 +17,8 @@ honeynet_require_go_1265() {
   rest=${version#*.}
   minor=${rest%%.*}
   patch=${rest#*.}
-  if [ "$major" -lt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -lt 26 ]; } || { [ "$major" -eq 1 ] && [ "$minor" -eq 26 ] && [ "${patch:-0}" -lt 5 ]; }; then
-    echo "Go 1.26.5 or newer is required; found go$version." >&2
+  if [ "$major" -lt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -lt 26 ]; } || { [ "$major" -eq 1 ] && [ "$minor" -eq 26 ] && [ "${patch:-0}" -lt 12 ]; }; then
+    echo "Go 1.26.12 or newer is required; found go$version." >&2
     return 1
   fi
 }

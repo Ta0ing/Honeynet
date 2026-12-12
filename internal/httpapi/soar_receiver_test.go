@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -168,13 +169,13 @@ func (p *soarReceiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func TestSOARReceiverVector(t *testing.T) {
 	// Public interoperability vector computed independently with Python hmac.
-	const secret = "honeynet-public-test-vector-20261212"
-	const body = `{"version":1,"type":"honeynet.alert","id":"2ca49d87-098a-417f-afbc-5f1ea5729501","occurred_at":"2026-12-12T04:15:00Z","event_id":"18ee9c7e-15d1-496d-90da-db88282ef772","level":"high"}`
+	secret := strings.Repeat("0", 32)
+	const body = `{"version":1,"type":"honeynet.alert","id":"00000000-0000-4000-8000-000000000001","occurred_at":"2026-12-12T04:15:00Z","event_id":"18ee9c7e-15d1-496d-90da-db88282ef772","level":"high"}`
 	const stamp = 1797048900
 	h := make(http.Header)
 	h.Set("X-Honeynet-Timestamp", strconv.Itoa(stamp))
-	h.Set("Idempotency-Key", "2ca49d87-098a-417f-afbc-5f1ea5729501")
-	h.Set("X-Honeynet-Signature", "sha256=4e34520a5271d4fa370321b29e45c4806581bff175f43d27696d00afe4dd6a97")
+	h.Set("Idempotency-Key", "00000000-0000-4000-8000-000000000001")
+	h.Set("X-Honeynet-Signature", "sha256=7ca0bef82df03999bad320031f4d9f1f09f6dfdbaa12b5e6d95fea59555bce99")
 	if !verifySOAR(h, []byte(body), secret, stamp) || verifySOAR(h, []byte(body+"\n"), secret, stamp) ||
 		verifySOAR(h, []byte(body), secret, stamp+301) || verifySOAR(h, []byte(body), secret, stamp-301) {
 		t.Fatal("signature bytes or freshness mismatch")

@@ -83,9 +83,14 @@ def save_baseline(path, digest):
         f.write(digest + "\n")
 
 
-def validate(node, pots, pipeline, snapshot, version, baseline=None):
+def validate(node, pots, pipeline, snapshot, version, baseline=None, expect_decoy_model=False):
     require(node["status"] == "online" and node["version"] == version
             and node["health"]["state"] == "healthy", "node not healthy or wrong version")
+    if expect_decoy_model:
+        caps = node.get("capabilities") or []
+        require(isinstance(caps, list) and all(isinstance(c, str) for c in caps)
+                and [c for c in caps if c.startswith("decoy.model.")] == ["decoy.model.configured"],
+                "interaction model configuration unverified")
     require(node["pot_sync_status"] == "synced" and node["pot_revision"] > 0
             and node["pot_revision"] == node["pot_applied_revision"], "configuration pending")
     rules = pipeline["agent_rules"]
@@ -132,6 +137,8 @@ def main():
     parser.add_argument("--ca", default="/var/lib/honeynet/pki/ca.crt")
     parser.add_argument("--expect-local-pi", action="store_true",
                         help="verify an existing local-only Pi provider during an upgrade")
+    parser.add_argument("--expect-decoy-model", action="store_true",
+                        help="require an Agent configuration report without invoking a model")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--capture", type=Path, help="save pre-upgrade inventory digest to a new file")
     mode.add_argument("--baseline", type=Path, help="verify unchanged pre-upgrade inventory and settings")
@@ -176,7 +183,7 @@ def main():
         snapshot = get("operations/posture")["snapshot"]
         require(initial == service_ids(), "service restarted during verification")
         try:
-            observed = validate(node, pots, pipeline, snapshot, args.version, expected)
+            observed = validate(node, pots, pipeline, snapshot, args.version, expected, args.expect_decoy_model)
         except RuntimeError as exc:
             reason, first = str(exc), None
         else:

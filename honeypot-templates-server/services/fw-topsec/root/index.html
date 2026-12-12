@@ -1,91 +1,23 @@
-<!-- saved from url=(0022)https://211.147.134.1/ -->
-<html>
-
-<head>
-  <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
-
-
-
-  <meta name="Copyright" content="Topsec Network Security Technology Co.,Ltd">
-
-  <meta name="DESCRIPTION" content="Topsec web UI">
-
-  <meta http-equiv="Cache-Control" content="no-cache">
-
-  <title>TOPSEC TOS Web User Interface</title>
-  <script src="./TOPSEC TOS Web User Interface_files/exploerscss.js"></script>
-  <link rel="stylesheet" href="./TOPSEC TOS Web User Interface_files/mozilla.css" type="text/css">
-  <script src="./TOPSEC TOS Web User Interface_files/menu.js"></script>
-  <script language="javascript">
-
-    function loginCheck() {
-      if (theForm.username.value == "") {
-        alert("请输入管理员名");
-        theForm.username.focus();
-        return false;
-      }
-
-      else if (theForm.passwd.value == "") {
-        alert("请输入口令");
-        theForm.passwd.focus();
-        return false;
-      }
-
-      return true;
-
-    }
-
-  </script>
-
-</head>
-
-<body class="index">
-
-  <table width="768" border="0" cellspacing="0" cellpadding="0">
-
-    <tbody>
-      <tr>
-
-        <td height="225">&nbsp;</td>
-
-      </tr>
-
-      <tr>
-
-        <td>
-
-          <img src="./TOPSEC TOS Web User Interface_files/aaa.png">
-
-        </td>
-
-      </tr>
-
-      <tr>
-
-        <td align="right" class="TRBasic">
-
-          <form name="theForm" method="post" action="/login">
-
-            用户名：
-
-            <input class="text" type="text" name="username">
-
-            口令：
-
-            <input class="text" type="password" name="password">
-
-            <input type="submit" class="IndexPut" name="loginSubmitIpt" value="登录" onclick="return loginCheck()">
-
-          </form>
-
-        </td>
-
-      </tr>
-
-    </tbody>
-  </table>
-
-
-</body>
-
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Boundary services · Network operations</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
+header{background:#1657b2;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
+main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
+section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
+b{display:block;font:600 28px/1.5 system-ui;color:#1657b2}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
+span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+</style>
+<header>Network &nbsp; / &nbsp; Boundary services</header>
+<main>
+<small>Boundary services &nbsp; / &nbsp; Summary</small>
+<h1>Network operations</h1>
+<section><article>Sessions<b>186</b></article><article>Routes<b>9</b></article></section>
+<details open><summary>Service health</summary>
+<p><span>Available</span>Boundary services</p><p><span>Complete</span>Policy sync</p></details>
+<small>Last reporting interval · Read-only view</small>
+</main>
 </html>

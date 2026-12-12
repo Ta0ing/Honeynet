@@ -1,88 +1,23 @@
-
-<!DOCTYPE html>
-<html lang="zh-cn">
-	<head>
-		<meta charset="utf-8">
-		<title>OpenWrt - LuCI</title>
-		<meta name="viewport" content="initial-scale=1.0">
-		<link rel="stylesheet" href="/luci-static/bootstrap/cascade.css?v=git-20.319.49209-ab22243">
-		<link rel="stylesheet" media="only screen and (max-device-width: 854px)" href="/luci-static/bootstrap/mobile.css?v=git-20.319.49209-ab22243" type="text/css" />
-		<link rel="shortcut icon" href="/luci-static/bootstrap/favicon.ico">
-		<script src="/luci-static/resources/cbi.js?v=git-20.319.49209-ab22243"></script>
-		<script src="/luci-static/resources/xhr.js?v=git-20.319.49209-ab22243"></script>
-	</head>
-
-	<body class="lang_zh-cn">
-		<header>
-			<div class="fill">
-				<div class="container">
-					<a class="brand" href="#">OpenWrt</a>
-					
-					<div class="pull-right">
-						
-						<span id="xhr_poll_status" style="display:none" onclick="XHR.running() ? XHR.halt() : XHR.run()">
-							<span class="label success" id="xhr_poll_status_on">自动刷新 开</span>
-							<span class="label" id="xhr_poll_status_off" style="display:none">自动刷新 关</span>
-						</span>
-					</div>
-				</div>
-			</div>
-		</header>
-
-		<div id="maincontent" class="container"><noscript>
-				<div class="alert-message warning">
-					<h4>需要 JavaScript！</h4>
-					<p>必须开启浏览器的 JavaScript 支持，否则 LuCI 无法正常工作。</p>
-				</div>
-			</noscript>
-
-			
-
-
-
-<form method="post" action="/login"><div class="cbi-map">
-		<h2 name="content">需要授权</h2>
-		<div class="cbi-map-descr">
-			请输入用户名和密码。
-		</div>
-		<div class="cbi-section"><div class="cbi-section-node">
-			<div class="cbi-value">
-				<label class="cbi-value-title">用户名</label>
-				<div class="cbi-value-field">
-					<input class="cbi-input-text" type="text" name="username" value="root" />
-				</div>
-			</div>
-			<div class="cbi-value cbi-value-last">
-				<label class="cbi-value-title">密码</label>
-				<div class="cbi-value-field">
-					<input class="cbi-input-text" type="password" name="password" />
-				</div>
-			</div>
-		</div></div>
-	</div>
-
-	<div class="cbi-page-actions">
-		<input type="submit" value="登录" class="cbi-button cbi-button-apply" />
-		<input type="reset" value="复位" class="cbi-button cbi-button-reset" />
-	</div>
-</form>
-<script type="text/javascript">//<![CDATA[
-	var input = document.getElementsByName('luci_password')[0];
-	if (input)
-		input.focus();
-//]]></script>
-
-
-
-
-   <footer>
-     Powered by LuCI openwrt-18.06 branch (git-20.319.49209-ab22243) / OpenWrt 18.06.9 r8077-7cbbab7246
-    
-   </footer>
-   </div>
-  </div>
- </body>
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Access router · Access network</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
+header{background:#047d66;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
+main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
+section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
+b{display:block;font:600 28px/1.5 system-ui;color:#047d66}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
+span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+</style>
+<header>Routing &nbsp; / &nbsp; Access router</header>
+<main>
+<small>Access router &nbsp; / &nbsp; Summary</small>
+<h1>Access network</h1>
+<section><article>Connected<b>158</b></article><article>Interfaces<b>7</b></article></section>
+<details open><summary>Service health</summary>
+<p><span>Available</span>Access router</p><p><span>Complete</span>Link check</p></details>
+<small>Last reporting interval · Read-only view</small>
+</main>
 </html>
-
-
-

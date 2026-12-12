@@ -1,54 +1,23 @@
-<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd"><html xmlns="http://www.w3.org/1999/xhtml"><head>
-<title>智能办公系统</title>
-<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-<link rel="stylesheet" type="text/css" href="templates/2013_01/index.css">
-<link rel="shortcut icon" href="images/tongda.ico">
-
-<script type="text/javascript">
-function CheckForm()
-{
-   return true;
-}
-
-</script>
-</head>
-<body onload="javascript:document.form1.UNAME.focus();" scroll="auto">
-
-<form name="form1" method="post" action="/login" autocomplete="off" onsubmit="return CheckForm();">
-<div id="logo">
-   <div id="form">
-      <div class="left">
-         <div class="user">
-        <input type="text" class="text" name="username" maxlength="20" onmouseover="this.focus()" onfocus="this.select()" value></div>
-         <div class="pwd">
-           <input type="password" class="text" name="password" onmouseover="this.focus()" onfocus="this.select()" value>
-        </div>
-		       <div class="right">
-         <input type="submit" class="submit" title="登录" value>
-      </div>
-      </div>
-   </div>
-   </div>
-
-
-</form>
-<div align="center" class="msg">
-   <div></div>
-   <div></div>
-   <div></div>
-   <div><script language="JavaScript">
-var allEmements=document.getElementsByTagName("*");
-for(var i=0;i<allEmements.length;i++)
-{
-   if(allEmements[i].tagName && allEmements[i].tagName.toLowerCase()=="iframe")
-   {
-      document.write("<div align='center' style='color:red;'><br><br><h2>OA提示：不能登录OA</h2><br><br>您的电脑可能感染了病毒或木马程序，请联系OA软件开发商寻求解决办法或下载360安全卫士查杀。<br>病毒网址（请勿访问）：<b><u>"+allEmements[i].src+"</u></b></div>");
-      allEmements[i].src="";
-   }
-}
-
-//alert("紧急通知：今日10点停电");
-</script></div>
-</div>
-
-</body></html>
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Team workspace · Service desk</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
+header{background:#00786f;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
+main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
+section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
+b{display:block;font:600 28px/1.5 system-ui;color:#00786f}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
+span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+</style>
+<header>Office &nbsp; / &nbsp; Team workspace</header>
+<main>
+<small>Team workspace &nbsp; / &nbsp; Summary</small>
+<h1>Service desk</h1>
+<section><article>Open items<b>184</b></article><article>Workspaces<b>11</b></article></section>
+<details open><summary>Service health</summary>
+<p><span>Available</span>Team workspace</p><p><span>Complete</span>Directory sync</p></details>
+<small>Last reporting interval · Read-only view</small>
+</main>
+</html>

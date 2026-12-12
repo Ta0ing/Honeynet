@@ -132,11 +132,11 @@ type fileConfig struct {
 func Load(path string) (Config, error) {
 	cfg := Config{
 		Addr:              env("HONEYPOT_ADDR", ":8080"),
-		DatabaseDSN:       env("HONEYPOT_DATABASE_DSN", "honeynet:honeynet@tcp(127.0.0.1:3306)/honeynet?charset=utf8mb4&parseTime=True&loc=Local"),
-		JWTSecret:         env("HONEYPOT_JWT_SECRET", "dev-only-change-this-secret"),
+		DatabaseDSN:       os.Getenv("HONEYPOT_DATABASE_DSN"),
+		JWTSecret:         os.Getenv("HONEYPOT_JWT_SECRET"),
 		JWTExpires:        8 * time.Hour,
 		AdminUsername:     env("HONEYPOT_ADMIN_USERNAME", "admin"),
-		AdminPassword:     env("HONEYPOT_ADMIN_PASSWORD", "Honeynet@123"),
+		AdminPassword:     os.Getenv("HONEYPOT_ADMIN_PASSWORD"),
 		PublicURL:         strings.TrimRight(env("HONEYPOT_PUBLIC_URL", "http://localhost:8080"), "/"),
 		TLSEnabled:        envBool("HONEYPOT_TLS_ENABLED", false),
 		LEAcceptedTerms:   strings.TrimSpace(os.Getenv("HONEYPOT_LE_ACCEPT_TOS")),
@@ -208,8 +208,14 @@ func Load(path string) (Config, error) {
 	if cfg.TLSEnabled {
 		cfg.AgentTLSNames = appendTLSName(cfg.AgentTLSNames, cfg.PublicURL)
 	}
-	if cfg.Addr == "" || cfg.DatabaseDSN == "" || cfg.JWTSecret == "" || cfg.PublicURL == "" || cfg.AgentAddr == "" || cfg.AgentPublicURL == "" || cfg.PKIDir == "" {
-		return Config{}, errors.New("server, database, auth and agent listener settings are required")
+	if strings.TrimSpace(cfg.DatabaseDSN) == "" {
+		return Config{}, errors.New("database.dsn or HONEYPOT_DATABASE_DSN is required")
+	}
+	if strings.TrimSpace(cfg.JWTSecret) == "" {
+		return Config{}, errors.New("auth.jwt_secret or HONEYPOT_JWT_SECRET is required")
+	}
+	if cfg.Addr == "" || cfg.PublicURL == "" || cfg.AgentAddr == "" || cfg.AgentPublicURL == "" || cfg.PKIDir == "" {
+		return Config{}, errors.New("server and agent listener settings are required")
 	}
 	if err := validateListenAddress(cfg.Addr); err != nil {
 		return Config{}, fmt.Errorf("server.addr: %w", err)

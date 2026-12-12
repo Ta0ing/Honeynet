@@ -42,7 +42,10 @@ def check_package(work, kind, platform, arch):
 
     exe, ext = (".exe", ".ps1") if windows else ("", ".sh")
     binaries = {}
-    required = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+    required = ["LICENSE", "THIRD_PARTY_NOTICES.md", "SECURITY.md", "CHANGELOG.md", "README.md",
+                "docs/guide.md", "docs/reviews/2026-12-13-model.md", "docs/screenshots/overview.png"]
+    if not windows and kind != "server-only":
+        required += ["deploy/systemd/honeynet-decoy.service", "deploy/systemd/40-decoy-local.conf"]
     if kind != "agent":
         required += ["web/dist/index.html", "configs/server.example.yaml", "scripts/install-server" + ext,
                      "docs/reviews/2026-12-12-production-ops.md", "docs/reviews/2026-12-12-backup.md",
@@ -86,6 +89,15 @@ def check_package(work, kind, platform, arch):
         missing = (set(required) | set(binaries)) - members
         if missing:
             raise ValueError(f"{archive.name} incomplete: {sorted(missing)}")
+        page = f"{basename}/docs/reviews/2026-12-12-simulated-terminal.md"
+        with (package.open(page) if windows else package.extractfile(page)) as stream:
+            text = stream.read().decode("utf-8")
+            if "](../../internal/" in text or "github.com/Ta0ing/Honeynet/blob/master/internal/" not in text:
+                raise ValueError("Packaged documentation must link to the omitted source files")
+        if any(name.startswith(("output/", "geoip/", "data/", "backups/")) or
+               name.lower().endswith((".req", ".pem", ".key", ".db", ".ipdb", ".env", ".gguf", ".log", ".pcap"))
+               for name in members):
+            raise ValueError("Private data or generated evidence in package")
         if kind == "server-only" and any(name.startswith(("bin/honeynet-agent", "templates/", "downloads/")) for name in members):
             raise ValueError("Agent assets in a server-only build")
         if windows and package.testzip() is not None:

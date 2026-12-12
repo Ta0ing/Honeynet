@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -371,7 +372,7 @@ func (g *AgentGateway) handleHello(client *agentConnection, message AgentEnvelop
 	g.mu.Unlock()
 	updates := map[string]any{
 		"version": payload.Version, "os": payload.OS, "arch": payload.Arch,
-		"capabilities": normalizeCapabilities(payload.Capabilities),
+		"capabilities": reportedCapabilities(payload.Capabilities, false),
 	}
 	if g.db.Model(&store.Node{}).Where("id = ?", nodeID).Updates(updates).Error != nil {
 		return
@@ -418,6 +419,11 @@ func (g *AgentGateway) handleHeartbeat(client *agentConnection, message AgentEnv
 		g.mu.Lock()
 		client.canObserve = slices.Contains(payload.Capabilities, protocol.ObservationCapability)
 		g.mu.Unlock()
+	} else if strings.Contains(string(addressNode.Capabilities), "decoy.model.") {
+		var previous []string
+		if json.Unmarshal(addressNode.Capabilities, &previous) == nil {
+			updates["capabilities"] = reportedCapabilities(previous, false)
+		}
 	}
 	addressNode.ID, addressNode.Status, addressNode.LastHeartbeatAt = nodeID, status, &now
 	fresh, rulesVerified := g.recordObservation(g.db, client, addressNode, now, payload.observationPayload, verified, updates)

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/honeynet/honeynet/internal/agent/protocol"
 	"github.com/honeynet/honeynet/internal/store"
 	"gorm.io/datatypes"
 )
@@ -13,10 +14,32 @@ import (
 const maxNodeCapabilities = 128
 
 func normalizeCapabilities(values []string) datatypes.JSON {
-	seen := make(map[string]struct{}, len(values))
-	normalized := make([]string, 0, len(values))
+	return reportedCapabilities(values, true)
+}
+
+// Model configuration describes one heartbeat. Never reuse it from an older
+// session or assume a positive state when a report contradicts itself.
+func reportedCapabilities(values []string, heartbeat bool) datatypes.JSON {
+	seen := make(map[string]struct{}, min(len(values), maxNodeCapabilities))
+	normalized := make([]string, 0, min(len(values), maxNodeCapabilities))
+	model := ""
 	for _, value := range values {
 		value = strings.TrimSpace(strings.ToLower(value))
+		if strings.HasPrefix(value, "decoy.model.") {
+			switch value {
+			case protocol.DecoyModelConfigured, protocol.DecoyModelUnconfigured, protocol.DecoyModelInvalid:
+				if model != "" && model != value {
+					heartbeat = false
+				}
+				model = value
+			default:
+				heartbeat = false
+			}
+			continue
+		}
+		if len(normalized) == maxNodeCapabilities {
+			continue
+		}
 		if value == "" || len(value) > 128 || !validCapability(value) {
 			continue
 		}
@@ -25,9 +48,9 @@ func normalizeCapabilities(values []string) datatypes.JSON {
 		}
 		seen[value] = struct{}{}
 		normalized = append(normalized, value)
-		if len(normalized) == maxNodeCapabilities {
-			break
-		}
+	}
+	if heartbeat && model != "" && len(normalized) < maxNodeCapabilities {
+		normalized = append(normalized, model)
 	}
 	sort.Strings(normalized)
 	raw, _ := json.Marshal(normalized)

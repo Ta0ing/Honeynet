@@ -1,36 +1,23 @@
-<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
-<html xmlns="http://www.w3.org/1999/xhtml">
-
-<head>
-	<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1" />
-	<title>IIS Windows</title>
-	<link rel="icon" href="data:image/ico;base64,aWNv">
-	<style type="text/css">
-		body {
-			color: #000000;
-			background-color: #0072C6;
-			margin: 0;
-		}
-
-		#container {
-			margin-left: auto;
-			margin-right: auto;
-			text-align: center;
-		}
-
-		a img {
-			border: none;
-		}
-	</style>
-</head>
-
-<body>
-	<div id="container">
-		<a href="http://go.microsoft.com/fwlink/?linkid=66138&amp;clcid=0x409">
-			<img src="iis.png" alt="IIS" width="960"height="600" />
-		</a>
-	</div>
-
-</body>
-
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Site runtime · Application status</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
+header{background:#4b4b89;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
+main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
+section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
+b{display:block;font:600 28px/1.5 system-ui;color:#4b4b89}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
+span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+</style>
+<header>Platform &nbsp; / &nbsp; Site runtime</header>
+<main>
+<small>Site runtime &nbsp; / &nbsp; Summary</small>
+<h1>Application status</h1>
+<section><article>Requests<b>17,982</b></article><article>Workers<b>5</b></article></section>
+<details open><summary>Service health</summary>
+<p><span>Available</span>Site runtime</p><p><span>Complete</span>Runtime check</p></details>
+<small>Last reporting interval · Read-only view</small>
+</main>
 </html>

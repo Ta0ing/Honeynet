@@ -28,6 +28,8 @@ func TestLocalEnrollment(t *testing.T) {
 
 func TestLoadYAMLAndEnvironmentOverride(t *testing.T) {
 	clearEnvironment(t)
+	t.Setenv("HONEYPOT_DATABASE_DSN", "")
+	t.Setenv("HONEYPOT_JWT_SECRET", "")
 	path := filepath.Join(t.TempDir(), "server.yaml")
 	data := []byte(`
 server:
@@ -203,6 +205,8 @@ func TestDefaultNodeCertificateLifetimeExceedsOneYear(t *testing.T) {
 
 func TestLoadSupportsIPv6ListenersAndPublicURLs(t *testing.T) {
 	clearEnvironment(t)
+	t.Setenv("HONEYPOT_DATABASE_DSN", "")
+	t.Setenv("HONEYPOT_JWT_SECRET", "")
 	path := filepath.Join(t.TempDir(), "server.yaml")
 	data := []byte(`
 server:
@@ -443,5 +447,28 @@ func clearEnvironment(t *testing.T) {
 		"HONEYPOT_REDACT_SENSITIVE_EVENTS",
 	} {
 		t.Setenv(key, "")
+	}
+	t.Setenv("HONEYPOT_DATABASE_DSN", "test")
+	t.Setenv("HONEYPOT_JWT_SECRET", rand.Text())
+}
+
+func TestServerHasNoSharedCredentials(t *testing.T) {
+	clearEnvironment(t)
+	t.Setenv("HONEYPOT_DATABASE_DSN", "")
+	if _, err := Load(""); err == nil {
+		t.Fatal("no DSN supplied")
+	}
+	t.Setenv("HONEYPOT_DATABASE_DSN", "test")
+	t.Setenv("HONEYPOT_JWT_SECRET", "")
+	if _, err := Load(""); err == nil {
+		t.Fatal("no JWT secret supplied")
+	}
+	t.Setenv("HONEYPOT_JWT_SECRET", rand.Text())
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AdminPassword != "" || cfg.BuiltinAgentToken != "" {
+		t.Fatal("development defaults contain shared credentials")
 	}
 }

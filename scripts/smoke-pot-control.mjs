@@ -2,7 +2,8 @@ import net from 'node:net';
 
 const base = (process.env.HONEYPOT_PUBLIC_URL || 'http://127.0.0.1:8080').replace(/\/$/, '');
 const username = process.env.HONEYPOT_ADMIN_USERNAME || 'admin';
-const password = process.env.HONEYPOT_ADMIN_PASSWORD || 'Honeynet@123';
+const password = process.env.HONEYPOT_ADMIN_PASSWORD;
+if (!password) throw new Error('Set HONEYPOT_ADMIN_PASSWORD for this test run.');
 const nodeID = process.env.HONEYPOT_SMOKE_NODE_ID || '00000000-0000-4000-8000-000000000001';
 let headers;
 let potID;

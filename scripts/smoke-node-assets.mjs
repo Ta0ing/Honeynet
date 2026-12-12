@@ -17,11 +17,21 @@ try {
     };
   });
   const target = { id: 'edge-201', name: '西区办公网', ip: '192.0.2.201', status: 'online', os: 'windows',
-    capabilities: ['pot.http', 'web.ai_defense', 'control.pot_receipt'], pot_revision: 5, pot_applied_revision: 5, pot_sync_status: 'synced' };
+    capabilities: ['pot.http', 'pot.https', 'web.ai_defense', 'web.ai_interaction', 'web.ai_chat', 'control.pot_receipt', 'decoy.model.configured'],
+    pot_revision: 5, pot_applied_revision: 5, pot_sync_status: 'synced' };
   const local = { ...target, id: '00000000-0000-4000-8000-000000000001', name: '本机', ip: '127.0.0.1', os: 'linux' };
-  const other = { ...target, id: 'edge-20', name: '研发网', ip: '192.0.2.20', os: 'linux', capabilities: [], pot_applied_revision: 4, pot_sync_status: 'pending' };
+  const other = { ...target, id: 'edge-20', name: '研发网', ip: '192.0.2.20', os: 'linux', capabilities: undefined, pot_applied_revision: 4, pot_sync_status: 'pending' };
   const empty = { ...target, id: 'edge-202', name: '新节点', ip: '192.0.2.202' };
-  const nodes = [local, other, ...Array.from({ length: 198 }, (_, i) => ({ ...target, id: 'node-' + i, name: '节点 ' + i, ip: '198.51.100.' + i })), target, empty];
+  const terminal = ['pot.ssh', 'pot.telnet', 'terminal.ai_interaction'];
+  const terminalNodes = [
+    { name: '仓储网', capabilities: [...terminal, 'decoy.model.unconfigured'] },
+    { name: '门店网', status: 'offline', capabilities: [...terminal, 'decoy.model.invalid'] },
+    { name: '旧版节点', capabilities: terminal },
+    { name: '冲突节点', capabilities: [...terminal, 'decoy.model.configured', 'decoy.model.invalid'] },
+  ];
+  const nodes = [local, other, ...Array.from({ length: 198 }, (_, i) => ({
+    ...target, id: 'node-' + i, name: '节点 ' + i, ip: '198.51.100.' + i, ...terminalNodes[i],
+  })), target, empty];
   const asset = (kind, node, index) => ({
     id: node.id + '-' + index, node_id: node.id, node, name: (kind === 'pots' ? '站点 ' : '文档 ') + index,
     status: 'enabled', actual_status: kind === 'pots' ? 'running' : 'monitoring',
@@ -46,7 +56,12 @@ try {
     if (path === 'platform/branding') data = { system_name: 'Honeynet' };
     if (path === 'nodes') data = paged(nodes.filter(node =>
       (!node_id || node.id === node_id) && (!q || node.name.includes(q) || node.ip.includes(q))));
-    if (path === 'pot-services') data = paged([{ name: 'HTTP', code: 'http', protocol: 'tcp', default_port: 80 }]);
+    if (path === 'pot-services') data = paged([
+      { name: 'HTTP', code: 'http', protocol: 'tcp', default_port: 80 },
+      { name: 'HTTPS', code: 'https', protocol: 'tcp', default_port: 443 },
+      { name: 'SSH', code: 'ssh', protocol: 'tcp', default_port: 22 },
+      { name: 'Telnet', code: 'telnet', protocol: 'tcp', default_port: 23 },
+    ]);
     if (path === 'pots' || path === 'decoys') {
       const all = [asset(path, other, 999), ...Array.from({ length: count }, (_, i) => asset(path, target, i + 1))];
       if (path === 'pots') {
@@ -70,9 +85,11 @@ try {
   const list = page.locator('.node-asset-list');
   const modal = page.locator('.arco-modal:visible');
   const checkSelected = name => modal.locator('.arco-select-view-value').filter({ hasText: name }).waitFor({ state: 'attached' });
-  const selectService = async () => {
+  const selectService = async (name = 'HTTP · TCP/80') => {
     await modal.locator('.arco-form-item').filter({ hasText: '蜜罐服务' }).locator('.arco-select-view').click();
-    await page.locator('.arco-select-option').filter({ hasText: 'HTTP · TCP/80' }).click();
+    const option = page.locator('.arco-select-option:visible').filter({ hasText: name });
+    await option.click();
+    await option.waitFor({ state: 'hidden' });
     assert.equal(await modal.getByRole('switch').getAttribute('aria-checked'), 'false');
   };
   const inspect = (kind, id = target.id, extra = '') => page.goto(base + '/' + kind + '?focus_node=' + encodeURIComponent(id) + extra);
@@ -181,6 +198,38 @@ try {
   await text('站点 999').waitFor();
   assert.deepEqual(params(), {});
 
+  // The model report is read-only and belongs to the selected node, even when the list is focused elsewhere.
+  const modelHint = modal.getByRole('status').filter({ hasText: '蜜罐专用模型' });
+  await list.getByRole('button', { name: '编辑', exact: true }).first().click();
+  await modal.getByText(/节点尚未上报能力/).waitFor();
+  assert.match(await modelHint.innerText(), /配置未知/);
+  assert.ok(await modal.getByRole('switch').isDisabled());
+  await inspect('pots');
+  await button('创建蜜罐').click();
+  await checkSelected(target.name);
+  assert.equal(await modelHint.count(), 0);
+  await selectService('HTTPS · TCP/443');
+  assert.match(await modelHint.innerText(), /节点最近上报.*已配置，可用性未核实/);
+  await modal.getByRole('switch', { name: 'AI 防御' }).click();
+  await modal.getByRole('switch', { name: '动态业务交互' }).click();
+  assert.equal(await modal.getByRole('switch', { name: '业务对话' }).getAttribute('aria-checked'), 'false');
+  assert.equal(await modelHint.count(), 1);
+  for (const [name, service, expected] of [
+    ['仓储网', 'SSH · TCP/22', /未配置.*将使用本地模拟/],
+    ['门店网', 'Telnet · TCP/23', /上次上报.*配置无效.*将使用本地模拟/],
+    ['旧版节点', 'SSH · TCP/22', /配置未知/],
+    ['冲突节点', 'SSH · TCP/22', /配置未知/],
+  ]) {
+    await modal.locator('.arco-form-item').filter({ hasText: '所属节点' }).locator('.arco-select-view').click();
+    await page.locator('.arco-select-option:visible').filter({ hasText: name }).click();
+    await checkSelected(name);
+    assert.equal(await modelHint.count(), 0);
+    await selectService(service);
+    assert.match(await modelHint.innerText(), expected);
+    assert.ok(await modal.getByRole('switch', { name: '模拟终端' }).isEnabled());
+  }
+  assert.deepEqual(writes, []);
+
   // A manually selected search result outside the first 200 must survive closing and searching again.
   for (const [kind, label] of entries) {
     await inspect(kind, other.id);
@@ -212,14 +261,14 @@ try {
   await button('创建蜜罐').click();
   await checkSelected(target.name);
   await selectService();
-  await page.locator('.arco-select-option:visible').waitFor({ state: 'hidden' });
+  assert.match(await modelHint.innerText(), /已配置，可用性未核实/);
   await page.screenshot({ path: out + '/pots-create.png' });
   await modal.getByPlaceholder('例如：办公网邮件入口').fill('测试站点');
   await modal.getByRole('button', { name: '创建并启动' }).click();
   await modal.waitFor({ state: 'hidden' });
   assert.equal(writes.length, 1);
   assert.equal(writes[0].body.node_id, target.id);
-  assert.equal(writes[0].body.config.ai_defense, false);
+  assert.deepEqual(writes[0].body.config, { bind: '0.0.0.0', ai_defense: false, ai_interaction: false, ai_chat: false });
   await inspect('decoys');
   await button('创建蜜饵').click();
   await checkSelected(target.name);
@@ -274,7 +323,7 @@ try {
   }
   assert.equal(writes.length, 2);
   assert.deepEqual(errors, []);
-  console.log('PASS: exact inventory, status and unsettled filters, history, pagination, last-page shrink, retry, empty and missing nodes, remote node search, deep links, operator prefill, default-off AI, port suggestions, mobile viewer.');
+  console.log('PASS: exact inventory, status and unsettled filters, history, pagination, last-page shrink, retry, empty and missing nodes, remote node search, deep links, operator prefill, read-only model reports, default-off AI, port suggestions, mobile viewer.');
 } finally {
   await browser.close();
 }

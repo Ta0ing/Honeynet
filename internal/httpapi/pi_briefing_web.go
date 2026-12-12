@@ -1,9 +1,41 @@
 package httpapi
 
 import (
+	"encoding/json"
+	"slices"
+
+	"github.com/honeynet/honeynet/internal/agent/protocol"
 	"github.com/honeynet/honeynet/internal/analytics"
 	"github.com/honeynet/honeynet/internal/store"
 )
+
+func (n *nodePosture) readPiCapabilities(raw []byte) {
+	// nodeView sets ObservedAt only for the current session. A fresh
+	// heartbeat can report model configuration before a deployment receipt.
+	if n.Health.ObservedAt == nil || n.Health.Reason == "stale_heartbeat" {
+		return
+	}
+	var caps []string
+	if json.Unmarshal(raw, &caps) != nil {
+		return
+	}
+	if n.Coverage == "confirmed" {
+		n.webDefense = slices.Contains(caps, protocol.AIDefenseCapability)
+		n.webInteraction = slices.Contains(caps, protocol.AIInteractionCapability)
+		n.webChat = slices.Contains(caps, protocol.AIChatCapability)
+		n.aiTerminal = slices.Contains(caps, protocol.AITerminalCapability)
+	}
+	for _, c := range caps {
+		switch c {
+		case protocol.DecoyModelConfigured, protocol.DecoyModelUnconfigured, protocol.DecoyModelInvalid:
+			if n.decoyModel != "" && n.decoyModel != c {
+				n.decoyModel = ""
+				return
+			}
+			n.decoyModel = c
+		}
+	}
+}
 
 // Select strict boolean flags alongside the bind in the existing listener
 // scan. Never load the full pot config, including template text or credentials.
@@ -37,11 +69,33 @@ func (d *piDeployment) observe(verified bool) {
 	}
 }
 
+// One count per opted-in instance. Chat shares its Web instance.
+type piModelConfig struct {
+	Configured   int `json:"configured"`
+	Unconfigured int `json:"unconfigured"`
+	Invalid      int `json:"invalid"`
+	Unverified   int `json:"unverified"`
+}
+
+func (c *piModelConfig) observe(state string) {
+	switch state {
+	case protocol.DecoyModelConfigured:
+		c.Configured++
+	case protocol.DecoyModelUnconfigured:
+		c.Unconfigured++
+	case protocol.DecoyModelInvalid:
+		c.Invalid++
+	default:
+		c.Unverified++
+	}
+}
+
 type piInteractionCoverage struct {
-	Web      piDeployment                   `json:"web"`
-	Chat     piDeployment                   `json:"chat"`
-	Terminal piDeployment                   `json:"terminal"`
-	Activity *analytics.InteractionActivity `json:"activity,omitempty"`
+	Web         piDeployment                   `json:"web"`
+	Chat        piDeployment                   `json:"chat"`
+	Terminal    piDeployment                   `json:"terminal"`
+	ModelConfig piModelConfig                  `json:"model_config"`
+	Activity    *analytics.InteractionActivity `json:"activity,omitempty"`
 
 	running int
 	defense piDeployment
@@ -62,6 +116,7 @@ func (w *piInteractionCoverage) observe(node *nodePosture, target piInteractionT
 			return ""
 		}
 		w.Terminal.observe(verified && node.aiTerminal)
+		w.ModelConfig.observe(node.decoyModel)
 		return key
 	}
 	if !store.IsWebPotService(target.service) {
@@ -79,6 +134,7 @@ func (w *piInteractionCoverage) observe(node *nodePosture, target piInteractionT
 	}
 	applied := verified && node.webDefense && node.webInteraction
 	w.Web.observe(applied)
+	w.ModelConfig.observe(node.decoyModel)
 	if target.chat {
 		w.Chat.observe(applied && node.webChat)
 		key += "/chat"

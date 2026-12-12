@@ -229,3 +229,31 @@ func TestPiInteractionOptInFlagsAndIndependentCapabilities(t *testing.T) {
 		}
 	}
 }
+
+func TestPiModelConfigCountsInstancesWithCurrentHeartbeat(t *testing.T) {
+	h, beat := operationsFixture(t)
+	caps := beat["capabilities"].([]string)
+	check := func(v nodeView, want piModelConfig) {
+		t.Helper()
+		node := nodePosture{ID: h.nodeID, Health: v.Health}
+		node.readPiCapabilities(v.Capabilities)
+		var review piInteractionCoverage
+		review.observe(&node, piInteractionTarget{id: "web", service: "http", defense: true, interaction: true, chat: true}, false)
+		review.observe(&node, piInteractionTarget{id: "terminal", service: "ssh", terminal: true}, false)
+		review.observe(&node, piInteractionTarget{id: "defense", service: "http", defense: true}, false)
+		if review.ModelConfig != want {
+			t.Fatalf("got %+v for %s, want %+v", review.ModelConfig, v.Health.Reason, want)
+		}
+	}
+	unknown := piModelConfig{Unverified: 2}
+	beat["capabilities"] = append(caps, protocol.DecoyModelConfigured, protocol.DecoyModelInvalid)
+	h.receive("heartbeat", beat)
+	check(h.checkHealth("healthy", "ok"), unknown)
+	beat["capabilities"] = append(caps, protocol.DecoyModelConfigured)
+	h.receive("heartbeat", beat)
+	current := h.checkHealth("healthy", "ok")
+	check(current, piModelConfig{Configured: 2})
+	check(h.api.agents.nodeView(current.Node, *current.Health.ExpiresAt), unknown)
+	h.api.agents.connectionClosed(h.client)
+	check(h.api.agents.nodeView(current.Node, *current.Health.ObservedAt), unknown)
+}

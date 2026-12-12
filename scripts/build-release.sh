@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-VERSION=${1:-0.28.0-dev}
+VERSION=${1:-0.28.1-dev}
 TARGET_OS=${2:-linux}
 TARGET_ARCH=${3:-amd64}
 PACKAGE_MODE=${4:-full}
@@ -64,15 +64,7 @@ cp "$ROOT/configs/server.example.yaml" "$STAGE/configs/"
 cp "$ROOT/configs/analytics.example.yaml" "$STAGE/configs/"
 cp -R "$ROOT/migrations/clickhouse/." "$STAGE/migrations/clickhouse/"
 cp -R "$ROOT/cve-rules-decrypted/Yara/." "$STAGE/rules/builtin/"
-cp "$ROOT/README.md" "$STAGE/"
-mkdir -p "$STAGE/docs/reviews"
-cp "$ROOT"/docs/reviews/*.md "$STAGE/docs/reviews/"
-cp "$ROOT/LICENSE" "$STAGE/"
-cp "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGE/"
-if [ -f "$ROOT/data/ipip.ipdb" ]; then
-  mkdir -p "$STAGE/geoip"
-  cp "$ROOT/data/ipip.ipdb" "$STAGE/geoip/ipip.ipdb"
-fi
+copy_release_docs "$STAGE"
 
 if [ "$TARGET_OS" = linux ]; then
   mkdir -p "$STAGE/deploy/systemd" "$STAGE/deploy/clickhouse/init" "$STAGE/scripts/lib"
@@ -96,7 +88,8 @@ if [ "$TARGET_OS" = linux ]; then
     chmod 0755 "$STAGE/scripts/$clickhouse_script"
   done
   if [ "$PACKAGE_MODE" = full ]; then
-    cp "$ROOT/deploy/systemd/honeynet-agent.service" "$STAGE/deploy/systemd/"
+    cp "$ROOT/deploy/systemd/honeynet-agent.service" "$ROOT/deploy/systemd/honeynet-decoy.service" \
+      "$ROOT/deploy/systemd/40-decoy-local.conf" "$STAGE/deploy/systemd/"
   fi
   chmod 0755 "$STAGE/scripts/install-server.sh"
 else

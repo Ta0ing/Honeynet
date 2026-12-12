@@ -13,6 +13,11 @@ const (
 	AIInteractionCapability = "web.ai_interaction"
 	AIChatCapability        = "web.ai_chat"
 	AITerminalCapability    = "terminal.ai_interaction"
+
+	// Exactly one configuration state, never an endpoint or a liveness claim.
+	DecoyModelConfigured   = "decoy.model.configured"
+	DecoyModelUnconfigured = "decoy.model.unconfigured"
+	DecoyModelInvalid      = "decoy.model.invalid"
 )
 
 // ValidateInteraction checks dependencies at both ends of the control plane.

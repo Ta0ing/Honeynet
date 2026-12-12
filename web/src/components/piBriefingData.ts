@@ -15,9 +15,10 @@ export const interactionKinds = {
 export type InteractionKind = keyof typeof interactionKinds;
 export const interactionKeys = Object.keys(interactionKinds) as InteractionKind[];
 type Deployment = { configured: number; applied: number };
+type ModelConfig = { configured: number; unconfigured: number; invalid: number; unverified: number };
 type Counts = { model: number; fallback: number; unconfigured: number; local: number; unknown: number };
 type Activity = Record<InteractionKind, Counts> & { probes?: { observed: number; limited: number; unknown: number } };
-export type InteractionReview = Record<InteractionKind, Deployment> & { activity?: Activity };
+export type InteractionReview = Record<InteractionKind, Deployment> & { model_config?: ModelConfig; activity?: Activity };
 
 export function interactionPath(kind: InteractionKind | 'probes', observedAt: string) {
   const to = new Date(observedAt);
@@ -30,6 +31,12 @@ export function interactionPath(kind: InteractionKind | 'probes', observedAt: st
 
 const isCount = (n: number) => Number.isSafeInteger(n) && n >= 0;
 function validInteractions(review: InteractionReview) {
+  const m = review?.model_config;
+  if (m !== undefined) {
+    if (!m || ![m.configured, m.unconfigured, m.invalid, m.unverified].every(isCount)) return false;
+    const total = m.configured + m.unconfigured + m.invalid + m.unverified;
+    if (!isCount(total) || total !== review.web?.configured + review.terminal?.configured) return false;
+  }
   const p = review?.activity?.probes;
   if (p !== undefined && (!p || ![p.observed, p.limited, p.unknown].every(isCount))) return false;
   return interactionKeys.every(key => {

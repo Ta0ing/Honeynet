@@ -1,5 +1,5 @@
-VERSION ?= 0.28.0-dev
-export GOTOOLCHAIN ?= go1.26.5
+VERSION ?= 0.28.1-dev
+export GOTOOLCHAIN ?= go1.26.12
 TARGET_OS ?= linux
 TARGET_ARCH ?= amd64
 export VERSION TARGET_OS TARGET_ARCH

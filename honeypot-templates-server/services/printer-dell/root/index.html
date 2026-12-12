@@ -1,18 +1,23 @@
-<html>
-<head>
-<title>
-</title>
-</head>
-
-<frameset cols="220,*" border="0">
-<frame src="frameleft.htm" name="TopFrame" title="main" frameborder="0" scrolling="auto">
-<frameset rows="32,*" border="0">
-<frame src="framelogo.htm" name="TopLogo" title="logo" frameborder="0" scrolling="no" noresize>
-<frameset rows="140,*" border="0">
-<frame src="frametop.htm" name="LeftFrame" title="header" frameborder="0" scrolling="no" noresize>
-<frame src="status/status.htm" name="RightFrame" title="contents" frameborder="0">
-</frameset>
-</frameset>
-</frameset>
-
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Print queue · Equipment overview</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
+header{background:#7f5a28;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
+main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
+section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
+b{display:block;font:600 28px/1.5 system-ui;color:#7f5a28}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
+span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+</style>
+<header>Operations &nbsp; / &nbsp; Print queue</header>
+<main>
+<small>Print queue &nbsp; / &nbsp; Summary</small>
+<h1>Equipment overview</h1>
+<section><article>Readings<b>40</b></article><article>Alerts<b>0</b></article></section>
+<details open><summary>Service health</summary>
+<p><span>Available</span>Print queue</p><p><span>Complete</span>Last sample</p></details>
+<small>Last reporting interval · Read-only view</small>
+</main>
 </html>

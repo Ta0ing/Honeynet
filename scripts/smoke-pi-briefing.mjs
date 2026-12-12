@@ -322,9 +322,17 @@ try {
   await open('operator', '/dashboard', true);
   const review = drawer.locator('.pi-interactions');
   await review.getByText(/事件统计暂不可用/).waitFor();
+  assert.equal(await review.getByText(/蜜罐专用模型/).count(), 0); // Older server.
+  const modelConfig = { configured: 1, unconfigured: 1, invalid: 1, unverified: 0 };
+  interactions.model_config = { ...modelConfig, unverified: 1 }; // Chat cannot count twice.
+  await button('刷新本地统计').click();
+  await drawer.getByText(/无法读取本地统计/).waitFor();
+  assert.equal(await review.count(), 0);
+  interactions.model_config = modelConfig;
   interactions.activity = { web: counts, chat: counts, terminal: counts };
   await button('刷新本地统计').click();
   await review.getByText(/没有交互事件/).waitFor();
+  await review.getByText(/蜜罐专用模型（节点心跳，按实例）已配置 1 · 未配置 1 · 配置无效 1 · 未核实 0/).waitFor();
   interactions.activity.terminal = { ...counts, local: 5 };
   await button('刷新本地统计').click();
   await review.getByText(/未观测到模型响应/).waitFor();
@@ -334,12 +342,14 @@ try {
   assert.equal(await review.count(), 0);
 
   status.pi_enabled = true;
+  interactions.model_config = { ...modelConfig, unconfigured: 0, unverified: 1 };
   interactions.activity.chat = { ...counts, model: 3, fallback: 2, unconfigured: 1, unknown: 1, path: '//example.invalid' };
   interactions.activity.probes = { observed: 9, limited: 2, unknown: 1, path: '//example.invalid' };
   await open('operator', '/dashboard', true);
   requests.length = 0;
   await button('开始研判').click();
   await drawer.getByText('Pi 模型排序').waitFor();
+  await review.getByText(/已配置 1 · 未配置 0 · 配置无效 1 · 未核实 1/).waitFor();
   await review.getByText(/其中 1 条因未配置模型而回退/).waitFor();
   const rows = name => review.getByRole('table', { name }).locator('tbody tr').evaluateAll(
     list => list.map(row => Array.from(row.cells, cell => cell.textContent.trim())));

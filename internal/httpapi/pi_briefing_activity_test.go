@@ -208,9 +208,18 @@ func TestPiInteractionReview(t *testing.T) {
 	h.api.analytics = reader
 	private := func(body string) {
 		t.Helper()
-		for _, secret := range []string{h.potID, h.nodeID, "private-", "ai_chat", "ai_terminal", "ai_defense", "interaction_id", testPiSecret} {
+		for _, secret := range []string{h.potID, h.nodeID, "private-", "ai_chat", "ai_terminal", "ai_defense", "interaction_id", "decoy.model.", testPiSecret} {
 			if strings.Contains(body, secret) {
 				t.Errorf("private data %q disclosed", secret)
+			}
+		}
+	}
+	withoutReview := func(body string) {
+		t.Helper()
+		private(body)
+		for _, key := range []string{"activity", "fallback", "probes", "model_config", "蜜罐专用模型"} {
+			if strings.Contains(body, key) {
+				t.Errorf("local interaction data %q disclosed outside the report", key)
 			}
 		}
 	}
@@ -236,6 +245,9 @@ func TestPiInteractionReview(t *testing.T) {
 		t.Helper()
 		post(followupPath, fmt.Sprintf(`{"topic":"interaction","run_id":%q}`, id), code, result)
 	}
+	caps := []string{protocol.ObservationCapability, protocol.PotReceiptCapability, "pot.http", protocol.AIDefenseCapability, protocol.AIInteractionCapability}
+	beat["capabilities"] = append(caps, protocol.AIChatCapability, protocol.DecoyModelConfigured)
+	h.receive("heartbeat", beat)
 	off := snapshot()
 	if off.Interactions != nil || reader.calls != 0 {
 		t.Fatal("default-off deployment generated a review or queried events")
@@ -243,23 +255,24 @@ func TestPiInteractionReview(t *testing.T) {
 	follow(off.RunID, 410, nil)
 	follow("", 400, nil)
 
-	caps := []string{protocol.ObservationCapability, protocol.PotReceiptCapability, "pot.http", protocol.AIDefenseCapability, protocol.AIInteractionCapability}
-	beat["capabilities"] = append(caps, protocol.AIChatCapability)
-	h.receive("heartbeat", beat)
 	h.request("PUT", "/pots/"+h.potID, `{"config":{"title":"private-title","ai_defense":true,"ai_interaction":true,"ai_chat":true}}`, 200)
 	_, receipt := h.latest()
 	h.receive("result", receipt)
-	if w := snapshot().Interactions; w == nil || w.Chat != (piDeployment{Configured: 1}) || w.Web.Applied != 0 {
-		t.Fatal("stale heartbeat counted as applied")
+	if w := snapshot().Interactions; w == nil || w.Chat != (piDeployment{Configured: 1}) || w.Web.Applied != 0 ||
+		w.ModelConfig != (piModelConfig{Configured: 1}) {
+		t.Fatalf("model configuration and deployment receipt conflated: %+v", w)
 	}
 	beat["pot_revision"], beat["pot_ref_id"], beat["capabilities"] = receipt.Revision, receipt.RefID, caps
 	h.receive("heartbeat", beat)
 	if w := snapshot().Interactions; w.Web.Applied != 1 || w.Chat.Applied != 0 || w.Activity.Chat.Model != 2 ||
+		w.ModelConfig != (piModelConfig{Unverified: 1}) ||
 		w.Activity.Probes != (analytics.ProbeCounts{Observed: 2, Limited: 1, Unknown: 2}) {
 		t.Fatalf("missing independent chat capability %+v", w)
 	}
 	reader.fail = true
-	if w := snapshot().Interactions; w == nil || w.Activity != nil || w.Web.Applied != 1 {
+	beat["capabilities"] = append(caps, protocol.DecoyModelInvalid)
+	h.receive("heartbeat", beat)
+	if w := snapshot().Interactions; w == nil || w.Activity != nil || w.Web.Applied != 1 || w.ModelConfig != (piModelConfig{Invalid: 1}) {
 		t.Fatalf("outage looked like no events or lost deployment %+v", w)
 	}
 	reader.fail = false
@@ -273,8 +286,8 @@ func TestPiInteractionReview(t *testing.T) {
 		t.Fatal("delivery loaded interaction evidence")
 	}
 	model := localPiModel(t, h.api, func(n int, body string) string {
-		private(body)
-		if strings.Contains(body, "交互") || strings.Contains(body, "activity") || strings.Contains(body, "fallback") || strings.Contains(body, "probes") {
+		withoutReview(body)
+		if strings.Contains(body, "交互") {
 			t.Error("interaction data reached model")
 		}
 		if n == 1 {
@@ -287,13 +300,14 @@ func TestPiInteractionReview(t *testing.T) {
 	follow(plan.RunID, 410, nil)
 	run := pi + "runs/" + plan.RunID + "/"
 	var proof piReceipt
-	operationsRequest(t, router, "GET", run+"evidence/coverage", "", 200, &proof)
+	withoutReview(operationsRequest(t, router, "GET", run+"evidence/coverage", "", 200, &proof))
 	body, _ := json.Marshal(map[string]any{"evidence": []piReceipt{proof}})
-	beat["capabilities"] = append(caps, protocol.AIChatCapability)
+	beat["capabilities"] = append(caps, protocol.AIChatCapability, protocol.DecoyModelUnconfigured)
 	h.receive("heartbeat", beat)
 	var result report
 	post(run+"summary", string(body), 200, &result)
-	if w := result.Interactions; w.Chat.Applied != 0 || w.Activity.Chat.Model != 4 || w.Activity.Probes.Observed != 4 {
+	if w := result.Interactions; w.Chat.Applied != 0 || w.Activity.Chat.Model != 4 || w.Activity.Probes.Observed != 4 ||
+		w.ModelConfig != (piModelConfig{Invalid: 1}) {
 		t.Fatal("frozen result replaced by a newer sample")
 	}
 	user.ID = store.NewBase().ID
@@ -329,10 +343,7 @@ func TestPiInteractionReview(t *testing.T) {
 	var logs []store.AuditLog
 	must(h.db.Find(&logs).Error)
 	for _, log := range logs {
-		private(string(log.Detail))
-		if strings.Contains(string(log.Detail), "fallback") || strings.Contains(string(log.Detail), "activity") || strings.Contains(string(log.Detail), "probes") {
-			t.Fatal("event counts leaked to audit")
-		}
+		withoutReview(string(log.Detail))
 	}
 	if model.Load() != 2 || reader.calls != 6 {
 		t.Fatalf("unexpected model calls %d or analytical reads %d", model.Load(), reader.calls)
@@ -348,7 +359,7 @@ func TestPiTerminalLocalReviewWithoutInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	caps := []string{protocol.PotReceiptCapability, protocol.ObservationCapability, "pot.http", "pot.ssh"}
-	beat["capabilities"] = append(caps, protocol.AITerminalCapability)
+	beat["capabilities"] = append(caps, protocol.AITerminalCapability, protocol.DecoyModelUnconfigured)
 	h.receive("heartbeat", beat)
 	h.request("POST", "/pots", fmt.Sprintf(`{"node_id":%q,"service_code":"ssh","name":"private-ssh","port":8222,"desired_status":"running","config":{"ai_terminal":true}}`, h.nodeID), 201)
 	cmd, receipt := h.latest()
@@ -366,6 +377,7 @@ func TestPiTerminalLocalReviewWithoutInventory(t *testing.T) {
 	}
 	body := operationsRequest(t, router, "POST", "/operations/pi/snapshot", `{"objective":"shift"}`, 200, &report)
 	if w := report.Interactions; w == nil || w.Terminal != (piDeployment{Configured: 1, Applied: 1}) ||
+		w.ModelConfig != (piModelConfig{Unconfigured: 1}) ||
 		w.Activity == nil || *w.Activity != (analytics.InteractionActivity{}) || strings.Contains(body, "private-") || strings.Contains(body, `"probes"`) {
 		t.Fatalf("missing local terminal review: %s", body)
 	}

@@ -26,6 +26,17 @@ class FirstBoot(unittest.TestCase):
     def test_ready(self):
         self.assertEqual(self.verify().year, 2026)
 
+    def test_optional_interaction_model(self):
+        def verify(caps):
+            return check["validate"](dict(self.node, capabilities=caps), self.pots, self.pipeline,
+                                     self.snapshot, "test", expect_decoy_model=True)
+        configured = "decoy.model.configured"
+        self.assertEqual(verify(["pot.http", configured]).year, 2026)
+        for invalid in [None, [], configured, ["decoy.model.unconfigured"],
+                        [configured, "decoy.model.invalid"], [configured, None]]:
+            with self.assertRaisesRegex(RuntimeError, "unverified"):
+                verify(invalid)
+
     def test_independent_pi_settings(self):
         verify = check["verify_model_settings"]
         off = dict(enabled=False, send_raw_packet=False, pi_enabled=False)

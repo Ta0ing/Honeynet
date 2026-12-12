@@ -18,6 +18,19 @@ const supportsStatusPage = (code: string) => code === 'http' || code === 'https'
 const supportsTerminal = (code: string) => code === 'ssh' || code === 'telnet';
 const interactionsOff = { ai_defense: false, ai_interaction: false, ai_chat: false, ai_terminal: false };
 
+const modelReports = {
+  'decoy.model.configured': '已配置，可用性未核实。',
+  'decoy.model.unconfigured': '未配置，启用交互后将使用本地模拟。',
+  'decoy.model.invalid': '配置无效，启用交互后将使用本地模拟。',
+};
+
+function decoyModelHint(capabilities: ReadonlySet<string>, status?: string) {
+  const reports = Object.entries(modelReports).filter(([key]) => capabilities.has(key));
+  if (reports.length !== 1) return '蜜罐专用模型配置未知，节点未上报明确状态。';
+  const source = status === 'online' || status === 'degraded' ? '节点最近上报' : '仅显示节点上次上报';
+  return `${source} · 蜜罐专用模型${reports[0][1]}`;
+}
+
 function interactionMode(row: any) {
   const config = row.config;
   if (config?.ai_terminal === true) return '模拟终端';
@@ -288,6 +301,8 @@ export default function Pots() {
           <Form.Item label="监听端口" field="port" rules={[{ required: true }]} extra={selectedNodeID === BUILTIN_NODE_ID && localConsole && webTemplateServices.has(selectedService) ? '本机节点会优先使用 20000–20099 空闲端口，启动后可从列表直接打开页面。' : undefined}><InputNumber min={1} max={65535} style={{ width: '100%' }} /></Form.Item>
         </div>
         <Form.Item label="监听地址 / 地址族" field="bind" initialValue="0.0.0.0" rules={[{ required: true }, { validator: (value, callback) => { const text = String(value || '').trim(); if (text === '0.0.0.0' || text === '::' || /^\d{1,3}(\.\d{1,3}){3}$/.test(text) || text.includes(':')) callback(); else callback('请输入有效 IPv4 或 IPv6 地址'); } }]} extra="可填写节点的指定 IP。0.0.0.0 监听全部 IPv4，:: 在双栈系统通常也接受 IPv4。"><Select allowCreate showSearch options={[{ label: '全部 IPv4 · 0.0.0.0', value: '0.0.0.0' }, { label: 'IPv6 / 双栈 · ::', value: '::' }]} /></Form.Item>
+        {(supportsStatusPage(selectedService) || supportsTerminal(selectedService)) &&
+          <p className="pot-service-hint" role="status">{decoyModelHint(supportedCapabilities, selectedNode?.status)}</p>}
         {isBrowserService(selectedService) && option('ai_defense', 'web.ai_defense', 'AI 防御',
           '默认关闭。30 秒内第 3 次命中起，仅限制本实例同来源的同类请求。')}
         {supportsStatusPage(selectedService) && defenseEnabled && option('ai_interaction', 'web.ai_interaction', '动态业务交互',

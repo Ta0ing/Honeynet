@@ -10,11 +10,14 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/honeynet/honeynet/internal/agent/protocol"
 )
 
 // Only these finite synthetic values cross the model boundary. Never pass a
@@ -51,15 +54,17 @@ var (
 		"History shows the previous three intervals.",
 	}
 	// A process-wide cap prevents multiple listeners from flooding one model.
-	decoySlots = make(chan struct{}, 2)
-	decoyURL   = regexp.MustCompile(`^http://(127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})/v1/chat/completions$`)
-	decoyName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
+	decoySlots  = make(chan struct{}, 2)
+	compactSlot = make(chan struct{}, 1)
+	decoyURL    = regexp.MustCompile(`^http://(127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})/v1/chat/completions$`)
+	decoyName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
 )
 
 const (
 	maxDecoyResponse       = 16 << 10
 	maxDecoyCallsPerMinute = 30
 	statusModelTurns       = 12
+	decoySocket            = "/run/honeynet-decoy/model.sock"
 )
 
 // The first turn establishes a queue state. Subsequent samples must stay
@@ -94,6 +99,7 @@ func (p statusPrompt) options() sampleOptions {
 
 type decoyModel struct {
 	url, name, key string
+	socket         string
 	disabled       string
 	client         *http.Client
 	mu             sync.Mutex
@@ -101,13 +107,31 @@ type decoyModel struct {
 	calls          int
 }
 
-func localDecoyModel(listenPort int) *decoyModel {
+// DecoyModelCapability reports configuration only. Heartbeats must not wake
+// the model, send a prompt, or disclose the endpoint, alias or credentials.
+func DecoyModelCapability() string {
+	switch readDecoyConfig(0).disabled {
+	case "":
+		return protocol.DecoyModelConfigured
+	case "unconfigured":
+		return protocol.DecoyModelUnconfigured
+	default:
+		return protocol.DecoyModelInvalid
+	}
+}
+
+func readDecoyConfig(listenPort int) *decoyModel {
 	m := &decoyModel{
 		url: os.Getenv("HONEYPOT_DECOY_MODEL_URL"), name: os.Getenv("HONEYPOT_DECOY_MODEL"),
 		key: os.Getenv("HONEYPOT_DECOY_MODEL_KEY"),
 	}
 	if m.url == "" && m.name == "" && m.key == "" {
 		return &decoyModel{disabled: "unconfigured"}
+	}
+	if runtime.GOOS == "linux" && m.url == "unix://"+decoySocket && m.name == "hn-reports" && m.key == "" {
+		// A fixed, private endpoint. Never dial a caller-supplied socket.
+		m.socket, m.url = decoySocket, "http://localhost/v1/completions"
+		return m
 	}
 	match := decoyURL.FindStringSubmatch(m.url)
 	if match == nil || !decoyName.MatchString(m.name) || len(m.key) > 4096 ||
@@ -117,16 +141,34 @@ func localDecoyModel(listenPort int) *decoyModel {
 	if port, err := strconv.ParseUint(match[2], 10, 16); err != nil || int(port) == listenPort {
 		return &decoyModel{disabled: "invalid_config"}
 	}
-	m.client = &http.Client{
+	return m
+}
+
+func localDecoyModel(listenPort int) *decoyModel {
+	m := readDecoyConfig(listenPort)
+	if m.disabled == "" {
+		m.client = decoyClient(m.socket)
+	}
+	return m
+}
+
+func decoyClient(socket string) *http.Client {
+	dialer := &net.Dialer{Timeout: 300 * time.Millisecond}
+	dial := dialer.DialContext
+	if socket != "" {
+		dial = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "unix", socket)
+		}
+	}
+	return &http.Client{
 		Timeout: 2 * time.Second,
 		Transport: &http.Transport{
 			Proxy: nil, DisableKeepAlives: true, DisableCompression: true,
-			DialContext:            (&net.Dialer{Timeout: 300 * time.Millisecond}).DialContext,
+			DialContext:            dial,
 			MaxResponseHeaderBytes: 8 << 10,
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return m
 }
 
 func (m *decoyModel) allow() bool {
@@ -180,16 +222,26 @@ func (m *decoyModel) generate(ctx context.Context, prompt statusPrompt, turn int
 	if m.disabled != "" {
 		return statusAnswer{}, m.disabled
 	}
+	slots := decoySlots
+	if m.socket != "" {
+		slots = compactSlot
+	}
 	select {
-	case decoySlots <- struct{}{}:
-		defer func() { <-decoySlots }()
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
 	default:
 		return statusAnswer{}, "busy"
 	}
 	if turn > statusModelTurns || !m.allow() {
 		return statusAnswer{}, "budget"
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.url, bytes.NewReader(decoyRequest(m.name, prompt)))
+	var body []byte
+	if m.socket != "" {
+		body = compactRequest(prompt)
+	} else {
+		body = decoyRequest(m.name, prompt)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.url, bytes.NewReader(body))
 	if err != nil {
 		return statusAnswer{}, "invalid_config"
 	}
@@ -209,7 +261,11 @@ func (m *decoyModel) generate(ctx context.Context, prompt statusPrompt, turn int
 	if err != nil {
 		return statusAnswer{}, modelFailure(err)
 	}
-	if sample, ok := parseDecoyResponse(raw, prompt.options()); ok {
+	if m.socket != "" {
+		if sample, ok := parseCompactResponse(raw, prompt); ok {
+			return sample, "ok"
+		}
+	} else if sample, ok := parseDecoyResponse(raw, prompt.options()); ok {
 		return sample, "ok"
 	}
 	return statusAnswer{}, "invalid_response"

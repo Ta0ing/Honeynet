@@ -1,129 +1,23 @@
-<!DOCTYPE html
-  PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
-<html xmlns="http://www.w3.org/1999/xhtml">
-
-<head>
-  <title>Coremail邮件系统</title>
-
-  <link href="../common/index_cm40/login.css" rel="stylesheet" type="text/css" charset="iso-8859-1">
-  <link rel="icon" href="data:image/ico;base64,aWNv">
-
-
-
-
-
-
-
-
-  <script type="text/javascript" src="../common/assets/83306/jquery/jquery-1.8.2.min.js" charset="iso-8859-1"></script>
-
-
-
-
-  <script type="text/javascript" src="../common/assets/login/login.js" charset="iso-8859-1"></script>
-  <script type="text/javascript">
-    var markme_msg = "请按 Ctrl+D 收藏本页";
-  </script>
-
-
-</head>
-
-<body>
-  <div class="Head">
-    <div class="Links">
-
-      <span id="homepage"><a class="MTLinks">设为首页</a> |</span>
-
-      <a href="javascript:bookmarkMe()">收藏本页</a> |
-
-      <a href="javascript:setCookie(&#x27;locale&#x27;,&#x27;en_US&#x27;); window.location = location;">English</a> |
-
-      <a target="_blank" href="../help/index_zh_CN.jsp/index.html">帮助</a>
-    </div>
-  </div>
-
-  <div class="Main">
-    <div class="MainL">
-      <div class="LContent"></div>
-      <div class="LB"></div>
-    </div>
-    <div class="MainR">
-      <h3 class="Header">电子邮箱登录</h3>
-      <div class="Error">
-        <div class="NoteError"></div>
-      </div>
-      <form id="loginForm" method="post" action="/login" onsubmit="return loginSubmit(this, event);">
-        <table class="loginTable">
-          <tfoot>
-            <tr>
-              <td></td>
-              <td colspan="2">
-                <button name="action:login" type="submit" class="Button">
-                  登录
-                </button>
-
-
-                <a href="../forgetpwd.jsp/index.html" onclick="recoverPwd(this);">
-                  忘记密码？
-                </a>
-
-              </td>
-            </tr>
-          </tfoot>
-          <tr>
-            <th>用户名</th>
-            <td><input type="text" id="uid" name="username" class="input" value></td>
-            <td>
-
-
-              <input type="hidden" name="nodetect" value="false">
-            </td>
-          </tr>
-
-          <tr>
-            <th>密　码</th>
-            <td><input type="password" name="password" class="input" autocomplete="off" value></td>
-            <td>&nbsp;</td>
-          </tr>
-          <input type="hidden" name="locale" value="zh_CN">
-          <tr>
-            <th></th>
-            <td colspan="2">
-              <div>
-                <label>
-                  <input type="checkbox" id="saveUsername" checked>
-                  记住用户名
-                </label>
-              </div>
-            </td>
-          </tr>
-        </table>
-      </form>
-
-
-    </div>
-
-    <div class="footer">
-      <div class="link">
-        <a href="http://www.coremail.cn/" target="_blank">邮件系统</a>
-        <a href="http://www.coremail.cn/" target="_blank">邮件服务器</a>
-        <a href="http://www.corpease.net/" target="_blank">企业邮箱</a>
-        <a href="http://www.icoremail.cn/" target="_blank">企业邮箱</a>
-      </div>
-      <div class="footerBg">
-        <div class="copyright">
-          <a href="http://www.coremail.cn" target="_blank">Coremail. &copy; Copyright 2000 - 2016 Mailtech.</a>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <script type="text/javascript">
-    init("uid");
-  </script>
-
-
-
-</body>
-
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mail center · Mail delivery</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
+header{background:#435c9e;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
+main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
+section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
+b{display:block;font:600 28px/1.5 system-ui;color:#435c9e}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
+span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+</style>
+<header>Messaging &nbsp; / &nbsp; Mail center</header>
+<main>
+<small>Mail center &nbsp; / &nbsp; Summary</small>
+<h1>Mail delivery</h1>
+<section><article>Delivered<b>91</b></article><article>Queued<b>6</b></article></section>
+<details open><summary>Service health</summary>
+<p><span>Available</span>Mail center</p><p><span>Complete</span>Mailbox sync</p></details>
+<small>Last reporting interval · Read-only view</small>
+</main>
 </html>

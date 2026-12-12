@@ -17,8 +17,8 @@ prepare_release() {
   esac
   [ "${#VERSION}" -le 64 ] || { echo "Release versions cannot exceed 64 characters." >&2; return 2; }
   cd "$ROOT"
-  export GOTOOLCHAIN=${GOTOOLCHAIN:-go1.26.5} COPYFILE_DISABLE=1
-  honeynet_require_go_1265
+  export GOTOOLCHAIN=${GOTOOLCHAIN:-go1.26.12} COPYFILE_DISABLE=1
+  honeynet_require_release_go
   require_command python3
   python3 -c 'import sys
 if sys.version_info < (3, 8):
@@ -38,12 +38,17 @@ build_binary() {
 }
 
 copy_templates() {
-  [ -f "$ROOT/honeypot-templates-server/services/config.json" ] || {
-    echo "Missing honeypot-templates-server/services/config.json" >&2; return 1
-  }
-  mkdir -p "$1"
-  cp -R "$ROOT/honeypot-templates-server/services" "$1/"
+  python3 -I -B "$SCRIPT_DIR/lib/public-assets.py" templates "$1"
   cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$1/"
+}
+
+copy_release_docs() {
+  python3 -I -B "$SCRIPT_DIR/lib/public-assets.py" screenshots "$1"
+  cp "$ROOT/README.md" "$ROOT/SECURITY.md" "$ROOT/CHANGELOG.md" "$1/"
+  cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$1/"
+  cp "$ROOT/docs/guide.md" "$1/docs/"
+  mkdir -p "$1/docs/reviews"
+  cp "$ROOT"/docs/reviews/2026-12-12-*.md "$ROOT/docs/reviews/2026-12-13-model.md" "$1/docs/reviews/"
 }
 
 build_downloads() {
@@ -62,6 +67,7 @@ build_downloads() {
 }
 
 publish_release() {
+  python3 -I -B "$SCRIPT_DIR/lib/public-assets.py" docs "$WORK/$NAME" --version "$VERSION"
   case "$TARGET_OS" in
     windows) archive=$NAME.zip ;;
     linux) archive=$NAME.tar.gz ;;

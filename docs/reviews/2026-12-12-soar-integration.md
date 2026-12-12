@@ -34,18 +34,18 @@ SOAR conflict_https=[201 409 204]
 
 按[通道设置与字段约定](2026-12-12-soar.md)准备可受信的 HTTPS 接收地址、双方一致的 32 至 512 字节随机密钥和同步的时钟。仅管理员可配置或测试通道，启用后还需在目标规则上明确绑定。接收方应先用 `honeynet.test` 验证连通与签名，再核对合成告警的保存和重复回执。
 
-以下为公开离线样例，密钥固定为 `honeynet-public-test-vector-20261212`，只用于复算。将接收时钟固定到 `1797048900` 秒，正文是下方最后一行的 183 个 UTF-8 字节，末尾无换行。真实接收端应拒绝已过期的样例。
+以下为公开离线样例，用 32 个 ASCII 字符 `0` 作为示例输入，只用于复算。将接收时钟固定到 `1797048900` 秒，正文是下方最后一行的 183 个 UTF-8 字节，末尾无换行。真实接收端应拒绝已过期的样例。
 
 ```http
 POST /hooks/alerts HTTP/1.1
 Host: soar.example.invalid
 Content-Type: application/json
 Content-Length: 183
-Idempotency-Key: 2ca49d87-098a-417f-afbc-5f1ea5729501
+Idempotency-Key: 00000000-0000-4000-8000-000000000001
 X-Honeynet-Timestamp: 1797048900
-X-Honeynet-Signature: sha256=4e34520a5271d4fa370321b29e45c4806581bff175f43d27696d00afe4dd6a97
+X-Honeynet-Signature: sha256=7ca0bef82df03999bad320031f4d9f1f09f6dfdbaa12b5e6d95fea59555bce99
 
-{"version":1,"type":"honeynet.alert","id":"2ca49d87-098a-417f-afbc-5f1ea5729501","occurred_at":"2026-12-12T04:15:00Z","event_id":"18ee9c7e-15d1-496d-90da-db88282ef772","level":"high"}
+{"version":1,"type":"honeynet.alert","id":"00000000-0000-4000-8000-000000000001","occurred_at":"2026-12-12T04:15:00Z","event_id":"18ee9c7e-15d1-496d-90da-db88282ef772","level":"high"}
 ```
 
 1. 限制正文大小，检查时间戳、幂等键和签名头各出现一次。验收接收器上限为 4096 字节，时钟容差为前后 300 秒。

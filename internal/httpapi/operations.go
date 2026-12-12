@@ -68,6 +68,7 @@ type nodePosture struct {
 
 	// Pi coverage only, never in the public posture.
 	webDefense, webInteraction, webChat, aiTerminal bool
+	decoyModel                                      string
 }
 
 type potCounts struct {
@@ -189,15 +190,12 @@ func (a *API) readOperations(tx *gorm.DB, includeInteractions bool) (operationsS
 		case p.Desired > 0 && p.Mismatched == 0 && (v.Health.State == "healthy" || v.Health.State == "degraded"):
 			s.Coverage.Confirmed++
 			item.Coverage = "confirmed"
-			if includeInteractions {
-				_, item.webDefense = nodeSupportsCapability(node, protocol.AIDefenseCapability)
-				_, item.webInteraction = nodeSupportsCapability(node, protocol.AIInteractionCapability)
-				_, item.webChat = nodeSupportsCapability(node, protocol.AIChatCapability)
-				_, item.aiTerminal = nodeSupportsCapability(node, protocol.AITerminalCapability)
-			}
 		default:
 			s.Coverage.Unverified++
 			item.Coverage = "unverified"
+		}
+		if includeInteractions && p.Desired > 0 {
+			item.readPiCapabilities(node.Capabilities)
 		}
 		if d := v.Delivery; d == nil {
 			s.Delivery.Unknown++

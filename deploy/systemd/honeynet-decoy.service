@@ -1,0 +1,46 @@
+[Unit]
+Description=Honeynet private interaction model
+After=local-fs.target
+ConditionFileIsExecutable=/opt/honeynet-pi/llama-server
+ConditionPathExists=/opt/honeynet-decoy/model.gguf
+StartLimitIntervalSec=15min
+StartLimitBurst=3
+
+[Service]
+Type=simple
+DynamicUser=yes
+RuntimeDirectory=honeynet-decoy
+RuntimeDirectoryMode=0700
+UMask=0077
+Environment=LD_LIBRARY_PATH=/opt/honeynet-pi
+ExecStart=/opt/honeynet-pi/llama-server --offline --host /run/honeynet-decoy/model.sock \
+    --model /opt/honeynet-decoy/model.gguf --alias hn-reports \
+    --ctx-size 512 --parallel 1 --threads 1 --threads-batch 1 --predict 6 \
+    --no-repack --no-warmup --no-agent --no-ui-mcp-proxy --no-webui --no-slots \
+    --sleep-idle-seconds 60 --log-disable
+Restart=on-failure
+RestartSec=20
+TimeoutStopSec=10
+Nice=14
+CPUQuota=95%
+MemoryMax=680M
+MemorySwapMax=0
+TasksMax=40
+LimitCORE=0
+OOMScoreAdjust=750
+RestrictAddressFamilies=AF_UNIX
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+InaccessiblePaths=-/etc/honeynet -/var/lib/honeynet -/var/lib/honeynet-agent -/opt/honeynet-pi/model.gguf
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

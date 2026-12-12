@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-VERSION=${1:-0.28.0-dev}
+VERSION=${1:-0.28.1-dev}
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$SCRIPT_DIR/lib/release.sh"
 prepare_release "${2:-downloads}"

@@ -1,95 +1,23 @@
-<!DOCTYPE html>
-<head>
-    <title>浙江大远智慧制药工程技术有限公司-FE协作办公平台  6.0</title>
-    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
-    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
-    <link type="text/css" rel="stylesheet" href="static/css/loginstyle.css" id='set_skin_style'>
-    <script type="text/javascript" src="static/js/jquery-1.8.3.min.js"></script>
-    <script type="text/javascript">
-    	$(function(){
-    		if (window.screen) {
-    			window.moveTo(0, 0);
-    			window.resizeTo(window.screen.availWidth, window.screen.availHeight);
-    			$('#div_lock_screen_hidden').height(window.screen.availHeight);
-    			$('#div_lock_screen_hidden').width(window.screen.availWidth);
-    		}
-    		if ($('#userN').val() != '') {
-    			$('#passWs').focus();		
-    		} else {
-    			$('#userN').focus();
-    		}
-			$.ajax({
-				type: "POST",
-				url: "/remoteServlet?obj=loginEditService&method=getCustomPicBG&count=2",
-				dataType:"text",
-				data:{param1:'0',param2:'1'},
-				async:false,
-				success: function(data) {
-					var usedPicName = data;
-					if (data == "") {
-						usedPicName = 'loginbg.jpg';
-					}
-					$('.content').css('background-image','url(applyTheme/images/portal/login/'+usedPicName+')');
-				}
-			});
-			$.ajax({
-				type: "POST",
-				url: "/remoteServlet?obj=loginEditService&method=getApplyThemeXmlDom&count=1",
-				dataType:"text",
-				data:{param1:'bgtile'},
-				async:false,
-				success: function(para) {
-					if (para == 1) {
-						$('.content').css('background-repeat','repeat-x');
-					}
-				}
-			});
-    	});		
-    </script>
-</head>
-<body>
-
-<input type="hidden" name="isloginKey" id="isloginKey" value="0">
-<input type="hidden" name="DigestID" id="DigestID" value="">
-<input type="hidden" name="UserPIN" id="UserPIN" value="1234">
-<input type="hidden" name="snID" id="snID" value="">
-<input type="hidden" name="RandomData" id="RandomData" value="vkgcucknyvamtydnvddu">
-<div class="container" id="div_container">
-    <ul>
-	    <li class="logo"><img src="static/picture/login-logo.png"></li>
-	    <li class="content">
-			<form id="form1" name="form1" method="post" action="/login">
-
-	      <div class="input-box">
-	        <ul>
-	            <div id="userNmsg"></div>
-	          <li class="username" id="usernameLi">
-	            <input name="username" type="text" maxlength="16" onkeydown="if (event.keyCode == 13) { $('#passWs').focus(); }" id="userN" placeholder="请输入登录用户名" x-webkit-speech="" speech/="">
-	          </li>
-	          <li class="password" id="passwordLi">
-	            <input name="password" type="password" maxlength="16" id="passWs" placeholder="请输入登录密码" autocomplete="off">
-	          </li>
-			
-            	<input type="hidden" id="hdn_valid_flag" name="validFlag" value="0">
-				<a onclick="document:form1.submit()" id="a_login" type="submit" class="login-btn" tabindex="-1">登录</a>
-	        </ul>
-	      </div></form>
-	    </li>
-		<li class="footer">
-			<ul>
-			    <li class="copyright"><span>©用友软件珠海研发基地</span></li>
-			    <li><a href="#this" onclick="openAboutWin();" tabindex="-1">关于</a></li>
-			    <li class="sep">|</li>
-			    <li class="tools" id="li_plugins_download"><a href="#this" onclick="openMobileDownloadWin();" tabindex="-1">移动客户端下载</a></li>
-			    <li class="sep">|</li>
-			    <li class="tools" id="li_plugins_download"><a href="#this" onclick="openDownloadWin();" tabindex="-1">工具下载</a></li>
-			</ul>
-		</li>
-	</ul>
-</div>
-
-<script language="javascript" src="static/js/index.js"></script>
-<script language="VBscript" src="static/js/ukey.js"></script>
-
-</body>
-
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Operations desk · Service desk</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
+header{background:#00786f;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
+main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
+section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
+b{display:block;font:600 28px/1.5 system-ui;color:#00786f}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
+span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+</style>
+<header>Office &nbsp; / &nbsp; Operations desk</header>
+<main>
+<small>Operations desk &nbsp; / &nbsp; Summary</small>
+<h1>Service desk</h1>
+<section><article>Open items<b>22</b></article><article>Workspaces<b>7</b></article></section>
+<details open><summary>Service health</summary>
+<p><span>Available</span>Operations desk</p><p><span>Complete</span>Directory sync</p></details>
+<small>Last reporting interval · Read-only view</small>
+</main>
+</html>

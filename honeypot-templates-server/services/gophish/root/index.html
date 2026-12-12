@@ -1,61 +1,23 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-    <meta http-equiv="content-type" content="text/html; charset=UTF-8">
-    <meta charset="utf-8">
-    <meta http-equiv="X-UA-Compatible" content="IE=edge">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Gophish - Open-Source Phishing Toolkit">
-    <meta name="author" content="Jordan Wright (http://github.com/jordan-wright)">
-    <link rel="shortcut icon" href="favicon.ico">
-
-    <title>Gophish - Login</title>
-
-    <link href="gophish_files/gophish.css" rel="stylesheet">
-    <link href="gophish_files/css.css" rel="stylesheet" type="text/css">
-</head>
-
-<body>
-<div class="navbar navbar-inverse navbar-fixed-top" role="navigation">
-    <div class="container-fluid">
-        <div class="navbar-header">
-            <button type="button" class="navbar-toggle" data-toggle="collapse" data-target=".navbar-collapse">
-                <span class="sr-only">Toggle navigation</span>
-                <span class="icon-bar"></span>
-                <span class="icon-bar"></span>
-                <span class="icon-bar"></span>
-            </button>
-            <img class="navbar-logo" src="gophish_files/logo_inv_small.png">
-            <a class="navbar-brand" href="/index">&nbsp;gophish</a>
-        </div>
-        <div class="navbar-collapse collapse">
-            <ul class="nav navbar-nav navbar-right">
-                <li>
-                    <a id="login-button" action="/index">
-                        <button type="button" class="btn btn-primary">Login</button>
-                    </a>
-                </li>
-            </ul>
-        </div>
-    </div>
-</div>
-<div class="container">
-    <form class="form-signin" action="/login" method="POST">
-        <img id="logo" src="gophish_files/logo_purple.png">
-        <h2 class="form-signin-heading">Please sign in</h2>
-
-        <input type="text" name="username" class="form-control top-input" placeholder="Username" required=""
-               autofocus="">
-        <input type="password" name="password" class="form-control bottom-input" placeholder="Password"
-               autocomplete="off" required="">
-        <input type="hidden" name="csrf_token"
-               value="rMUIAqycNpkM3SO62Y8s/K01SBdEw8hxZcIxd9+QYfHA7970icLrRPQIVwvlvP+DFN7YMQY7lMMMVSjO+PEzKw==">
-        <button class="btn btn-lg btn-primary btn-block" type="submit">Sign in</button>
-    </form>
-</div>
-
-<script src="gophish_files/vendor.js"></script>
-
-
-</body>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Training mail · Mail delivery</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
+header{background:#435c9e;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
+main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
+section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
+b{display:block;font:600 28px/1.5 system-ui;color:#435c9e}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
+span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+</style>
+<header>Messaging &nbsp; / &nbsp; Training mail</header>
+<main>
+<small>Training mail &nbsp; / &nbsp; Summary</small>
+<h1>Mail delivery</h1>
+<section><article>Delivered<b>137</b></article><article>Queued<b>9</b></article></section>
+<details open><summary>Service health</summary>
+<p><span>Available</span>Training mail</p><p><span>Complete</span>Mailbox sync</p></details>
+<small>Last reporting interval · Read-only view</small>
+</main>
 </html>

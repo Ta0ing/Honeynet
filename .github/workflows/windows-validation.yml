@@ -1,15 +1,20 @@
 name: Windows validation
 on:
   workflow_dispatch:
+  pull_request:
   push:
-    branches: ['codex/ops-*']
+    branches: [master, 'codex/ops-*']
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   isolated-runtime:
-    if: github.event_name == 'workflow_dispatch' || !github.event.deleted
+    if: github.event_name != 'push' || !github.event.deleted
     runs-on: windows-2025
     timeout-minutes: 20
     env:
@@ -35,7 +40,7 @@ jobs:
         shell: pwsh
         run: |
           try {
-            ./scripts/test-windows-runtime.ps1 -Arch '${{ matrix.arch }}' -HostedServiceCheck
+            ./scripts/test-windows-runtime.ps1 -Arch '${{ matrix.arch }}' -HostedServiceCheck *> $null
           } catch {
             # Keep public annotations useful without exposing paths, commands or environment values.
             $frame = [regex]::Match($_.ScriptStackTrace, 'test-windows-[a-z]+\.ps1: line \d+').Value
@@ -44,5 +49,5 @@ jobs:
               $reason = "$($Matches[1]) exited $($Matches[2])"
             }
             Write-Output "::error title=Windows ${{ matrix.arch }}::$frame $reason"
-            throw
+            exit 1
           }

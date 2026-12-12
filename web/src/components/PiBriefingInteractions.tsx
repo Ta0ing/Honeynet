@@ -7,7 +7,7 @@ type Props = { review: InteractionReview; observedAt: string; runID: string; exp
 const count = (n: number) => n.toLocaleString('zh-CN');
 
 export default function PiBriefingInteractions({ review, observedAt, runID, expired, onOpen }: Props) {
-  const { activity } = review;
+  const { activity, model_config: model } = review;
   const probes = activity?.probes;
   const pending = interactionKeys.some(key => review[key].configured > review[key].applied);
   const events = activity && interactionKeys.filter(key => {
@@ -33,6 +33,7 @@ export default function PiBriefingInteractions({ review, observedAt, runID, expi
     </table>
     <p>仅统计设为运行的实例。{review.chat.configured > 0 && '业务对话包含在动态业务交互中。'}{pending &&
       <Link to="/dashboard?check=coverage" onClick={onOpen}>核对节点能力、配置回执和心跳 <IconArrowRight /></Link>}</p>
+    {model && <p>蜜罐专用模型（节点心跳，按实例）已配置 {count(model.configured)} · 未配置 {count(model.unconfigured)} · 配置无效 {count(model.invalid)} · 未核实 {count(model.unverified)}。配置状态不代表模型可用。</p>}
     <h4>近 24 小时全站交互事件</h4>
     {!activity || !events ? <p>事件统计暂不可用，请稍后刷新。</p>
       : !events.length ? <p>没有交互事件，无法判断模型是否参与响应。</p>
