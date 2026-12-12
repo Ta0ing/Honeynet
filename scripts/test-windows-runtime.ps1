@@ -38,14 +38,28 @@ try {
       if ($actual -ne $version) { throw "Unexpected $component version" }
     }
   }
-  foreach ($package in 'platformservice', 'agentupdate', 'agent/client') {
-    $test = Join-Path $work (($package -replace '/', '-') + '.test.exe')
-    & go test -mod=readonly -trimpath -buildvcs=false -c -o $test "./internal/$package"
-    Assert-Success "compile $package tests"
-    if (-not $CompileOnly) {
-      & $test -test.timeout 60s -test.v -test.run '^(TestWindowsServiceLifecycle|TestWindowsUpdateHelperTempFiles|TestSignerPersistsAndRejectsTampering|TestUploadReplay.*)$'
-      Assert-Success "run $package tests"
+  $cases = [ordered]@{
+    'platformservice' = '^TestWindowsServiceLifecycle$'
+    'agentupdate'     = '^(TestWindowsUpdateHelperTempFiles|TestSignerPersistsAndRejectsTampering)$'
+    'agent/client'    = '^TestUploadReplay.*$'
+  }
+  foreach ($package in $cases.Keys) {
+    if ($CompileOnly) {
+      $test = Join-Path $work (($package -replace '/', '-') + '.test.exe')
+      & go test -mod=readonly -trimpath -buildvcs=false -c -o $test "./internal/$package"
+      Assert-Success "compile $package tests"
+      continue
     }
+    # Let Go pass its own test flags and set each package's working directory.
+    $pattern = $cases[$package]
+    $output = & go test -mod=readonly -trimpath -buildvcs=false -count=1 -timeout 60s -v -run $pattern "./internal/$package"
+    $exitCode = $LASTEXITCODE
+    $output | Write-Output
+    if ($exitCode -ne 0) {
+      $failed = [regex]::Match(($output -join "`n"), '--- FAIL: (Test\w+)').Groups[1].Value
+      throw "run $package $failed failed (exit $exitCode)"
+    }
+    if (-not ($output -match '^--- PASS: Test')) { throw "No $package tests ran" }
   }
   if ($CompileOnly -or $HostedServiceCheck) {
     # Compile the actual service adapter with a disposable, loopback-only callback.
