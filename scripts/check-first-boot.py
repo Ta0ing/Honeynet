@@ -105,12 +105,22 @@ def validate(node, pots, pipeline, snapshot, version, baseline=None):
                 and (pot["desired_status"] == "running" or
                      (baseline is not None and pot["desired_status"] == "stopped"))
                 and (baseline is not None or pot["config"].get("bind") == "127.0.0.1")
-                and pot["config"].get("ai_defense", False) is False
-                and pot["config"].get("ai_interaction", False) is False, "unexpected listener or AI state")
+                and all(pot["config"].get(key, False) is False
+                        for key in ("ai_defense", "ai_interaction", "ai_chat", "ai_terminal")),
+                "unexpected listener or AI state")
     require(snapshot["nodes"] == snapshot["coverage"]["confirmed"] == 1
             and snapshot["delivery"]["unknown"] == snapshot["delivery"]["attention"] == 0,
             "unverified coverage or delivery")
     return datetime.fromisoformat(node["health"]["observed_at"].replace("Z", "+00:00"))
+
+
+def verify_model_settings(ai, expect_local_pi=False):
+    require(ai.get("enabled") is False and ai.get("send_raw_packet") is False,
+            "unexpected AI analysis or raw packet setting")
+    require(ai.get("pi_enabled") is expect_local_pi, "unexpected Pi setting")
+    if expect_local_pi:
+        require(ai.get("pi_local_only") is True and ai.get("pi_configured") is True,
+                "expected a configured local-only Pi provider")
 
 
 def main():
@@ -120,10 +130,14 @@ def main():
     parser.add_argument("--console-port", type=int, default=443)
     parser.add_argument("--agent-port", type=int, default=8443)
     parser.add_argument("--ca", default="/var/lib/honeynet/pki/ca.crt")
+    parser.add_argument("--expect-local-pi", action="store_true",
+                        help="verify an existing local-only Pi provider during an upgrade")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--capture", type=Path, help="save pre-upgrade inventory digest to a new file")
     mode.add_argument("--baseline", type=Path, help="verify unchanged pre-upgrade inventory and settings")
     args = parser.parse_args()
+    if args.expect_local_pi and not (args.capture or args.baseline):
+        parser.error("--expect-local-pi is only valid for upgrades")
     expected = None
     if args.baseline:
         expected = args.baseline.read_text().strip()
@@ -148,8 +162,7 @@ def main():
     for path in ("dashboard/summary", "dashboard/insights", "operations/followups",
                  "operations/coverage-scopes", "incidents", "asset-markers"):
         get(path)
-    ai = get("ai/status")
-    require(ai["enabled"] is False and ai["send_raw_packet"] is False, "unexpected AI settings")
+    verify_model_settings(get("ai/status"), args.expect_local_pi)
 
     deadline = time.monotonic() + 125
     first = None
@@ -175,7 +188,8 @@ def main():
                 inventory = "5 loopback listeners" if expected is None else f"{pots['total']} verified instances"
                 print(f"PASS {args.version}: TLS, MySQL, console, stable services, heartbeats, "
                       f"{inventory}, config r{node['pot_revision']}, "
-                      f"agent/server rules {node['detection_rule_count']}/{pipeline['server_rules']['rule_count']}, AI off")
+                      f"agent/server rules {node['detection_rule_count']}/{pipeline['server_rules']['rule_count']}, "
+                      f"analysis, raw forwarding and AI defense off, Pi {'local only' if args.expect_local_pi else 'off'}")
                 return
             reason = "no subsequent stable heartbeat"
         time.sleep(5)

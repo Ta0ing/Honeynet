@@ -1,16 +1,18 @@
 # 生产发布与值班验收
 
-`0.26.1-ops.20261212` · [升级与回滚](2026-12-12-release-reliability.md) · [备份恢复](2026-12-12-backup.md) · [登录轮换](2026-12-12-credentials.md)
+`0.28.0-ops.20261212` · [升级与回滚](2026-12-12-release-reliability.md) · [备份恢复](2026-12-12-backup.md) · [登录轮换](2026-12-12-credentials.md)
 
 ## P0　先保住现有业务
 
 以下步骤适用于 Linux 完整包、内置节点、本机 MySQL 和未启用 ClickHouse 的 HTTPS 站点。部署前确认运维窗口，检查上一个发行包的摘要并保留原配置。执行升级会短暂停止管理端和内置节点。使用现有管理员登录，口令通过终端提示输入。请勿将凭据写入参数、服务日志或 Git。
 
-1. 先做[备份和隔离恢复](2026-12-12-backup.md)，用新包的 `scripts/check-migration.sh mysql` 检查迁移条件。确认独立恢复入口可用。
+若现网已启用本机 Pi，在第 2、3 步的两次 `check-first-boot.py` 中均追加 `--expect-local-pi`，核对 Pi 仍使用本机服务。首次安装和原先未启用 Pi 的站点不要添加。AI 分析、原文转发及所有主动交互开关仍须关闭。
+
+1. 先做[备份和隔离恢复](2026-12-12-backup.md)，用新包的 `scripts/check-migration.sh mysql` 检查迁移条件。确认独立恢复入口可用。查看 `review_reserved_event_templates` 提示，逐一确认有无占用[系统事件名](2026-12-12-honeynet-interactions.md)的自定义模板，注释也可能命中。先修正冲突及无效开关，重新检查。
 2. 在新包目录运行 `scripts/check-first-boot.py --version "$OLD_VERSION" --capture "$BASELINE"`。基线应当是私有目录中的新文件。脚本仅保存清单摘要，覆盖实例标识、部署节点、名称、端口、服务、期望状态和配置。验收期间暂停修改清单。
 3. 沿用本机配置运行 `scripts/install-server.sh --skip-clickhouse`。核验 `scripts/check-migration.sh mysql-after` 和 `scripts/check-first-boot.py --version "$NEW_VERSION" --baseline "$BASELINE"`。若是全新安装，省略基线参数，按五个回环实例验收。
 4. 检查两个不同的心跳、版本、配置回执、规则、运行状态、队列和服务启动标识。另行核对管理端外部访问、账号、原有监听和防火墙。保留新备份，重做隔离恢复。
-5. 失败时先核对安装日志和服务状态。安装器在切换失败时尝试恢复旧文件。若需手工退回，保留新增数据，停用本次新装的服务覆盖文件，重载 systemd，按兼容性检查结果切回已验证的上一版。恢复数据库前需另外确认停写时间和数据损失范围。
+5. 失败时先核对安装日志和服务状态。退回 0.27 前务必按[降级步骤](2026-12-12-honeynet-interactions.md#升级和降级)运行新包的 `scripts/check-migration.sh mysql-rollback`。安装器在切换失败时尝试恢复旧文件。若需手工退回，保留新增数据，停用本次新装的服务覆盖文件，重载 systemd，按兼容性检查结果切回已验证的上一版。恢复数据库前需另外确认停写时间和数据损失范围。
 
 Linux 安装器在停服前准备模板和下载文件。现有安装会在安装目录所在文件系统中暂存，需为这批文件和原版本快照预留空间。准备失败时现有管理端和内置节点继续运行。替换后启动检查失败时恢复原版本。安装器保留额外的下载文件及原有权限，服务单元只需统一重载一次。
 

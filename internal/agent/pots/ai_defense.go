@@ -1,9 +1,11 @@
 package pots
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,9 +30,10 @@ type aiDefense struct {
 }
 
 type aiSource struct {
-	ip    netip.Addr
-	until time.Time
-	hits  int
+	ip      netip.Addr
+	until   time.Time
+	hits    int
+	signals []string
 }
 
 func newAIDefense(config map[string]any) *aiDefense {
@@ -55,7 +58,7 @@ func (d *aiDefense) limit(w http.ResponseWriter, r *http.Request, raw []byte, si
 		return false
 	}
 	ip := peer.Addr().Unmap()
-	hits, retry := d.record(ip)
+	hits, retry, prior := d.record(ip, signals...)
 	if hits <= aiDefenseThreshold {
 		action := "observe"
 		if retry > 0 {
@@ -64,10 +67,15 @@ func (d *aiDefense) limit(w http.ResponseWriter, r *http.Request, raw []byte, si
 		// Keep link-local peers on different interfaces isolated, but report the
 		// same canonical address as the corresponding web.request event.
 		src := protocol.Endpoint{IP: ip.WithZone("").String(), Port: int(peer.Port())}
-		sink(protocol.NewEvent("web.ai_defense", src, endpoint(localAddr(r.Context())), map[string]any{
+		payload := map[string]any{
 			"signals": signals, "action": action, "hits": hits, "threshold": aiDefenseThreshold,
 			"window_seconds": int(aiDefenseWindow / time.Second), "retry_after_seconds": retry,
-		}, "http", "ai_defense"))
+			"pattern": protocol.ProbePattern(hits, signals, prior),
+		}
+		if len(prior) != 0 {
+			payload["prior_signals"] = prior
+		}
+		sink(protocol.NewEvent(protocol.AIDefenseCapability, src, endpoint(localAddr(r.Context())), payload, "http", "ai_defense"))
 	}
 	if retry == 0 {
 		return false
@@ -78,7 +86,7 @@ func (d *aiDefense) limit(w http.ResponseWriter, r *http.Request, raw []byte, si
 	return true
 }
 
-func (d *aiDefense) record(ip netip.Addr) (hits, retrySeconds int) {
+func (d *aiDefense) record(ip netip.Addr, signals ...string) (hits, retrySeconds int, prior []string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	now := time.Now()
@@ -97,10 +105,18 @@ func (d *aiDefense) record(ip netip.Addr) (hits, retrySeconds int) {
 		d.expiry = append(d.expiry, source)
 	}
 	source.hits++
-	if source.hits < aiDefenseThreshold {
-		return source.hits, 0
+	if source.hits <= aiDefenseThreshold {
+		prior = slices.Clone(source.signals)
+		for _, signal := range signals {
+			if !slices.Contains(source.signals, signal) {
+				source.signals = append(source.signals, signal)
+			}
+		}
 	}
-	return source.hits, int((source.until.Sub(now) + time.Second - 1) / time.Second)
+	if source.hits < aiDefenseThreshold {
+		return source.hits, 0, prior
+	}
+	return source.hits, int((source.until.Sub(now) + time.Second - 1) / time.Second), prior
 }
 
 func (d *aiDefense) removeOldest() {
@@ -117,6 +133,15 @@ func aiSignals(r *http.Request, raw []byte) []string {
 		signals = append(signals, "model_endpoint")
 	case "/mcp", "/llms.txt", "/llms-full.txt", "/.well-known/ai-plugin.json", "/.well-known/agent.json", "/.well-known/agent-card.json":
 		signals = append(signals, "agent_discovery")
+		// Require a protocol envelope on a dedicated endpoint. Mentions in
+		// ordinary messages and self-reported User-Agent strings do not count.
+		if strings.TrimSuffix(r.URL.Path, "/") == "/mcp" && r.Method == http.MethodPost && len(raw) <= aiDefenseSample {
+			var envelope struct{ JSONRPC, Method string }
+			if json.Unmarshal(raw, &envelope) == nil && envelope.JSONRPC == "2.0" &&
+				(envelope.Method == "initialize" || envelope.Method == "tools/list") {
+				signals = append(signals, "tool_protocol")
+			}
+		}
 	}
 	query := r.URL.RawQuery
 	body := string(raw[:min(len(raw), aiDefenseSample)])

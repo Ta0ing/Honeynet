@@ -1,10 +1,13 @@
 package httpapi
 
-import "github.com/honeynet/honeynet/internal/store"
+import (
+	"github.com/honeynet/honeynet/internal/analytics"
+	"github.com/honeynet/honeynet/internal/store"
+)
 
-// Select two strict boolean flags alongside the bind in the existing listener
+// Select strict boolean flags alongside the bind in the existing listener
 // scan. Never load the full pot config, including template text or credentials.
-func piWebColumns(mysql bool) string {
+func piInteractionColumns(mysql bool) string {
 	enabled := func(key string) string {
 		path := "'$." + key + "'"
 		test := "json_type(config, " + path + ") = 'true'"
@@ -14,53 +17,90 @@ func piWebColumns(mysql bool) string {
 		}
 		return ", CASE WHEN JSON_VALID(config) THEN COALESCE(" + test + ", 0) ELSE 0 END"
 	}
-	return ", service_code" + enabled("ai_defense") + enabled("ai_interaction")
+	return ", id, service_code" + enabled("ai_defense") + enabled("ai_interaction") + enabled("ai_chat") + enabled("ai_terminal")
 }
 
-type piWebCoverage struct {
-	running              int
-	defense, interaction struct{ configured, applied int }
+type piInteractionTarget struct {
+	id, service                          string
+	defense, interaction, chat, terminal bool
+}
+
+type piDeployment struct {
+	Configured int `json:"configured"`
+	Applied    int `json:"applied"`
+}
+
+func (d *piDeployment) observe(verified bool) {
+	d.Configured++
+	if verified {
+		d.Applied++
+	}
+}
+
+type piInteractionCoverage struct {
+	Web      piDeployment                   `json:"web"`
+	Chat     piDeployment                   `json:"chat"`
+	Terminal piDeployment                   `json:"terminal"`
+	Activity *analytics.InteractionActivity `json:"activity,omitempty"`
+
+	running int
+	defense piDeployment
+	scope   string // local digest of opted-in instances, never returned
+}
+
+func (w *piInteractionCoverage) enabled() bool {
+	return w != nil && (w.Web.Configured > 0 || w.Terminal.Configured > 0)
 }
 
 // Only desired running instances reach this method. The receipt and live
-// heartbeat verify the deployment, never a particular visit or inference.
-func (w *piWebCoverage) observe(node *nodePosture, service string, verified, defense, interaction bool) {
-	if !store.IsWebPotService(service) {
-		return
+// heartbeat verify deployment, never a particular visit or inference.
+// Return a local scope key only for instances with an interaction enabled.
+func (w *piInteractionCoverage) observe(node *nodePosture, target piInteractionTarget, verified bool) string {
+	key := node.ID + "/" + target.id + "/" + target.service
+	if target.terminal {
+		if target.service != "ssh" && target.service != "telnet" || target.defense || target.interaction || target.chat {
+			return ""
+		}
+		w.Terminal.observe(verified && node.aiTerminal)
+		return key
+	}
+	if !store.IsWebPotService(target.service) {
+		return ""
 	}
 	if verified {
 		w.running++
 	}
-	if !defense {
-		return
+	if !target.defense {
+		return ""
 	}
-	w.defense.configured++
-	if verified && node.webDefense {
-		w.defense.applied++
+	w.defense.observe(verified && node.webDefense)
+	if !target.interaction || target.service != "http" && target.service != "https" {
+		return ""
 	}
-	if interaction && (service == "http" || service == "https") {
-		w.interaction.configured++
-		if verified && node.webDefense && node.webInteraction {
-			w.interaction.applied++
-		}
+	applied := verified && node.webDefense && node.webInteraction
+	w.Web.observe(applied)
+	if target.chat {
+		w.Chat.observe(applied && node.webChat)
+		key += "/chat"
 	}
+	return key
 }
 
-// The console can inspect deployment counters even without a model. Keep
-// them out of provider rankings, health decisions and follow-up baselines.
+// Preserve the original coverage evidence for existing consoles. Interaction
+// review is attached to the completed report only, never to provider inputs.
 func (r *piRun) evidenceMetrics(topic string) []piMetric {
 	values := r.totals.metrics(topic)
-	if topic != "coverage" || r.totals.addresses == nil {
+	w := r.totals.interactions
+	if topic != "coverage" || r.totals.addresses == nil || w == nil {
 		return values
 	}
-	w := r.web
 	return append(values,
 		piMetric{Label: "运行已核实 Web 蜜罐", Value: int64(w.running)},
-		piMetric{Label: "AI 探测防护已配置", Value: int64(w.defense.configured)},
-		piMetric{Label: "动态业务交互已配置", Value: int64(w.interaction.configured)},
-		piMetric{Label: "AI 探测防护已生效", Value: int64(w.defense.applied)},
-		piMetric{Label: "动态业务交互已生效", Value: int64(w.interaction.applied)},
-		piMetric{Label: "AI 探测防护待核实", Value: int64(w.defense.configured - w.defense.applied)},
-		piMetric{Label: "动态业务交互待核实", Value: int64(w.interaction.configured - w.interaction.applied)},
+		piMetric{Label: "AI 探测防护已配置", Value: int64(w.defense.Configured)},
+		piMetric{Label: "动态业务交互已配置", Value: int64(w.Web.Configured)},
+		piMetric{Label: "AI 探测防护已生效", Value: int64(w.defense.Applied)},
+		piMetric{Label: "动态业务交互已生效", Value: int64(w.Web.Applied)},
+		piMetric{Label: "AI 探测防护待核实", Value: int64(w.defense.Configured - w.defense.Applied)},
+		piMetric{Label: "动态业务交互待核实", Value: int64(w.Web.Configured - w.Web.Applied)},
 	)
 }

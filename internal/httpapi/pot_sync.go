@@ -14,14 +14,14 @@ import (
 
 // All fields belong to one socket and are protected by the node lock.
 type potDelivery struct {
-	revision  int64
-	refID     string
-	desired   map[string]string
-	received  bool
-	permanent bool
-	resend    bool
-	backoff   time.Duration
-	retryAt   time.Time
+	revision    int64
+	refID       string
+	desired     map[string]string
+	received    bool
+	unsupported map[string]bool // Only for complete receipts with no retryable failures.
+	resend      bool
+	backoff     time.Duration
+	retryAt     time.Time
 }
 
 type potObservation struct {
@@ -66,7 +66,7 @@ func (g *AgentGateway) sendPotApplyLocked(client *agentConnection) error {
 			if pot.TemplateID != nil && pot.Template == nil {
 				return errors.New("pot template missing from snapshot")
 			}
-			command.Pots = append(command.Pots, potProtocolTarget(pot))
+			command.Pots = append(command.Pots, potProtocolTarget(pot).WireTarget())
 		}
 		return nil
 	})
@@ -96,7 +96,7 @@ func (g *AgentGateway) sendPotApplyLocked(client *agentConnection) error {
 
 func (client *agentConnection) matchesPotReceipt(node store.Node, revision int64, refID string) bool {
 	d := &client.pots
-	return client.supportsPotReceipt && d.received && !d.permanent && refID != "" && refID == d.refID &&
+	return client.supportsPotReceipt && d.received && len(d.unsupported) == 0 && refID != "" && refID == d.refID &&
 		revision == d.revision && revision == node.PotRevision && node.PotSyncStatus == "synced" && node.PotAppliedRevision == revision
 }
 
@@ -110,12 +110,13 @@ func (g *AgentGateway) checkPotHeartbeat(client *agentConnection, node store.Nod
 	if node.PotRevision != d.revision {
 		return true, false
 	}
-	if d.permanent {
+	blocked := d.received && len(d.unsupported) != 0
+	if blocked && (revision != d.revision || refID != d.refID) {
 		return false, false
 	}
 	current := client.matchesPotReceipt(node, revision, refID)
 	legacy := !client.supportsPotReceipt && revision == 0 && refID == ""
-	if current || legacy && d.refID != "" {
+	if current || blocked || legacy && d.refID != "" {
 		drift, changed := d.compare(pots)
 		if !drift {
 			// A missing observation cannot prove even an empty runtime.
@@ -123,6 +124,10 @@ func (g *AgentGateway) checkPotHeartbeat(client *agentConnection, node store.Nod
 		}
 		if current {
 			g.savePotResults(client, changed, "pending", "")
+		} else if blocked {
+			// Keep the node error and require a fresh receipt after drift.
+			d.unsupported = nil
+			g.savePotResults(client, changed, "", "")
 		}
 	}
 	if time.Now().Before(d.retryAt) {
@@ -146,6 +151,9 @@ func (d *potDelivery) compare(pots []potObservation) (bool, []protocol.PotResult
 	}
 	var changed []protocol.PotResult
 	for id, want := range d.desired {
+		if d.unsupported[id] {
+			continue
+		}
 		actual, present := observed[id]
 		if !present && want == "stopped" || present && actual.Status == want && actual.Error == "" {
 			continue
@@ -173,7 +181,8 @@ func (g *AgentGateway) acceptPotReceipt(client *agentConnection, r protocol.PotR
 	seen := make(map[string]bool, len(r.Results))
 	results := make([]protocol.PotResult, 0, len(r.Results))
 	message := r.Error
-	unsupported := false
+	unsupported := make(map[string]bool)
+	retry := false
 	for _, item := range r.Results {
 		if item.PotID == "" || seen[item.PotID] {
 			return
@@ -191,7 +200,11 @@ func (g *AgentGateway) acceptPotReceipt(client *agentConnection, r protocol.PotR
 			if message == "" {
 				message = item.Error
 			}
-			unsupported = unsupported || item.Status == "unsupported"
+			if want == "running" && item.Status == "unsupported" {
+				unsupported[item.PotID] = true
+			} else {
+				retry = true
+			}
 		}
 		if exists {
 			results = append(results, item)
@@ -207,7 +220,10 @@ func (g *AgentGateway) acceptPotReceipt(client *agentConnection, r protocol.PotR
 	if !g.savePotResults(client, results, status, message) {
 		return
 	}
-	d.received, d.permanent = true, unsupported
+	if retry || len(results) != len(d.desired) {
+		unsupported = nil
+	}
+	d.received, d.unsupported = true, unsupported
 	if status == "synced" {
 		d.backoff = 0
 		d.retryAt = time.Now().Add(15 * time.Second)

@@ -28,6 +28,54 @@ func potTestClient(t *testing.T, dir string) *Client {
 	return c
 }
 
+func TestInteractivePotSnapshotReplay(t *testing.T) {
+	dir := t.TempDir()
+	cmd := protocol.PotApply{NodeID: "local", Revision: 1, Pots: []protocol.PotTarget{
+		{ID: "z", Service: "interactive.telnet", Port: 2323, DesiredStatus: "stopped", Config: map[string]any{"ai_terminal": true}},
+		{ID: "a", Service: "interactive.http", Port: 8080, DesiredStatus: "stopped", Config: map[string]any{"ai_chat": true, "ai_defense": true, "ai_interaction": true}},
+	}}
+	before, _ := json.Marshal(cmd)
+	for _, ref := range []string{"first", "replay"} {
+		receipt := potTestClient(t, dir).reconcilePots(t.Context(), &wsSession{}, ref, cmd)
+		after, _ := json.Marshal(cmd)
+		if !receipt.Success || receipt.RefID != ref || len(receipt.Results) != 2 || !bytes.Equal(before, after) {
+			t.Fatalf("snapshot replay changed its meaning: %+v", receipt)
+		}
+	}
+}
+
+func TestUnmarkedInteractionSnapshot(t *testing.T) {
+	c := potTestClient(t, t.TempDir())
+	s := &wsSession{}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	// A legacy server can preserve unknown flags. Its ordinary service code
+	// must not activate either a simulation or a raw-input collector.
+	cmd := protocol.PotApply{NodeID: "local", Revision: 1, Pots: []protocol.PotTarget{
+		{ID: "a", Service: "telnet", Port: port, DesiredStatus: "running", Config: map[string]any{"bind": "127.0.0.1", "ai_terminal": true}},
+		{ID: "b", Service: "http", Port: port, DesiredStatus: "running", Config: map[string]any{"bind": "127.0.0.1", "ai_defense": true, "ai_interaction": true, "ai_chat": true}},
+		{ID: "c", Service: "http", Port: port, DesiredStatus: "running", Config: map[string]any{"bind": "127.0.0.1"}},
+	}}
+	result := c.reconcilePots(t.Context(), s, "legacy", cmd)
+	if result.Success || len(result.Results) != 3 || result.Results[0].Status != "unsupported" ||
+		result.Results[1].Status != "unsupported" || !result.Results[2].Success || c.runtime.Count() != 1 {
+		t.Fatalf("unmarked target was activated or affected a sibling: %+v", result)
+	}
+	cmd.Pots[0] = cmd.Pots[0].WireTarget()
+	cmd.Pots[1].DesiredStatus, cmd.Pots[2].DesiredStatus = "stopped", "stopped"
+	if got := c.reconcilePots(t.Context(), s, "conflict", cmd); got.Success || len(got.Results) != 0 || c.runtime.Count() != 1 {
+		t.Fatalf("changed snapshot at same revision should fail: %+v", got)
+	}
+	cmd.Revision++
+	if got := c.reconcilePots(t.Context(), s, "migrated", cmd); !got.Success || got.Results[0].Status != "running" || c.runtime.Count() != 1 {
+		t.Fatalf("explicit new revision did not recover: %+v", got)
+	}
+}
+
 func controlTestPair(t *testing.T) (*wsSession, *websocket.Conn) {
 	t.Helper()
 	upgrader := websocket.Upgrader{}

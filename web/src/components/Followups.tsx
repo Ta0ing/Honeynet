@@ -5,10 +5,11 @@ import { isAxiosError } from 'axios';
 import { Link } from 'react-router-dom';
 import { api, formatTime } from '../api';
 import { useAuth } from '../store';
-import { addressPath, type Topic } from './piBriefingData';
+import { addressPath, interactionKeys, interactionKinds, interactionPath, type Topic as BriefingTopic } from './piBriefingData';
 import './followups.css';
 
 const path = '/operations/followups';
+type Topic = BriefingTopic | 'interaction';
 const topics = {
   alerts: { label: '待确认告警', to: '/alerts?status=new' },
   coverage: { label: '运行核查', to: '/dashboard?check=coverage' },
@@ -31,6 +32,25 @@ type Followup = {
 type List = { items: Followup[]; server_time: string };
 type Action = { topic: Topic; run_id?: string } | { id: string; action: 'check' }
   | { id: string; action: 'finish'; checks: number; outcome: Outcome };
+
+// An older server may have sampled a topic it did not understand. Missing
+// or malformed metrics invalidate the comparison, including historical ones.
+function counters(values: Counter[]) {
+  return Array.isArray(values) && values.every(v => typeof v?.label === 'string' && v.label.trim() &&
+    Number.isSafeInteger(v.value) && v.value >= 0) ? values : [];
+}
+
+function reviewForDisplay(row: Followup): Followup {
+  const baseline = counters(row.baseline);
+  const current = counters(row.current);
+  const trend = (values: Counter[], change: Followup['change']) =>
+    baseline.length && values.length && Object.hasOwn(changes, change) ? change : 'unknown';
+  const history = Array.isArray(row.history) ? row.history.filter(record => record?.at).map(record => {
+    const values = counters(record.values);
+    return { ...record, values, change: trend(values, record.change) };
+  }) : [];
+  return { ...row, baseline, current, history, change: trend(current, row.change) };
+}
 
 function useReview() {
   const owner = useAuth((s) => s.user?.id);
@@ -57,6 +77,7 @@ export function FollowSuggestion({ topic, runID, expired, onNavigate }: {
   const create = useReview();
   const status = isAxiosError(create.error) && create.error.response?.status;
   if (create.isSuccess || status === 409) return <Followups initial={topic} onNavigate={onNavigate} />;
+  if (topic === 'interaction' && expired) return <small>已过期，请刷新本地统计</small>;
   return <Button type="text" size="small" loading={create.isPending} disabled={expired || status === 410}
     onClick={() => create.mutate({ topic, run_id: runID }, {
       onSuccess: () => Message.success('已加入跟进，每 5 分钟复核本地指标。'),
@@ -68,24 +89,35 @@ function Comparison({ item, now, close, submit }: {
 }) {
   const [ending, setEnding] = useState(false);
   const pending = item.checks === 0;
+  const missing = !item.baseline.length || !item.current.length;
   const late = item.next_check_at && Date.parse(item.next_check_at) + 90_000 < Date.parse(now);
   const comparable = !pending && item.change !== 'unknown' && item.change !== 'scope_changed';
-  const topic = topics[item.topic];
+  const kind = item.topic;
+  const interaction = kind === 'interaction';
+  const topic = interaction ? { label: 'AI 交互核查', to: '/pots' } : topics[kind];
   const finished = item.finished_at;
   const addresses = item.topic === 'coverage' && item.current.find(metric => metric.focus === 'addresses');
-  const changeText = (value: Followup['change']) => value === 'scope_changed' && addresses ? '核查范围已变' : changes[value];
+  const changeText = (value: Followup['change']) => value === 'scope_changed' && (addresses || interaction) ? '核查范围已变' : changes[value];
   const labels = new Set([...item.baseline, ...item.current].map(metric => metric.label));
   return <article className="followup-item">
     <header>
-      <h3><Link to={topic.to} onClick={close}>{topic.label}</Link>{item.from_pi ? <small>Pi 模型排序</small> : item.source === 'snapshot' && <small>本地简报</small>}</h3>
+      <h3><Link to={topic.to} onClick={close}>{topic.label}</Link>{item.from_pi ? <small>{interaction ? 'Pi 取证 · 本地统计' : 'Pi 模型排序'}</small> : item.source === 'snapshot' && <small>本地简报</small>}</h3>
       <span className={'followup-state ' + (late ? 'late' : item.change)}>
         {late ? '复核延迟' : finished && pending ? '未复核' : changeText(item.change)}
       </span>
     </header>
     <p>基线 {formatTime(item.started_at)} · 复核 {item.checks} 次</p>
+    {missing && <p>缺少基线或最近一次复核指标，无法比较。</p>}
     {addresses && <p>{addresses.value === 0 && '暂无授权清单，业务 IP 覆盖未核实。'}
       <Link to={addressPath} onClick={close}>核对业务地址清单</Link>
     </p>}
+    {interaction && <>
+      <p>趋势只比较待核实的部署数。各次复核统计此前 24 小时的全站交互事件。</p>
+      {item.current.some(metric => metric.focus === 'activity')
+        ? <div className="followup-events"><Space size={8} wrap><span>查看本次事件</span>{interactionKeys.map(key => <Link key={key}
+          to={interactionPath(key, item.checked_at)} onClick={close}>{interactionKinds[key].label}</Link>)}</Space></div>
+        : <p>本次没有可用的事件统计。</p>}
+    </>}
     <table>
       <thead><tr><th>指标</th><th>基线</th><th>最近</th><th>变化</th></tr></thead>
       <tbody>{[...labels].map(label => {
@@ -104,12 +136,12 @@ function Comparison({ item, now, close, submit }: {
       <summary>最近 {item.history.length} 次复核</summary>
       <ol>{[...item.history].reverse().map((record, i) => <li key={i}>
         <div>{formatTime(record.at)} · {record.via === 'scheduled' ? '自动' : '手动'} · {changeText(record.change)}</div>
-        <p>{record.values.map(({ label, value }) => label + ' ' + value.toLocaleString()).join('，')}</p>
+        <p>{record.values.map(({ label, value }) => label + ' ' + value.toLocaleString()).join('，') || '本次没有可用指标。'}</p>
       </li>)}</ol>
     </details>}
     <footer>
       {finished
-        ? <><strong>{addresses && item.outcome === 'verified' ? '已完成人工核查' : item.outcome ? outcomes[item.outcome] : '已结束'}</strong><span>结束于 {formatTime(finished)}</span></>
+        ? <><strong>{(addresses || interaction) && item.outcome === 'verified' ? '已完成人工核查' : item.outcome ? outcomes[item.outcome] : '已结束'}</strong><span>结束于 {formatTime(finished)}</span></>
         : <>
           <span>{pending ? '首次计划 ' + formatTime(item.next_check_at || '') : '复核于 ' + formatTime(item.checked_at)}</span>
           <Space size={4}>
@@ -121,10 +153,10 @@ function Comparison({ item, now, close, submit }: {
         </>}
     </footer>
     {ending && !finished && <div className="followup-finish">
-      <p>选择结论后停止复核并归档。转交仅作记录。{addresses && '“已核实”仅表示完成人工核查。'}</p>
+      <p>选择结论后停止复核并归档。转交仅作记录。{(addresses || interaction) && '“已核实”仅表示完成人工核查。'}</p>
       <Space size={4} wrap>
         {(Object.keys(outcomes) as Outcome[]).map((outcome) =>
-          <Button key={outcome} size="small" disabled={submit.isPending || pending && outcome === 'verified'}
+          <Button key={outcome} size="small" disabled={submit.isPending || (pending || missing) && outcome === 'verified'}
             onClick={() => submit.mutate({ id: item.id, action: 'finish', checks: item.checks, outcome })}>
             {outcomes[outcome]}
           </Button>)}
@@ -148,10 +180,13 @@ function Reviews({ owner, initial, onNavigate }: ReviewProps & { owner: string }
   const submit = useReview();
   const list = useQuery({
     queryKey: ['followups', owner], enabled: open, retry: false, refetchInterval: open ? 60_000 : false,
-    queryFn: ({ signal }) => api.get<unknown, List>(path, { signal }),
+    queryFn: ({ signal }) => api.get<unknown, List>(path, { signal, params: { include_interaction: 1 } }),
   });
-  const items = list.data?.items ?? [];
+  const items = Array.isArray(list.data?.items) ? list.data.items
+    .filter(item => item?.topic === 'interaction' || Object.hasOwn(topics, item?.topic))
+    .map(reviewForDisplay) : [];
   const active = items.filter((item) => !item.finished_at);
+  if (initial) active.sort((a, b) => Number(b.topic === initial) - Number(a.topic === initial));
   const done = items.filter((item) => item.finished_at);
   const existing = active.some((item) => item.topic === topic);
   const show = (item: Followup) => <Comparison key={item.id + '-' + item.checks} item={item} now={list.data!.server_time} close={navigate} submit={submit} />;
@@ -160,12 +195,12 @@ function Reviews({ owner, initial, onNavigate }: ReviewProps & { owner: string }
     <Drawer title="我的跟进" width={510} visible={open} onCancel={close} unmountOnExit footer={null}>
       <div className="followups">
         <p>每 5 分钟在本地复核，不调用模型。指标变化仅供对照。</p>
-        <div className="followup-create">
+        {initial !== 'interaction' && <div className="followup-create">
           <Select value={topic} onChange={setTopic} aria-label="跟进主题"
             options={Object.entries(topics).map(([value, { label }]) => ({ value, label }))} />
           <Button type="primary" disabled={existing || !list.isSuccess || submit.isPending}
             onClick={() => submit.mutate({ topic })}>{existing ? '跟进中' : '开始跟进'}</Button>
-        </div>
+        </div>}
         {list.isError ? <Alert type="error" content={<>无法读取跟进。<Button type="text" size="small" onClick={() => list.refetch()}>重试</Button></>} />
           : list.isPending ? <p role="status">正在读取…</p> : <>
             {active.length ? active.map(show) : <p role="status">暂无进行中的跟进。</p>}

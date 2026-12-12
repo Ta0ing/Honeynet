@@ -18,7 +18,7 @@ func TestAgentCapabilitiesIncludeImplementedPots(t *testing.T) {
 		"pot.zookeeper",
 		"decoy.file",
 		"network.ipv6",
-		"web.ai_defense",
+		"web.ai_defense", "web.ai_interaction", "web.ai_chat", "terminal.ai_interaction",
 		"control.pot_receipt",
 	} {
 		if !set[capability] {

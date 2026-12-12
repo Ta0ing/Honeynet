@@ -42,7 +42,7 @@ func TestParseNormalizesTemplate(t *testing.T) {
 
 func TestAIDefenseEventReservedForListener(t *testing.T) {
 	content := strings.Replace(validTemplate, "fields: [username, password, username]", "fields: [action]\n      event_type: web.ai_defense", 1)
-	for _, name := range []string{"web.ai_defense", "web.ai_interaction"} {
+	for _, name := range []string{"web.ai_defense", "web.ai_interaction", "web.ai_chat", "terminal.ai_interaction"} {
 		if _, err := Parse(strings.Replace(content, "web.ai_defense", name, 1)); !errors.Is(err, ErrReservedEventType) {
 			t.Fatalf("reserved capture event %s error = %v", name, err)
 		}

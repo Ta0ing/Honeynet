@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,117 @@ const followupPath = "/operations/followups"
 func TestFollowups(t *testing.T) {
 	h, _ := operationsFixture(t)
 	checkFollowups(t, h.api)
+}
+
+func TestFollowupTopicCompatibility(t *testing.T) {
+	h, _ := operationsFixture(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(h.db.AutoMigrate(&store.User{}, &store.OperationFollowup{}))
+	account := store.User{Base: store.NewBase(), Username: uuid.NewString(), Role: "operator", Enabled: true, PasswordHash: "unused"}
+	must(h.db.Create(&account).Error)
+	router := operationsRouter(h.api, &AuthUser{ID: account.ID, Role: account.Role})
+	active, due := true, time.Now().UTC().Add(-time.Minute)
+	sample := takeSample(operationsTotals{}, "alerts", "", due)
+	add := func(topic string) store.OperationFollowup {
+		t.Helper()
+		row := store.OperationFollowup{Base: store.NewBase(), OwnerID: account.ID, Topic: topic,
+			Baseline: sample.encode(), CurrentSample: sample.encode(), Active: &active, NextCheckAt: &due}
+		must(h.db.Create(&row).Error)
+		return row
+	}
+	legacy := []string{"alerts", "coverage", "delivery"}
+	for _, topic := range legacy {
+		add(topic)
+	}
+	interaction := add("interaction")
+	future := add("future")
+	// A future sample format must never be decoded by an older list or worker.
+	must(h.db.Model(&future).Update("current_sample", `{"history":"future-format"}`).Error)
+	read := func(query string, want []string) {
+		t.Helper()
+		var list struct{ Items []struct{ Topic string } }
+		operationsRequest(t, router, "GET", followupPath+query, "", 200, &list)
+		var got []string
+		for _, item := range list.Items {
+			got = append(got, item.Topic)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Fatalf("GET %q returned %v, want %v", query, got, want)
+		}
+	}
+	for _, query := range []string{"", "?include_interaction=0", "?include_interaction=true", "?include_interaction=1&include_interaction=0"} {
+		read(query, legacy)
+	}
+	all := []string{"alerts", "coverage", "delivery", "interaction"}
+	read("?include_interaction=1", all)
+	operationsRequest(t, router, "POST", followupPath, `{"topic":"future","run_id":"x"}`, 400, nil)
+	for _, action := range []string{"/check", "/finish"} {
+		operationsRequest(t, router, "POST", followupPath+"/"+future.ID+action, "", 404, nil)
+	}
+	updated, err := h.api.recordFollowup(t.Context(), future, followupSample{Outcome: "stopped"}, "manual")
+	must(err)
+	if updated {
+		t.Fatal("unsupported follow-up was closed")
+	}
+	must(h.api.checkDueFollowups(t.Context(), time.Now().UTC()))
+	var rows []store.OperationFollowup
+	must(h.db.Find(&rows).Error)
+	for _, row := range rows {
+		if row.ID == future.ID {
+			if row.Checks != 0 || row.Active == nil || !strings.Contains(string(row.CurrentSample), "future-format") {
+				t.Fatal("future sample was overwritten")
+			}
+		} else if row.Checks != 1 {
+			t.Fatalf("supported topic %s was not sampled", row.Topic)
+		}
+	}
+	operationsRequest(t, router, "POST", followupPath+"/"+interaction.ID+"/finish", "", 200, nil)
+	read("", legacy)
+	read("?include_interaction=1", all)
+}
+
+func TestFollowupMissingMetrics(t *testing.T) {
+	h, _ := operationsFixture(t)
+	if err := h.db.AutoMigrate(&store.OperationFollowup{}); err != nil {
+		t.Fatal(err)
+	}
+	user := AuthUser{ID: uuid.NewString(), Role: "operator"}
+	router := operationsRouter(h.api, &user)
+	active := true
+	row := store.OperationFollowup{Base: store.NewBase(), OwnerID: user.ID, Topic: "interaction", Active: &active, Checks: 1,
+		Baseline:      []byte(`{"scope":"before","values":[{"label":"pending","value":1}]}`),
+		CurrentSample: []byte(`{"values":null,"history":[{"change":"decreased","values":null},{"change":"stable","values":[]},{"change":"decreased","values":[{"label":"pending","value":null}]}]}`)}
+	if err := h.db.Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	var list struct {
+		Items []struct {
+			Change  string
+			Current []piMetric
+			History []struct {
+				Change string
+				Values []piMetric
+			}
+		}
+	}
+	body := operationsRequest(t, router, "GET", followupPath+"?include_interaction=1", "", 200, &list)
+	if len(list.Items) != 1 || list.Items[0].Change != "unknown" || list.Items[0].Current == nil || len(list.Items[0].History) != 3 {
+		t.Fatal("missing sample was interpreted as a change", body)
+	}
+	for _, check := range list.Items[0].History {
+		if check.Change != "unknown" || check.Values == nil || len(check.Values) != 0 {
+			t.Fatal("missing history was presented as measured", body)
+		}
+	}
+	path := followupPath + "/" + row.ID + "/finish"
+	operationsRequest(t, router, "POST", path, `{"checks":1,"outcome":"verified"}`, 400, nil)
+	operationsRequest(t, router, "POST", path, `{"checks":1,"outcome":"stopped"}`, 200, nil)
 }
 
 // This exercise is shared by the SQLite and MySQL suites. Other operators'

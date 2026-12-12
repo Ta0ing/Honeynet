@@ -45,12 +45,18 @@ func (c *Client) reconcilePots(ctx context.Context, session *wsSession, ref stri
 		Operation: "pot", RefID: ref, NodeID: c.cfg.NodeID, Revision: cmd.Revision,
 		Results: []protocol.PotResult{},
 	}
+	// Sorting for the revision digest and resolving the wire service must
+	// not mutate the snapshot held by a caller that retries this command.
+	cmd.Pots = slices.Clone(cmd.Pots)
 	if err := c.acceptPots(cmd); err != nil {
 		receipt.Error = err.Error()
 		if cmd.NodeID == c.cfg.NodeID && cmd.Revision >= session.potRevision {
 			session.readiness.potsApplied(cmd.Revision, nil, nil)
 		}
 		return receipt
+	}
+	for i, pot := range cmd.Pots {
+		cmd.Pots[i] = pot.LocalTarget()
 	}
 	receipt.Results = c.runtime.Apply(ctx, cmd.Pots)
 	session.potRevision, session.potRefID = cmd.Revision, ref

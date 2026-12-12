@@ -161,12 +161,15 @@ func runHoneynetLoop(t *testing.T, source, reason string) {
 			if e.SessionID != "" {
 				t.Fatal("raw request became an interaction step")
 			}
+			if strings.Contains(e.RawPacket+string(e.Payload), cookie.Value) {
+				t.Fatal("report session cookie entered ordinary HTTP evidence")
+			}
 			switch e.PotID {
 			case plain.ID:
 				plainHTTP++
 			case active.ID:
 				activeHTTP++
-				if strings.Contains(string(e.Payload), cookie.Value) {
+				if strings.Contains(string(e.Payload), marker) && strings.Contains(string(e.Payload), "/status/history") {
 					original = e.EventID
 				}
 			}

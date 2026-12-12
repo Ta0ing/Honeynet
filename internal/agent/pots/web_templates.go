@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/honeynet/honeynet/internal/agent/protocol"
 )
@@ -173,8 +172,7 @@ func resolveWebTemplateEntry(templateRoot, code string, entry webTemplateConfig)
 }
 
 type WebTemplateService struct {
-	listener     net.Listener
-	server       *http.Server
+	httpListener
 	code         string
 	templateRoot string
 	tlsProvider  TLSProvider
@@ -197,26 +195,20 @@ func (s *WebTemplateService) Start(ctx context.Context, target protocol.PotTarge
 		}
 	}
 	s.template = template
-	s.listener = listener
 	defense := newAIDefense(target.Config)
-	s.server = &http.Server{
-		Handler: http.MaxBytesHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			s.handle(w, r, sink, defense)
-		}), 128<<10),
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       30 * time.Second,
-		MaxHeaderBytes:    64 << 10,
-		ConnContext: func(ctx context.Context, connection net.Conn) context.Context {
-			return context.WithValue(ctx, localAddressKey{}, connection.LocalAddr())
-		},
-	}
-	go serveHTTP(ctx, listener, s.server)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.handle(w, r, sink, defense)
+	})
+	s.startHTTP(ctx, listener, handler, 128<<10)
 	return nil
 }
 
 func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink Sink, defense *aiDefense) {
 	defer r.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10+1))
+	r, raw := readEvidence(w, r, 64<<10+1)
+	if r == nil {
+		return
+	}
 	truncated := len(raw) > 64<<10
 	if truncated {
 		raw = raw[:64<<10]
@@ -380,13 +372,4 @@ func copyWebTemplateHeaders(destination http.Header, source map[string]string, r
 		}
 		destination.Set(name, value)
 	}
-}
-
-func (s *WebTemplateService) Stop() error {
-	if s.server == nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	return s.server.Shutdown(ctx)
 }

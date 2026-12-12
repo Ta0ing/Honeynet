@@ -7,7 +7,7 @@ Honeynet 是面向企业安全场景的蜜网与欺骗防御平台。先安装�
 
 [蜜网交互与验收](docs/reviews/2026-12-12-honeynet.md) · [业务覆盖](docs/reviews/2026-12-12-coverage.md) · [Pi 值班简报](docs/reviews/2026-12-12-pi-honeynet.md) · [异机恢复](docs/reviews/2026-12-12-offsite.md) · [登录轮换](docs/reviews/2026-12-12-credentials.md)
 
-当前源码为 **0.27.0** 系列。通用 HTTP/HTTPS 蜜罐支持[多轮业务交互](docs/reviews/2026-12-12-ai-interaction.md)。控制台从同一条交互轨迹查看页面访问、探测信号、局部限流、告警送达与人工确认。AI 防御和动态业务交互默认关闭。
+当前源码为 **0.28.0** 系列。[高交互蜜罐](docs/reviews/2026-12-12-honeynet-interactions.md)提供报表状态页、中英文对话和只读模拟终端。事件详情按会话还原交互，Pi 运营简报汇总部署回执、响应来源和探测事件，支持人工复核。AI 防御及各交互开关均默认关闭。
 
 ## 已打包版本
 
@@ -378,16 +378,18 @@ Server 是蜜罐实例的唯一控制面：`GET/POST/PUT/DELETE /api/v1/pots` �
 ```
 
 - 设置为 `false` 或从完整配置中移除该字段即可关闭。更新时省略整个 `config` 会保留原配置。Agent 应用变更时重建实例，清空计数。
-- Agent 检查模型接口路径（如 `/v1/models`）、智能体发现路径（如 `/mcp`、`/llms.txt`），以及查询串和请求体各前 8 KiB 中的中英文提示操纵短语。每个请求最多计一次。
+- Agent 检查模型接口路径（如 `/v1/models`）、智能体发现路径（如 `/mcp`、`/llms.txt`），以及查询串和请求体各前 8 KiB 中的中英文提示操纵短语。还可识别 MCP 初始化和工具列表请求。每个请求最多计一次。
 - 同一实例按连接来源 IP 分开计数，忽略 `X-Forwarded-For`。从首次命中起的 30 秒内，第 3 次及后续命中返回 HTTP 429，`Retry-After` 给出剩余秒数。重试不延长窗口，其他请求保持原响应。每个实例最多保存 1,024 个来源窗口，后续命中时清理过期记录，满载时先淘汰最早的窗口。
-- `web.ai_defense` 与 `web.ai_interaction` 为系统保留事件名。已有使用这些名称的自定义模板应改名。
-- 用 `GET /api/v1/events?event_type=web.ai_defense` 查询防护事件。每个窗口前两次命中记为 `observe`，首次限流记为 `rate_limit`，之后不再重复生成防护事件。事件附带信号类别、动作、次数、阈值与时间信息。已建立会话时另附随机交互编号和步骤序号。原有 `web.request` 和模板字段、凭据取证继续生效，包括返回 429 的请求。
+- `web.ai_defense`、`web.ai_interaction`、`web.ai_chat` 与 `terminal.ai_interaction` 为系统保留事件名。已有使用这些名称的自定义模板应改名。
+- 用 `GET /api/v1/events?event_type=web.ai_defense` 查询防护事件。每个窗口前两次命中记为 `observe`，首次限流记为 `rate_limit`，之后不再重复生成防护事件。事件附带信号类别、动作、次数、阈值与时间信息。已建立会话时另附随机交互编号和步骤序号。普通门户及模板的原有取证继续生效。启用业务对话后，聊天路径不采集原始请求。通用 Web、Web 模板与 Elasticsearch 采集前移除报表会话 Cookie。
 
 这些信号无法证明访问者使用了 AI。普通脚本也可能命中，经过 NAT 或反向代理的访问者可能共享计数。分散来源、低频请求和未命中特征的输入可能漏检。
 
-### 多轮 Web 业务交互
+### 多轮业务交互
 
 在支持 `web.ai_interaction` 的通用 HTTP/HTTPS 实例启用 AI 防御后，可单独打开「动态业务交互」。访问者能在虚构的报表队列中查看概览、详情与两页历史。可选本地模型仅生成限定的状态和数值，未配置、超时或过载时使用本地模拟。每次响应的来源和原因均可核对。关闭 AI 防御时同时关闭此项。
+
+同一 Web 实例还可开启[业务对话](docs/reviews/2026-12-12-chat.md)，在状态页和聊天间延续队列。SSH 与 Telnet 的[模拟终端](docs/reviews/2026-12-12-simulated-terminal.md)使用独立开关，开启后无需登录，只处理有限的只读查询。两者均在本地识别意图，模型只接收枚举和合成数据。
 
 在事件详情中打开「交互轨迹」，查看同一会话的最近 64 个步骤及其告警。通知送达和人工确认分别显示。参阅[交互说明](docs/reviews/2026-12-12-ai-interaction.md)和 [SOAR 隔离联测](docs/reviews/2026-12-12-soar-integration.md)。
 

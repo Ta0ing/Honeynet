@@ -145,7 +145,7 @@ type addressCoverage struct {
 	scope            string // local follow-up comparison only
 }
 
-func readAddressCoverage(tx *gorm.DB, nodes []nodePosture, web *piWebCoverage) (*addressCoverage, error) {
+func readAddressCoverage(tx *gorm.DB, nodes []nodePosture, interactions *piInteractionCoverage) (*addressCoverage, error) {
 	owners := make(map[netip.Addr]*scopeOwner)
 	if err := scanScopeInventory(tx, owners, true); err != nil {
 		// Only pre-inventory installations may omit this projection. A malformed
@@ -157,7 +157,7 @@ func readAddressCoverage(tx *gorm.DB, nodes []nodePosture, web *piWebCoverage) (
 		}
 		return nil, err
 	}
-	listeners, err := matchScopeAddresses(tx, nodes, owners, web)
+	listeners, err := matchScopeAddresses(tx, nodes, owners, interactions)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +199,7 @@ func matchScopeCandidates(tx *gorm.DB, nodes map[string]*scopeNode, owners map[n
 	return nil
 }
 
-func matchScopeAddresses(tx *gorm.DB, nodes []nodePosture, owners map[netip.Addr]*scopeOwner, web *piWebCoverage) (scopeListeners, error) {
+func matchScopeAddresses(tx *gorm.DB, nodes []nodePosture, owners map[netip.Addr]*scopeOwner, interactions *piInteractionCoverage) (scopeListeners, error) {
 	var counts scopeListeners
 	posture := make(map[string]*scopeNode, len(nodes))
 	for i := range nodes {
@@ -223,14 +223,21 @@ func matchScopeAddresses(tx *gorm.DB, nodes []nodePosture, owners map[netip.Addr
 			WHEN JSON_TYPE(JSON_EXTRACT(config, '$.bind')) = 'STRING' THEN JSON_UNQUOTE(JSON_EXTRACT(config, '$.bind'))
 			END END`
 	}
-	columns := "node_id, desired_status, actual_status, " + bindColumn
-	var id, desired, actual, service string
+	columns := "node_id, desired_status, actual_status"
+	var id, desired, actual string
 	var bind *string
-	var defense, interaction bool
-	fields := []any{&id, &desired, &actual, &bind}
-	if web != nil {
-		columns += piWebColumns(tx.Dialector.Name() == "mysql")
-		fields = append(fields, &service, &defense, &interaction)
+	var target piInteractionTarget
+	var keys []string
+	fields := []any{&id, &desired, &actual}
+	// A nil inventory requests only the interaction flags. Even an empty
+	// (non-nil) inventory still needs the listener breakdown.
+	if owners != nil {
+		columns += ", " + bindColumn
+		fields = append(fields, &bind)
+	}
+	if interactions != nil {
+		columns += piInteractionColumns(tx.Dialector.Name() == "mysql")
+		fields = append(fields, &target.id, &target.service, &target.defense, &target.interaction, &target.chat, &target.terminal)
 	}
 	rows, err := tx.Model(&store.PotInstance{}).Select(columns).
 		Where("desired_status = 'running' OR actual_status = 'running'").Rows()
@@ -247,8 +254,13 @@ func matchScopeAddresses(tx *gorm.DB, nodes []nodePosture, owners map[netip.Addr
 			continue
 		}
 		verified := node.Coverage == "confirmed" && desired == "running" && actual == "running"
-		if web != nil && desired == "running" {
-			web.observe(node.nodePosture, service, verified, defense, interaction)
+		if interactions != nil && desired == "running" {
+			if key := interactions.observe(node.nodePosture, target, verified); key != "" {
+				keys = append(keys, key)
+			}
+		}
+		if owners == nil {
+			continue
 		}
 		var ip netip.Addr
 		if bind != nil {
@@ -279,6 +291,9 @@ func matchScopeAddresses(tx *gorm.DB, nodes []nodePosture, owners map[netip.Addr
 			counts.Unknown++
 			node.unknown = true
 		}
+	}
+	if interactions != nil {
+		interactions.scope = scopeDigest(keys)
 	}
 	return counts, rows.Err()
 }

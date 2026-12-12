@@ -127,6 +127,9 @@ func TestAIDefensePotAPI(t *testing.T) {
 		`{"ai_interaction":true}`, `{"ai_defense":false,"ai_interaction":true}`,
 		`{"ai_defense":true,"ai_interaction":"true"}`, `{"ai_interaction":null}`,
 		`{"ai_interaction_url":"ignored"}`, `{"decoy_model_key":"ignored"}`,
+		`{"ai_chat":true}`, `{"ai_defense":true,"ai_chat":true}`, `{"ai_chat":null}`,
+		`{"ai_chat":1}`, `{"ai_terminal":"false"}`, `{"ai_terminal":true}`,
+		`{"ai_chat_url":"ignored"}`, `{"AI_TERMINAL_MODEL":"ignored"}`,
 	} {
 		send("PUT", path, `{"config":`+bad+`}`, 400)
 	}
@@ -135,6 +138,25 @@ func TestAIDefensePotAPI(t *testing.T) {
 	if err := db.First(&pot).Error; err != nil || potProtocolTarget(pot).Config["ai_interaction"] != true {
 		t.Fatalf("dynamic interaction did not reach the node target: %v", err)
 	}
+	chat := strings.Replace(interaction, "true}}", `true,"ai_chat":true}}`, 1)
+	terminal := strings.Replace(strings.Replace(create, "http", "ssh", 1), "ai_defense", "ai_terminal", 1)
+	capabilities := func(values ...string) {
+		t.Helper()
+		if err := db.Model(&node).Update("capabilities", normalizeCapabilities(append([]string{"pot.http", "pot.ssh"}, values...))).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	capabilities("web.ai_defense", "web.ai_interaction")
+	send("PUT", path, chat, 409)
+	send("POST", "/pots", terminal, 409)
+	capabilities("web.ai_chat", "terminal.ai_interaction")
+	send("PUT", path, chat, 409)
+	capabilities("web.ai_defense", "web.ai_interaction", "web.ai_chat", "terminal.ai_interaction")
+	send("PUT", path, chat, 200)
+	send("POST", path+"/start", "", 200)
+	capabilities("web.ai_defense", "web.ai_interaction")
+	send("POST", path+"/start", "", 409)
+	send("PUT", path, interaction, 200)
 	if err := db.Model(&node).Update("capabilities", normalizeCapabilities([]string{"pot.http", "web.ai_defense"})).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -146,6 +168,19 @@ func TestAIDefensePotAPI(t *testing.T) {
 	send("POST", path+"/start", "", 409)
 	send("PUT", path, strings.Replace(enable, "true", "false", 1), 200)
 	checkReadback(false)
+	capabilities("terminal.ai_interaction")
+	terminal = strings.Replace(terminal, `"name":"demo"`, `"name":"queue","port":2222`, 1)
+	send("POST", "/pots", terminal, 201)
+	var shell store.PotInstance
+	if err := db.First(&shell, "service_code = ?", "ssh").Error; err != nil || potProtocolTarget(shell).Config["ai_terminal"] != true {
+		t.Fatalf("terminal settings missing: %v", err)
+	}
+	path = "/pots/" + shell.ID
+	send("POST", path+"/start", "", 200)
+	capabilities()
+	send("POST", path+"/start", "", 409)
+	send("PUT", path, `{"config":{"ai_terminal":false}}`, 200)
+	send("POST", path+"/start", "", 200)
 }
 
 func TestPotActionPersistenceFailureStopsDispatch(t *testing.T) {

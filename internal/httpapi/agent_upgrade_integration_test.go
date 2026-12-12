@@ -90,6 +90,9 @@ func TestLinuxAgentUpgrade(t *testing.T) {
 	t.Run("mysql_insights", func(t *testing.T) {
 		checkDashboardInsights(t, ingestTestAPIForDB(t, db, nil))
 	})
+	t.Run("mysql_pi_interactions", func(t *testing.T) {
+		checkPiInteractionActivity(t, ingestTestAPIForDB(t, db, nil))
+	})
 	t.Run("mysql_sources", func(t *testing.T) {
 		checkSourceActivity(t, ingestTestAPIForDB(t, db, nil))
 	})
@@ -126,6 +129,9 @@ func TestLinuxAgentUpgrade(t *testing.T) {
 		})
 		t.Run("clickhouse_insights", func(t *testing.T) {
 			checkDashboardInsights(t, ingestTestAPIForDB(t, db, repo))
+		})
+		t.Run("clickhouse_pi_interactions", func(t *testing.T) {
+			checkPiInteractionActivity(t, ingestTestAPIForDB(t, db, repo))
 		})
 		t.Run("clickhouse_sources", func(t *testing.T) {
 			checkSourceActivity(t, ingestTestAPIForDB(t, db, repo))

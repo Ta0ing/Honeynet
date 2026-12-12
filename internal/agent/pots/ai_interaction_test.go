@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -240,7 +241,11 @@ func TestAIInteractionModelContinuity(t *testing.T) {
 			}
 		}
 		prompts <- prompt
-		io.WriteString(w, completion(`{"status":"maintenance","processed":48,"queued":8}`))
+		n := 8
+		if prompt.Shift {
+			n = 16
+		}
+		io.WriteString(w, completion(fmt.Sprintf(`{"status":"maintenance","processed":48,"queued":%d}`, n)))
 	}))
 	defer srv.Close()
 	setDecoyModel(t, srv.URL+"/v1/chat/completions", "queue-v1", "fixture-key")
@@ -277,7 +282,7 @@ func TestAIInteractionModelContinuity(t *testing.T) {
 		}
 		prompt := <-prompts
 		if prompt.Stage != tc.stage || prompt.Page != tc.page || prompt.Activity != tc.action || prompt.Previous != previous ||
-			i > 0 && prompt.Last != (statusSample{"maintenance", 48, 8}) {
+			prompt.Shift != (i == 2) || i > 0 && prompt.Last != (statusSample{"maintenance", 48, []int{0, 8, 8, 16, 8}[i]}) {
 			t.Fatalf("invalid multi-turn context %+v", prompt)
 		}
 		previous = tc.stage
@@ -348,6 +353,24 @@ func TestAIInteractionSessionIsolation(t *testing.T) {
 			t.Fatal("expired sessions retained")
 		}
 	})
+}
+
+func TestAIInteractionPinnedHistoryKeepsLiveIntervals(t *testing.T) {
+	setDecoyModel(t, "", "", "")
+	a := newAIInteraction(interactionTarget("http", 8080))
+	s := a.session(httptest.NewRequest("GET", "/status", nil), true)
+	first, _, _ := s.next(t.Context(), a.model, "history", 1)
+	pinned := s.history
+	second, _, _ := s.next(t.Context(), a.model, "history", 2)
+	again, _, _ := s.next(t.Context(), a.model, "history", 1)
+	if !slices.Equal(first.History, again.History) || !slices.Equal(second.History, pinned[3:]) {
+		t.Fatal("history page moved during pagination")
+	}
+	details, _, _ := s.next(t.Context(), a.model, "details", 1)
+	if !slices.Equal(details.History, []statusSample{again.Current, second.Current, first.Current}) ||
+		details.Total != first.Total+second.Current.Processed+again.Current.Processed+details.Current.Processed {
+		t.Fatal("pagination lost an interval in the live queue")
+	}
 }
 
 func TestAIInteractionConcurrentTurns(t *testing.T) {

@@ -37,6 +37,7 @@ try {
     if (path.startsWith('/api/v1/operations/pi') || path.startsWith('/api/v1/ai')) errors.push('unexpected model request');
     if (path === prefix && req.method() === 'GET') {
       reads++;
+      if (url.searchParams.get('include_interaction') !== '1') errors.push('missing interaction opt-in');
       if (fail) { fail = false; return reply({}, 503); }
       return reply({ items, server_time: stamp });
     }
@@ -164,6 +165,32 @@ try {
   await changed.getByRole('button', { name: '结束跟进' }).click();
   await changed.getByText(/仅表示完成人工核查/).waitFor();
   assert.equal(await changed.getByRole('button', { name: '已核实' }).isEnabled(), true);
+  await fit();
+
+  // A briefly downgraded scheduler could leave empty metrics in current
+  // samples and history. A newer server could also return unfamiliar topics.
+  const gap = { ...first, id: 'gap', topic: 'interaction', finished_at: null, outcome: undefined,
+    change: 'decreased', current: null, history: [
+      null, { at: stamp, via: 'scheduled', change: 'decreased', values: null },
+      { at: stamp, via: 'manual', change: 'stable', values: [{ label: '排队事件', value: null }] },
+    ] };
+  items.splice(0, items.length, null, { ...first, topic: 'future' }, { ...first, topic: 'toString' }, gap,
+    { ...gap, id: 'missing-baseline', topic: 'coverage', baseline: [], current: coverage, history: null },
+    { ...gap, id: 'broken-metric', topic: 'delivery', baseline: delivery, current: [null], history: [] });
+  await page.goto(base.origin + '/dashboard');
+  await button('我的跟进').click();
+  const review = drawer.locator('article').filter({ hasText: 'AI 交互核查' });
+  await review.getByText('观测不足', { exact: true }).waitFor();
+  assert.equal(await drawer.locator('article').count(), 3);
+  assert.equal(await drawer.getByText('缺少基线或最近一次复核指标，无法比较。').count(), 3);
+  assert.deepEqual(await review.locator('td:last-child').allTextContents(), ['—', '—', '—']);
+  await review.getByText('最近 2 次复核').click();
+  assert.equal(await review.getByText('本次没有可用指标。').count(), 2);
+  assert.equal(await review.getByText(/(手动|自动) · 观测不足/).count(), 2);
+  await review.getByRole('button', { name: '结束跟进' }).click();
+  assert(await review.getByRole('button', { name: '已核实' }).isDisabled());
+  assert(await review.getByRole('button', { name: '停止观察' }).isEnabled());
+  assert.equal(writes.length, 4);
   await fit();
   assert.deepEqual(errors, []);
   console.log('Follow-ups passed: roles, local baseline, conflict recovery, deltas, missing data, archive and dark/mobile.');

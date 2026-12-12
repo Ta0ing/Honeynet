@@ -7,6 +7,41 @@ const links = {
   alerts: '/alerts?status=new',
 } as const;
 
+export const interactionKinds = {
+  web: { label: '动态业务交互', type: 'web.ai_interaction' },
+  chat: { label: '业务对话', type: 'web.ai_chat' },
+  terminal: { label: '模拟终端', type: 'terminal.ai_interaction' },
+} as const;
+export type InteractionKind = keyof typeof interactionKinds;
+export const interactionKeys = Object.keys(interactionKinds) as InteractionKind[];
+type Deployment = { configured: number; applied: number };
+type Counts = { model: number; fallback: number; unconfigured: number; local: number; unknown: number };
+type Activity = Record<InteractionKind, Counts> & { probes?: { observed: number; limited: number; unknown: number } };
+export type InteractionReview = Record<InteractionKind, Deployment> & { activity?: Activity };
+
+export function interactionPath(kind: InteractionKind | 'probes', observedAt: string) {
+  const to = new Date(observedAt);
+  const from = new Date(to.getTime() - 24 * 60 * 60 * 1000);
+  return '/events?' + new URLSearchParams({
+    view: 'raw', event_type: kind === 'probes' ? 'web.ai_defense' : interactionKinds[kind].type,
+    from: from.toISOString(), to: to.toISOString(),
+  });
+}
+
+const isCount = (n: number) => Number.isSafeInteger(n) && n >= 0;
+function validInteractions(review: InteractionReview) {
+  const p = review?.activity?.probes;
+  if (p !== undefined && (!p || ![p.observed, p.limited, p.unknown].every(isCount))) return false;
+  return interactionKeys.every(key => {
+    const d = review?.[key];
+    if (!d || !isCount(d.configured) || !isCount(d.applied) || d.applied > d.configured) return false;
+    if (review.activity === undefined) return true;
+    const c = review.activity?.[key];
+    return c && [c.model, c.fallback, c.unconfigured, c.local, c.unknown].every(isCount) && c.unconfigured <= c.fallback;
+  }) && (review.web.configured > 0 || review.terminal.configured > 0) &&
+    review.chat.configured <= review.web.configured && review.chat.applied <= review.web.applied;
+}
+
 export type Topic = keyof typeof links;
 export type Objective = 'shift' | 'coverage' | 'delivery';
 type Metric = { label: string; value: number; focus?: 'urgent' | 'aging' | 'addresses' };
@@ -17,6 +52,7 @@ export type Briefing = {
   expiresAt: string;
   summary_source: 'snapshot' | 'model';
   summary: string;
+  interactions?: InteractionReview;
   recommendations: { topic: Topic; reason: string; action: string; path: string }[];
 };
 export type Plan = { run_id: string; observed_at: string; expires_at: string; topics: Topic[] };
@@ -35,7 +71,7 @@ export function validPlan(plan: Plan, objective: Objective) {
 
 export function readMetrics(item: Evidence, topic: Topic) {
   if (item?.topic !== topic || !Array.isArray(item.metrics) || !item.metrics.length ||
-      !item.metrics.every((metric) => hasText(metric?.label) && Number.isSafeInteger(metric.value) && metric.value >= 0)) return;
+      !item.metrics.every((metric) => hasText(metric?.label) && isCount(metric.value))) return;
   return item.metrics.map(({ label, value, focus }) => ({
     label, value, focus: topic === 'alerts' && (focus === 'urgent' || focus === 'aging') ||
       topic === 'coverage' && focus === 'addresses' ? focus : undefined,
@@ -44,12 +80,13 @@ export function readMetrics(item: Evidence, topic: Topic) {
 
 export function readReport(answer: Report, plan: Plan): Briefing | undefined {
   if (!hasText(answer?.summary) || !['snapshot', 'model'].includes(answer.summary_source) ||
+      (answer.interactions !== undefined && (!plan.topics.includes('coverage') || !validInteractions(answer.interactions))) ||
       !Array.isArray(answer.recommendations) || !answer.recommendations.every((item) =>
         plan.topics.includes(item?.topic) && hasText(item.reason) && hasText(item.action) &&
         (item.path === links[item.topic] || item.topic === 'coverage' && item.path === addressPath)) ||
       new Set(answer.recommendations.map(({ topic }) => topic)).size !== answer.recommendations.length) return;
   return { summary: answer.summary, summary_source: answer.summary_source, recommendations: answer.recommendations,
-    runID: plan.run_id, expiresAt: plan.expires_at };
+    interactions: answer.interactions, runID: plan.run_id, expiresAt: plan.expires_at };
 }
 
 // Keep the local path independent of the lazily loaded Pi runtime.

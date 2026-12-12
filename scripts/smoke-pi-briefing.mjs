@@ -25,7 +25,11 @@ try {
     coverage: [{ label: '蜜罐实例', value: 12 }, { label: '待核实实例', value: 1, focus: 'urgent' }],
     delivery: [{ label: '投递异常节点', value: 0 }, { label: '待上传事件', value: 1284 }],
   };
-  let mode = '', release;
+  let mode = '', release, interactions, reviewed = false, finished = false;
+  const counts = { model: 0, fallback: 0, unconfigured: 0, local: 0, unknown: 0 };
+  const deployment = {
+    web: { configured: 2, applied: 1 }, chat: { configured: 1, applied: 0 }, terminal: { configured: 1, applied: 1 },
+  };
   await context.route('**/*', async (route) => {
     const req = route.request(), url = new URL(req.url());
     if (url.origin !== base.origin) {
@@ -58,6 +62,7 @@ try {
         recommendations: topics.includes('alerts')
           ? [{ topic: 'alerts', reason: '2 条待确认。', action: '复核待确认告警', path: mode === 'badLocal' ? '//example.invalid' : topicPaths.alerts }]
           : [] };
+      if (interactions) data.interactions = interactions;
       if (mode === 'noInventory') {
         data.summary = '1/1 个节点运行已核实，暂无授权清单，业务 IP 覆盖未核实。';
         data.recommendations = [];
@@ -73,6 +78,21 @@ try {
     } else if (path === '/operations/followups' && req.method() === 'POST') {
       followups.push(req.postDataJSON());
       data = { id: 'fixture', source: 'snapshot', from_pi: false };
+    } else if (path === '/operations/followups' && interactions) {
+      const baseline = [{ label: '业务对话待核实', value: 1 }, { label: '模型响应', value: 3, focus: 'activity' }];
+      data = { server_time: plan.observed_at, items: [{
+        id: 'fixture', topic: 'interaction', source: 'model', from_pi: true, started_at: plan.observed_at, checked_at: plan.observed_at,
+        checks: reviewed ? 1 : 0, change: reviewed ? 'decreased' : 'pending', next_check_at: plan.expires_at,
+        baseline, current: reviewed ? [{ label: '业务对话待核实', value: 0 }, baseline[1]] : baseline,
+        finished_at: finished ? plan.observed_at : null, outcome: finished ? 'verified' : undefined,
+      }] };
+    } else if (path === '/operations/followups/fixture/check') {
+      assert.equal(req.method(), 'POST');
+      reviewed = true;
+    } else if (path === '/operations/followups/fixture/finish') {
+      assert.equal(req.method(), 'POST');
+      assert.deepEqual(req.postDataJSON(), { checks: 1, outcome: 'verified' });
+      finished = true;
     } else if (path.startsWith('/operations/pi/')) {
       requests.push([req.method(), path, req.postDataJSON()]);
       if (path === '/operations/pi/plan') {
@@ -89,6 +109,7 @@ try {
           { topic: 'alerts', reason: '当前有两条告警待确认。', action: '先核对告警详情', path: mode === 'link' ? '//example.invalid' : topicPaths.alerts },
           { topic: 'coverage', reason: '有一个实例的状态待核实。', action: '核实蜜罐运行状态', path: topicPaths.coverage },
         ] };
+        if (interactions) data.interactions = interactions;
         if (mode === 'healthy') data = { summary_source: 'snapshot', summary: '本次快照所选指标没有待跟进项。', recommendations: [] };
       } else errors.push('Unexpected Pi endpoint ' + path);
     } else if (req.method() !== 'GET') errors.push('Unexpected write ' + path);
@@ -296,6 +317,68 @@ try {
   await drawer.getByRole('link', { name: '查看业务地址清单' }).click();
   await page.waitForURL('**/dashboard?check=addresses');
   await page.locator('.coverage-scopes').waitFor();
+  mode = '';
+  interactions = { ...deployment };
+  await open('operator', '/dashboard', true);
+  const review = drawer.locator('.pi-interactions');
+  await review.getByText(/事件统计暂不可用/).waitFor();
+  interactions.activity = { web: counts, chat: counts, terminal: counts };
+  await button('刷新本地统计').click();
+  await review.getByText(/没有交互事件/).waitFor();
+  interactions.activity.terminal = { ...counts, local: 5 };
+  await button('刷新本地统计').click();
+  await review.getByText(/未观测到模型响应/).waitFor();
+  interactions.activity.chat = { ...counts, fallback: 1, unconfigured: 2 };
+  await button('刷新本地统计').click();
+  await drawer.getByText(/无法读取本地统计/).waitFor();
+  assert.equal(await review.count(), 0);
+
+  status.pi_enabled = true;
+  interactions.activity.chat = { ...counts, model: 3, fallback: 2, unconfigured: 1, unknown: 1, path: '//example.invalid' };
+  interactions.activity.probes = { observed: 9, limited: 2, unknown: 1, path: '//example.invalid' };
+  await open('operator', '/dashboard', true);
+  requests.length = 0;
+  await button('开始研判').click();
+  await drawer.getByText('Pi 模型排序').waitFor();
+  await review.getByText(/其中 1 条因未配置模型而回退/).waitFor();
+  const rows = name => review.getByRole('table', { name }).locator('tbody tr').evaluateAll(
+    list => list.map(row => Array.from(row.cells, cell => cell.textContent.trim())));
+  assert.deepEqual(await rows('交互能力部署'), [
+    ['动态业务交互', '2', '1', '1'], ['业务对话', '1', '0', '1'], ['模拟终端', '1', '1', '0'],
+  ]);
+  assert.deepEqual(await rows('交互响应来源'), [
+    ['业务对话', '3', '2', '0', '1'], ['模拟终端', '0', '0', '5', '0'],
+  ]);
+  const chatEvents = review.getByRole('link', { name: '业务对话' });
+  const link = new URL(await chatEvents.getAttribute('href'), base);
+  assert.equal(link.origin, base.origin);
+  assert.equal(link.pathname, '/events');
+  assert.deepEqual(Object.fromEntries(link.searchParams), { view: 'raw', event_type: 'web.ai_chat',
+    from: new Date(Date.parse(plan.observed_at) - 86400000).toISOString(), to: plan.observed_at });
+  await review.getByText(/仅观察 9 条 · 首次限流 2 条 · 待核实 1 条/).waitFor();
+  const probeLink = new URL(link);
+  probeLink.searchParams.set('event_type', 'web.ai_defense');
+  assert.equal(await review.getByRole('link', { name: '查看探测记录' }).getAttribute('href'), probeLink.pathname + probeLink.search);
+  assert.equal(await review.getByRole('link', { name: '查看蜜罐实例' }).getAttribute('href'), '/pots');
+  assert.deepEqual(requests.at(-1)[2], { evidence: plan.topics.map(topic => ({ topic, receipt: 'private-' + topic })) });
+  await review.scrollIntoViewIfNeeded();
+  await inspect('pi-interactions-mobile');
+  await review.getByRole('button', { name: '加入跟进' }).click();
+  await review.getByRole('button', { name: '查看跟进' }).click();
+  assert.deepEqual(followups.at(-1), { topic: 'interaction', run_id: 'fixture' });
+  const follow = page.locator('.followups');
+  await follow.getByText('待首次复核').waitFor();
+  await follow.getByRole('button', { name: '立即复核' }).click();
+  await follow.getByText('指标下降').waitFor();
+  await follow.getByRole('button', { name: '结束跟进' }).click();
+  await follow.getByRole('button', { name: '已核实' }).click();
+  await follow.getByText('已结束（1）').click();
+  await follow.getByText('已完成人工核查').waitFor();
+  assert.equal(await follow.evaluate(el => el.scrollWidth > el.clientWidth), false);
+  assert.equal(requests.length, 5);
+  await follow.getByRole('link', { name: '业务对话' }).click();
+  await page.waitForURL(link.href);
+  await drawer.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
   console.log('Pi briefing checks passed with mocked API responses.');
 } finally {

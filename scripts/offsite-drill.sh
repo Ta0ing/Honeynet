@@ -94,7 +94,8 @@ if [[ $2 == --check-agent ]]; then
     (SELECT COUNT(*) FROM decoys WHERE deleted_at IS NULL) +
     (SELECT COUNT(*) FROM alert_channels WHERE deleted_at IS NULL AND enabled=1) +
     (SELECT COUNT(*) FROM pot_instances WHERE deleted_at IS NULL AND
-      (node_id<>'$node' OR JSON_EXTRACT(config,'$.ai_defense')=true OR JSON_EXTRACT(config,'$.ai_interaction')=true))")
+      (node_id<>'$node' OR JSON_EXTRACT(config,'$.ai_defense')=true OR JSON_EXTRACT(config,'$.ai_interaction')=true
+       OR JSON_EXTRACT(config,'$.ai_chat')=true OR JSON_EXTRACT(config,'$.ai_terminal')=true))")
   [[ $scope == 0 ]] || { echo 'Agent check requires an isolated single-node profile' >&2; exit 1; }
   running=$(sql "SELECT COUNT(*) FROM pot_instances WHERE deleted_at IS NULL AND desired_status='running'")
   [[ $running =~ ^[1-9][0-9]*$ ]]

@@ -45,7 +45,7 @@ func bindPotTemplate(c *gin.Context) (potTemplateRequest, bool) {
 	req.Name = strings.TrimSpace(req.Name)
 	templateErr := validateTemplate(req.YAML)
 	if errors.Is(templateErr, webtemplate.ErrReservedEventType) {
-		fail(c, 400, "INVALID_TEMPLATE", "web.ai_defense 和 web.ai_interaction 是系统事件，请为 capture.event_type 选择其他名称")
+		fail(c, 400, "INVALID_TEMPLATE", "AI 防御、业务交互、对话和模拟终端使用系统保留事件，请更换 capture.event_type")
 		return req, false
 	}
 	if req.Name == "" || len(req.Name) > 128 || templateErr != nil {

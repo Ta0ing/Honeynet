@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/honeynet/honeynet/internal/agent/protocol"
 	"github.com/honeynet/honeynet/internal/webtemplate"
@@ -19,8 +18,7 @@ import (
 const maxTemplateRequestBody = 64 << 10
 
 type TemplateHTTPService struct {
-	listener net.Listener
-	server   *http.Server
+	httpListener
 }
 
 func (s *TemplateHTTPService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
@@ -35,27 +33,20 @@ func (s *TemplateHTTPService) Start(ctx context.Context, target protocol.PotTarg
 	if err != nil {
 		return err
 	}
-	s.listener = listener
 	defense := newAIDefense(target.Config)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.handle(w, r, target, document, sink, defense)
 	})
-	s.server = &http.Server{
-		Handler:           http.MaxBytesHandler(handler, 128<<10),
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       30 * time.Second,
-		MaxHeaderBytes:    64 << 10,
-		ConnContext: func(ctx context.Context, connection net.Conn) context.Context {
-			return context.WithValue(ctx, localAddressKey{}, connection.LocalAddr())
-		},
-	}
-	go serveHTTP(ctx, listener, s.server)
+	s.startHTTP(ctx, listener, handler, 128<<10)
 	return nil
 }
 
 func (s *TemplateHTTPService) handle(w http.ResponseWriter, request *http.Request, target protocol.PotTarget, document webtemplate.Document, sink Sink, defense *aiDefense) {
 	defer request.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(request.Body, maxTemplateRequestBody+1))
+	request, raw := readEvidence(w, request, maxTemplateRequestBody+1)
+	if request == nil {
+		return
+	}
 	truncated := len(raw) > maxTemplateRequestBody
 	if truncated {
 		raw = raw[:maxTemplateRequestBody]
@@ -119,15 +110,6 @@ func (s *TemplateHTTPService) handle(w http.ResponseWriter, request *http.Reques
 	if request.Method != http.MethodHead {
 		_, _ = io.WriteString(w, page.Response.Body)
 	}
-}
-
-func (s *TemplateHTTPService) Stop() error {
-	if s.server == nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	return s.server.Shutdown(ctx)
 }
 
 func matchTemplatePage(document webtemplate.Document, method, requestPath string) *webtemplate.Page {

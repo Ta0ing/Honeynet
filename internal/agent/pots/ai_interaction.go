@@ -19,12 +19,14 @@ import (
 const (
 	statusSessionLimit = 256
 	statusLifetime     = 5 * time.Minute
+	statusCookiePrefix = "report_sid_"
 )
 
 // State is private to one listener. The client cookie, random evidence ID
 // and fictional queue number are independent. None goes to the model.
 type aiInteraction struct {
 	model    *decoyModel
+	chat     bool
 	cookie   string
 	mu       sync.Mutex
 	sessions map[string]*statusSession
@@ -43,8 +45,13 @@ type statusSession struct {
 	stage     string
 	page      int
 	pending   bool
+	terminal  bool
+	intervals int
+	flat      bool
 	last      statusSample
 	history   [6]statusSample
+	pages     [6]statusSample
+	chat      chatState
 }
 
 func validateAIInteraction(target protocol.PotTarget) error {
@@ -53,14 +60,7 @@ func validateAIInteraction(target protocol.PotTarget) error {
 	if modelPortConflict(target) {
 		return errors.New("TCP listener overlaps the dedicated local interaction model endpoint")
 	}
-	value, exists := target.Config["ai_interaction"]
-	if !exists || value == false {
-		return nil
-	}
-	if value != true || target.Config["ai_defense"] != true || (target.Service != "http" && target.Service != "https") {
-		return errors.New("ai_interaction requires a boolean and can only be enabled on http or https with ai_defense")
-	}
-	return nil
+	return protocol.ValidateInteraction(target.Service, target.Config)
 }
 
 func modelPortConflict(target protocol.PotTarget) bool {
@@ -85,7 +85,8 @@ func newAIInteraction(target protocol.PotTarget) *aiInteraction {
 		return nil
 	}
 	return &aiInteraction{
-		model: localDecoyModel(target.Port), cookie: "report_sid_" + strconv.Itoa(target.Port),
+		chat:  target.Config["ai_chat"] == true,
+		model: localDecoyModel(target.Port), cookie: statusCookiePrefix + strconv.Itoa(target.Port),
 		sessions: make(map[string]*statusSession),
 	}
 }
@@ -115,11 +116,18 @@ func (a *aiInteraction) session(r *http.Request, create bool) *statusSession {
 	if len(a.sessions) >= statusSessionLimit {
 		a.evict()
 	}
+	s := newStatusSession(ip)
+	a.sessions[s.token] = s
+	a.expiry = append(a.expiry, s)
+	return s
+}
+
+func newStatusSession(ip netip.Addr) *statusSession {
 	var random [18]byte
 	rand.Read(random[:])
 	s := &statusSession{
 		token: rand.Text(), id: hex.EncodeToString(random[:16]), peer: ip,
-		until: now.Add(statusLifetime), queue: 1000 + (int(random[16])*256+int(random[17]))%9000,
+		until: time.Now().Add(statusLifetime), queue: 1000 + (int(random[16])*256+int(random[17]))%9000,
 	}
 	s.last = syntheticSample(s.queue)
 	s.total = s.last.Processed
@@ -127,8 +135,6 @@ func (a *aiInteraction) session(r *http.Request, create bool) *statusSession {
 		s.history[i] = syntheticSample(s.queue - i - 1)
 		s.total += s.history[i].Processed
 	}
-	a.sessions[s.token] = s
-	a.expiry = append(a.expiry, s)
 	return s
 }
 
@@ -136,6 +142,13 @@ func (a *aiInteraction) evict() {
 	delete(a.sessions, a.expiry[0].token)
 	a.expiry[0] = nil
 	a.expiry = a.expiry[1:]
+}
+
+func (a *aiInteraction) setSessionCookie(w http.ResponseWriter, r *http.Request, s *statusSession) {
+	http.SetCookie(w, &http.Cookie{
+		Name: a.cookie, Value: s.token, HttpOnly: true, Secure: r.TLS != nil, Path: "/",
+		SameSite: http.SameSiteStrictMode, MaxAge: int(statusLifetime / time.Second),
+	})
 }
 
 // Correlate observations and 429s with existing sessions without creating a
@@ -178,11 +191,9 @@ func (a *aiInteraction) serve(w http.ResponseWriter, r *http.Request, sink Sink)
 		return false
 	}
 	view, source, reason := s.next(r.Context(), a.model, stage, page)
+	view.Chat = a.chat
 	if view.Turn == 1 {
-		http.SetCookie(w, &http.Cookie{
-			Name: a.cookie, Value: s.token, HttpOnly: true, Secure: r.TLS != nil, Path: "/",
-			SameSite: http.SameSiteStrictMode, MaxAge: int(statusLifetime / time.Second),
-		})
+		a.setSessionCookie(w, r, s)
 	}
 
 	sink(protocol.NewEvent(protocol.AIInteractionCapability, endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context())), map[string]any{
@@ -198,6 +209,8 @@ func (a *aiInteraction) serve(w http.ResponseWriter, r *http.Request, sink Sink)
 }
 
 type statusView struct {
+	Chat                           bool
+	Note                           string
 	Queue, Page, Turn, Step, Total int
 	Stage                          string
 	Current                        statusSample
@@ -209,6 +222,7 @@ type statusView struct {
 // instead of applying a model answer based on stale counts.
 func (s *statusSession) next(ctx context.Context, model *decoyModel, stage string, page int) (statusView, string, string) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	prompt := statusPrompt{Stage: stage, Page: page, Previous: s.stage, Last: s.last, Activity: "browse"}
 	switch {
 	case s.turn == 0:
@@ -218,35 +232,48 @@ func (s *statusSession) next(ctx context.Context, model *decoyModel, stage strin
 	case stage == s.stage:
 		prompt.Activity = "paginate"
 	}
+	return s.advanceLocked(ctx, model, prompt)
+}
+
+// Caller holds s.mu on entry and return. Release it only for inference.
+func (s *statusSession) advanceLocked(ctx context.Context, model *decoyModel, prompt statusPrompt) (statusView, string, string) {
+	stage, page := prompt.Stage, prompt.Page
+	prompt.Shift, prompt.Terminal = s.flat, s.terminal
 	source, reason := "model", model.disabled
-	var current statusSample
+	var answer statusAnswer
 	if s.pending {
 		reason = "busy"
 	} else if reason == "" {
-		previousTurn := s.turn
+		previousTurn, interval := s.turn, s.intervals+1
 		s.pending = true
 		s.mu.Unlock()
-		current, reason = model.generate(ctx, prompt, previousTurn+1)
+		answer, reason = model.generate(ctx, prompt, interval)
 		s.mu.Lock()
 		s.pending = false
 		if previousTurn != s.turn && reason == "ok" {
 			reason = "busy"
 		}
 	}
+	// Pagination pins the displayed rows, not the underlying queue. A later
+	// details view or chat question must still see every intervening interval.
+	copy(s.history[1:], s.history[:])
+	s.history[0] = s.last
 	history := s.history
-	if stage != "history" || s.stage != "history" {
-		copy(history[1:], history[:])
-		history[0] = s.last
+	if stage == "history" {
+		if s.stage != "history" {
+			s.pages = history
+		}
+		history = s.pages
 	}
 	s.turn++
 	s.step++
 	view := statusView{
 		Queue: s.queue, Page: page, Turn: s.turn, Step: s.step, Total: s.total,
-		Stage: stage, History: history[(page-1)*3 : page*3], Current: current,
+		Stage: stage, History: history[(page-1)*3 : page*3], Current: answer.statusSample,
 	}
 	if reason != "ok" {
 		source = "fallback"
-		prompt.Previous, prompt.Last = s.stage, s.last
+		prompt.Previous, prompt.Last, prompt.Shift = s.stage, s.last, s.flat
 		opts := prompt.options()
 		seq := s.queue + view.Turn + len(stage) + page
 		view.Current = statusSample{
@@ -254,11 +281,17 @@ func (s *statusSession) next(ctx context.Context, model *decoyModel, stage strin
 			Processed: opts.processed[seq%len(opts.processed)],
 			Queued:    opts.queued[(seq+1)%len(opts.queued)],
 		}
+		if len(opts.notes) > 0 {
+			view.Note = opts.notes[seq%len(opts.notes)]
+		}
+	} else {
+		view.Note = answer.Note
 	}
 	view.Total += view.Current.Processed
-	s.last, s.total, s.history = view.Current, view.Total, history
+	s.flat = s.intervals > 0 && s.last == view.Current
+	s.intervals++
+	s.last, s.total = view.Current, view.Total
 	s.stage, s.page = stage, page
-	s.mu.Unlock()
 	return view, source, reason
 }
 
@@ -284,7 +317,7 @@ strong{text-transform:capitalize}table{border-collapse:collapse;width:100%;text-
 th,td{padding:.45rem .2rem;border-bottom:1px solid #dce2ea}small{color:#516780}
 </style></head><body><main>
 <small>Service status · Queue RD-{{.Queue}}</small><h1>Report delivery</h1>
-<nav><a href="/status">Overview</a><a href="/status/details">Details</a><a href="/status/history">History</a></nav>
+<nav><a href="/status">Overview</a><a href="/status/details">Details</a><a href="/status/history">History</a>{{if .Chat}}<a href="/status/chat">Ask about this queue</a>{{end}}</nav>
 <p><strong>{{.Current.Status}}</strong> · {{.Current.Processed}} reports delivered · {{.Current.Queued}} queued</p>
 <p>Batch total · {{.Total}} reports delivered</p>
 {{if eq .Stage "overview"}}<p>Scheduled exports and report notifications. Counts reflect the latest processing interval.</p>

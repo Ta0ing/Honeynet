@@ -39,8 +39,9 @@ type operationsTotals struct {
 		Attention      int   `json:"attention"`
 		Queued         int64 `json:"queued"`
 	} `json:"delivery"`
-	Alerts    pendingAlertCounts `json:"alerts"`
-	addresses *addressCoverage
+	Alerts       pendingAlertCounts `json:"alerts"`
+	addresses    *addressCoverage
+	interactions *piInteractionCoverage
 }
 
 type operationsSnapshot struct {
@@ -66,7 +67,7 @@ type nodePosture struct {
 	Forecast        *queueForecast           `json:"queue_forecast,omitempty"`
 
 	// Pi coverage only, never in the public posture.
-	webDefense, webInteraction bool
+	webDefense, webInteraction, webChat, aiTerminal bool
 }
 
 type potCounts struct {
@@ -79,23 +80,38 @@ func (a *API) operationsSnapshot(ctx context.Context) (operationsSnapshot, error
 }
 
 func (a *API) briefingSnapshot(ctx context.Context, includeAddresses bool) (operationsSnapshot, error) {
-	return a.readSnapshot(ctx, includeAddresses, nil)
+	return a.readSnapshot(ctx, includeAddresses, false)
 }
 
-func (a *API) readSnapshot(ctx context.Context, includeAddresses bool, web *piWebCoverage) (operationsSnapshot, error) {
+func (a *API) readSnapshot(ctx context.Context, includeAddresses, includeInteractions bool) (operationsSnapshot, error) {
 	var s operationsSnapshot
 	err := a.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
-		s, err = a.readOperations(tx, includeAddresses && web != nil)
-		if err == nil && includeAddresses {
-			s.addresses, err = readAddressCoverage(tx, s.nodes, web)
+		s, err = a.readOperations(tx, includeInteractions)
+		if err != nil {
+			return err
+		}
+		if includeInteractions {
+			s.interactions = &piInteractionCoverage{}
+		}
+		if includeAddresses {
+			s.addresses, err = readAddressCoverage(tx, s.nodes, s.interactions)
+		}
+		// An interaction-only check doesn't need an inventory. This also
+		// keeps it available on a pre-inventory installation.
+		if err == nil && s.addresses == nil && includeInteractions {
+			_, err = matchScopeAddresses(tx, s.nodes, nil, s.interactions)
 		}
 		return err
 	})
+	// Don't hold the control-plane transaction across analytical store I/O.
+	if err == nil && s.interactions.enabled() {
+		s.interactions.Activity = a.piActivity(ctx, s.ObservedAt)
+	}
 	return s, err
 }
 
-func (a *API) readOperations(tx *gorm.DB, includeWeb bool) (operationsSnapshot, error) {
+func (a *API) readOperations(tx *gorm.DB, includeInteractions bool) (operationsSnapshot, error) {
 	var s operationsSnapshot
 	var nodes []store.Node
 	var pots []potCounts
@@ -107,7 +123,7 @@ func (a *API) readOperations(tx *gorm.DB, includeWeb bool) (operationsSnapshot, 
 	s.ObservedAt = observed.UTC()
 	fields := []string{"id", "name", "status", "health_observation", "queued_events", "pot_revision", "pot_applied_revision",
 		"pot_sync_status", "detection_rule_status", "detection_rule_digest"}
-	if includeWeb {
+	if includeInteractions {
 		fields = append(fields, "capabilities")
 	}
 	if err := tx.Select(fields).Where("status <> ?", "revoked").Find(&nodes).Error; err != nil {
@@ -173,9 +189,11 @@ func (a *API) readOperations(tx *gorm.DB, includeWeb bool) (operationsSnapshot, 
 		case p.Desired > 0 && p.Mismatched == 0 && (v.Health.State == "healthy" || v.Health.State == "degraded"):
 			s.Coverage.Confirmed++
 			item.Coverage = "confirmed"
-			if includeWeb {
+			if includeInteractions {
 				_, item.webDefense = nodeSupportsCapability(node, protocol.AIDefenseCapability)
 				_, item.webInteraction = nodeSupportsCapability(node, protocol.AIInteractionCapability)
+				_, item.webChat = nodeSupportsCapability(node, protocol.AIChatCapability)
+				_, item.aiTerminal = nodeSupportsCapability(node, protocol.AITerminalCapability)
 			}
 		default:
 			s.Coverage.Unverified++

@@ -9,7 +9,7 @@ import { eventTypeLabel, formatHostPort, serviceName } from '../presentation';
 import { useAuth } from '../store';
 import {
   detectionsOf, DetectionRisk, displayNodeAddress, displayNodeName, observedNodeAddress,
-  payloadOf, readableEvidenceValue, threatIntelOf, ThreatIntelTags,
+  interactionEvents, interactionValue, payloadOf, readableEvidenceValue, threatIntelOf, ThreatIntelTags,
 } from './eventPresentation';
 import './eventEvidence.css';
 import InteractionTrail from './InteractionTrail';
@@ -18,10 +18,15 @@ function detectionSourceLabel(value: string) {
   return value === 'builtin' ? '内置规则' : value === 'custom' ? '自定义规则' : '导入规则';
 }
 
-const fieldLabels: Record<string, string> = {
+const interactionFields = {
   interaction_id: '交互编号', step: '步骤', turn: '交互轮次', retry_after_seconds: '响应时剩余秒数',
-  stage: '页面阶段', page: '页码', source: '来源', reason: '原因', status: '状态',
+  stage: '交互阶段', intent: '交互意图', page: '页码', source: '来源', reason: '原因', status: '状态',
+  prior_signals: '窗口内此前信号', pattern: '探测特征',
   signals: '命中信号', action: '动作', hits: '窗口内命中', threshold: '限流阈值', window_seconds: '统计窗口（秒）',
+};
+
+const fieldLabels: Record<string, string> = {
+  ...interactionFields,
   method: '请求方法', path: '请求路径', host: 'Host', scheme: '协议', user_agent: 'User-Agent', headers: '请求头', body: '请求正文',
   command: '命令', query: '查询语句', username: '用户名', password: '密码', protocol: '协议', mechanism: '认证方式', template_code: '蜜罐模板',
   template_name: '模板名称', template_source: '模板来源', body_truncated: '正文是否截断', matched: '是否匹配页面', filename: '文件名', content: '内容', name: '名称',
@@ -29,12 +34,15 @@ const fieldLabels: Record<string, string> = {
 
 function normalizedFields(row: any, serviceNames: Map<string, string>) {
   const payload = payloadOf(row);
-  return Object.entries(payload).filter(([key]) => !['raw_request', 'body_base64'].includes(key)).map(([key, value]) => ({
+  const interaction = interactionEvents.includes(row.event_type);
+  return Object.entries(payload).filter(([key]) => !['raw_request', 'body_base64'].includes(key) &&
+    !(interaction && key === 'page' && (payload.stage === 'chat' || payload.stage === 'terminal'))).map(([key, value]) => ({
     key,
     label: row.event_type === 'web.ai_defense' && key === 'action' ? '防御动作' : Object.hasOwn(fieldLabels, key) ? fieldLabels[key] : key,
     value: key === 'template_code' || key === 'service'
       ? serviceName(value, serviceNames)
-      : key === 'template_source' ? '内置 Web 模板资源' : key === 'action' && row.event_type === 'web.ai_defense' ? ({ observe: '已观察', rate_limit: '已限流' }[String(value)] || readableEvidenceValue(value)) : readableEvidenceValue(value),
+      : key === 'template_source' ? '内置 Web 模板资源'
+        : (interaction && interactionValue(key, value)) || readableEvidenceValue(value),
   }));
 }
 
@@ -200,6 +208,10 @@ function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceConte
   const packet = packetOf(event);
   const fields = normalizedFields(event, serviceNames);
   const body = payloadOf(event).body_base64;
+  // Legacy custom events may share a reserved name. Only suppress the
+  // original-data control for a strictly structured, packet-free record.
+  const summaryOnly = interactionEvents.includes(event.event_type) && !packet && !body &&
+    fields.length > 0 && fields.every(({ key }) => Object.hasOwn(interactionFields, key));
   const tags = Array.isArray(event.tags) ? [...new Set<string>(event.tags)] : [];
   return <div className="event-detail">
     <div className="evidence-heading">
@@ -207,8 +219,10 @@ function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceConte
       <Button type="text" icon={<IconLink />} onClick={copyLink}>复制事件链接</Button>
     </div>
     {manualLink && <Input readOnly aria-label="手动复制事件链接" value={manualLink} onFocus={(e) => e.target.select()} />}
-    {['web.ai_interaction', 'web.ai_defense'].includes(event.event_type) && /^[a-f0-9]{32}$/.test(payloadOf(event).interaction_id) &&
+    {interactionEvents.includes(event.event_type) && /^[a-f0-9]{32}$/.test(payloadOf(event).interaction_id) &&
       <InteractionTrail eventID={eventID} />}
+    {event.event_type === 'web.ai_defense' && !payloadOf(event).interaction_id &&
+      <Typography.Paragraph type="secondary">同一来源可能由多人共用。探测信号无法确认访问者是否使用 AI。</Typography.Paragraph>}
     <Detail label="事件时间" value={formatTime(event.ts)} />
     <Detail label="来源" value={event.src_ip ? formatHostPort(event.src_ip, event.src_port) : '未记录'} />
     <Detail label="被攻击节点" value={`${displayNodeName(event, nodes)} / ${formatHostPort(displayAddress, event.dst_port)}`} />
@@ -240,7 +254,7 @@ function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceConte
       </div>)}
     </section>}
     <div className="evidence-privacy">
-      {event.evidence_redacted ? <>
+      {summaryOnly ? <span>此交互事件仅记录行为摘要，未保存输入原文。</span> : event.evidence_redacted ? <>
         <span>凭据已脱敏，请求包和正文仅显示摘要。{canOperate && '查看原文会写入审计日志。'}</span>
         {canOperate && <Button size="small" icon={<IconSafe />} loading={revealing} onClick={reveal}>查看敏感原文</Button>}
       </> : event.sensitive_reveal_audited ? <>
@@ -251,7 +265,7 @@ function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceConte
     {packet ? <>
       <Typography.Title heading={6}>{event.sensitive_visible ? '原始请求包' : '请求包安全摘要'}</Typography.Title>
       <pre className="request-packet">{packet}</pre>
-    </> : <div className="packet-empty">此事件未保存原始请求包。</div>}
+    </> : !summaryOnly && <div className="packet-empty">此事件未保存原始请求包。</div>}
     {fields.length > 0 && <>
       <Typography.Title heading={6}>归一化字段</Typography.Title>
       <div className="normalized-fields">{fields.map((field) => <div key={field.key}><span>{field.label}</span><pre>{field.value}</pre></div>)}</div>

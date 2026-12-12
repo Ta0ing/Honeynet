@@ -4,12 +4,12 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useLocation } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../store';
-import { interactionSummary } from './eventPresentation';
+import { interactionSummary, interactionValue } from './eventPresentation';
 
 type Step = {
   event_id: string; ts: string; step: number; turn?: number; page?: number; stage?: string;
   source?: string; reason?: string; hits?: number; action?: string; retry_after_seconds?: number;
-  alert_count?: number;
+  intent?: string; signals?: string[]; pattern?: string; alert_count?: number;
 };
 type Trail = {
   items: Step[]; truncated: boolean;
@@ -46,7 +46,8 @@ export default function InteractionTrail({ eventID }: { eventID: string }) {
     return '?' + params.toString();
   };
   const mode = (s: Step) => s.source === 'model' ? <Tag color="arcoblue">本机模型</Tag>
-    : s.source === 'fallback' ? <Tag color="gray">本地模拟</Tag>
+    : s.source === 'local' ? <Tag>固定回复</Tag>
+    : s.source === 'fallback' ? <Tag color="gray">本地回退</Tag>
       : s.action === 'rate_limit' ? <Tag color="orange">HTTP 429</Tag> : <Tag>已观察</Tag>;
   return <section className="interaction-trail" aria-label="交互轨迹">
     <div className="evidence-heading">
@@ -61,6 +62,7 @@ export default function InteractionTrail({ eventID }: { eventID: string }) {
         <div>{current ? <strong>{title}</strong>
           : <Link to={stepLink(step.event_id)} replace state={location.state}>{title}</Link>}
           {!!step.alert_count && <Link className="interaction-alert" to={`/alerts?related_event=${encodeURIComponent(step.event_id)}`}>查看告警 ({step.alert_count})</Link>}
+          {!!step.signals?.length && <div className="interaction-signals">{interactionValue('signals', step.signals)}</div>}
         </div>
         {mode(step)}
       </li>;
@@ -69,7 +71,7 @@ export default function InteractionTrail({ eventID }: { eventID: string }) {
       <span>告警 {alerts.total} · 已确认 {alerts.acknowledged}</span>
       {alerts.total > 0 && <span>通知已送达 {alerts.sent} · 待投递 {alerts.pending} · 失败 {alerts.failed}</span>}
     </div>
-    {items.some(s => s.action === 'rate_limit') &&
-      <Typography.Text type="secondary">限流仅作用于该实例的同类请求。探测信号无法确认访问者是否使用 AI。</Typography.Text>}
+    {items.some(s => s.action) &&
+      <Typography.Text type="secondary">同一来源可能由多人共用。探测信号无法确认访问者是否使用 AI。{items.some(s => s.action === 'rate_limit') && '限流仅作用于该实例的同类请求。'}</Typography.Text>}
   </section>;
 }

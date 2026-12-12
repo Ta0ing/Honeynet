@@ -1,0 +1,28 @@
+.pot-editor .arco-modal-content {
+  max-height: calc(100dvh - 148px);
+  overflow-y: auto;
+}
+.pot-editor .arco-form-item { min-width: 0; margin-bottom: 16px; }
+.pot-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 0 16px;
+}
+.pot-editor .pot-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding-block: 12px;
+  margin: 0;
+  border-top: 1px solid var(--color-border-1);
+}
+.pot-editor .pot-option .arco-form-label-item { margin: 0; padding: 0; white-space: normal; }
+.pot-editor .pot-option small, .pot-service-hint {
+  display: block;
+  color: var(--color-text-2);
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 3px 0 0;
+}
+.pot-service-hint { margin: -8px 0 16px; }

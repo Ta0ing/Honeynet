@@ -9,17 +9,14 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/honeynet/honeynet/internal/agent/protocol"
 )
 
 type HTTPService struct {
-	listener    net.Listener
-	server      *http.Server
+	httpListener
 	secure      bool
 	tlsProvider TLSProvider
-	cancel      context.CancelFunc
 }
 
 func (s *HTTPService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
@@ -36,14 +33,22 @@ func (s *HTTPService) Start(ctx context.Context, target protocol.PotTarget, sink
 			return err
 		}
 	}
-	s.listener = listener
 	title := configString(target.Config, "title", "Enterprise Management Portal")
 	body := configString(target.Config, "body", "")
 	defense := newAIDefense(target.Config)
 	interaction := newAIInteraction(target)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer r.Body.Close()
-		raw, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+		// The chat namespace is private even for rejected methods, queries
+		// and malformed forms. Never snapshot a question or its headers.
+		if interaction != nil && interaction.chat && isChatPath(r.URL.Path) {
+			interaction.serveChat(w, r, defense, sink)
+			return
+		}
+		evidence, raw := readEvidence(w, r, 64<<10)
+		if evidence == nil {
+			return
+		}
 		form := r.URL.Query()
 		if strings.Contains(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
 			if parsed, err := url.ParseQuery(string(raw)); err == nil {
@@ -56,8 +61,8 @@ func (s *HTTPService) Start(ctx context.Context, target protocol.PotTarget, sink
 		if r.TLS != nil {
 			scheme = "https"
 		}
-		rawRequest, bodyBase64 := httpRequestSnapshot(r, raw, false)
-		payload := map[string]any{"method": r.Method, "path": r.URL.RequestURI(), "host": r.Host, "scheme": scheme, "user_agent": r.UserAgent(), "headers": r.Header, "body": string(raw), "raw_request": rawRequest}
+		rawRequest, bodyBase64 := httpRequestSnapshot(evidence, raw, false)
+		payload := map[string]any{"method": r.Method, "path": r.URL.RequestURI(), "host": r.Host, "scheme": scheme, "user_agent": r.UserAgent(), "headers": evidence.Header, "body": string(raw), "raw_request": rawRequest}
 		if bodyBase64 != "" {
 			payload["body"] = "[binary body]"
 			payload["body_base64"] = bodyBase64
@@ -87,15 +92,7 @@ func (s *HTTPService) Start(ctx context.Context, target protocol.PotTarget, sink
 		}
 		_, _ = fmt.Fprintf(w, "<!doctype html><html><head><title>%s</title><style>body{font-family:Arial;background:#f4f6f8}.card{width:360px;margin:12vh auto;background:white;padding:32px;box-shadow:0 8px 30px #ccd}input{width:100%%;padding:10px;margin:8px 0;box-sizing:border-box}button{width:100%%;padding:11px;background:#177ddc;color:white;border:0}</style></head><body><div class=card><h2>%s</h2><form method=post action=/login><input name=username placeholder=Username><input name=password type=password placeholder=Password><button>Sign in</button></form><small>Secure enterprise access%s</small></div></body></html>", html.EscapeString(title), html.EscapeString(title), link)
 	})
-	s.server = &http.Server{Handler: http.MaxBytesHandler(handler, 128<<10), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, ConnContext: func(ctx context.Context, c net.Conn) context.Context {
-		return context.WithValue(ctx, localAddressKey{}, c.LocalAddr())
-	}}
-	if interaction != nil {
-		base, cancel := context.WithCancel(ctx)
-		s.cancel = cancel
-		s.server.BaseContext = func(net.Listener) context.Context { return base }
-	}
-	go serveHTTP(ctx, listener, s.server)
+	s.startHTTP(ctx, listener, handler, 128<<10)
 	return nil
 }
 
@@ -115,15 +112,4 @@ func first(values map[string][]string, keys ...string) string {
 		}
 	}
 	return ""
-}
-func (s *HTTPService) Stop() error {
-	if s.server == nil {
-		return nil
-	}
-	if s.cancel != nil {
-		s.cancel()
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	return s.server.Shutdown(ctx)
 }

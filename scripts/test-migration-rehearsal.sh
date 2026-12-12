@@ -124,15 +124,33 @@ cmp "$work/events.tsv" "$work/restored.tsv"
 [[ $(analytics 'SELECT count() FROM restored.schema_migrations FINAL') == 2 ]]
 
 # Negative cases run only in the disposable containers, after restore checks.
+mysql_root fixture <<'SQL'
+UPDATE nodes SET pot_applied_revision=pot_revision, pot_sync_status='synced';
+SQL
+mysql_check mysql-rollback fixture
+mysql_root fixture <<'SQL'
+UPDATE nodes SET pot_sync_status='pending';
+UPDATE pot_instances SET desired_status='stopped', config=JSON_OBJECT('ai_terminal',true) WHERE port=8081;
+INSERT INTO operation_followups(id,owner_id,topic,baseline,current_sample,finished_at)
+  VALUES(UUID(),UUID(),'interaction',JSON_OBJECT(),JSON_OBJECT(),NOW());
+SQL
+if mysql_check mysql-rollback fixture > "$work/blocked"; then echo 'Incompatible rollback passed' >&2; exit 1; fi
+for check in guarded_instances interaction_followups unconfirmed_snapshots; do
+  grep "^BLOCK"$'\t'"$check"$'\t' "$work/blocked"
+done
 mysql_root restored <<'SQL'
 CREATE INDEX idx_event_time ON events(event_id,ts);
-UPDATE pot_instances SET config=JSON_OBJECT('ai_defense','true') WHERE port=8082;
+UPDATE pot_instances SET config=JSON_OBJECT('ai_defense','true','ai_chat',true) WHERE port=8082;
+UPDATE pot_instances SET config=JSON_OBJECT('ai_terminal',true) WHERE port=8081;
+INSERT INTO pot_templates(id,name,yaml,created_by) VALUES(UUID(),'test','capture: { event_type: "web.ai_chat" }',UUID());
 INSERT INTO event_migration_checkpoints(name,status) VALUES ('legacy-mysql-events-to-clickhouse-v1','failed');
 SQL
 if mysql_check mysql restored > "$work/blocked"; then echo 'Unsafe fixture passed preflight' >&2; exit 1; fi
-for check in idx_event_time ai_defense_absent_false_true invalid_checkpoints; do
+for check in idx_event_time ai_defense_absent_false_true invalid_interaction_settings invalid_checkpoints; do
   grep "^BLOCK"$'\t'"$check"$'\t' "$work/blocked"
 done
+grep -Fx $'BLOCK\tinvalid_interaction_settings\t2' "$work/blocked"
+grep -Fx $'INFO\treview_reserved_event_templates\t1' "$work/blocked"
 analytics 'ALTER TABLE honeynet_analytics.schema_migrations DELETE WHERE version=2 SETTINGS mutations_sync=1'
 if analytics_check > "$work/blocked"; then echo 'Incomplete schema passed preflight' >&2; exit 1; fi
 grep "^BLOCK"$'\t''required_migrations' "$work/blocked"

@@ -427,6 +427,10 @@ func potServiceSchema(code string) datatypes.JSON {
 	}
 	if code == "http" || code == "https" {
 		properties["ai_interaction"] = map[string]any{"type": "boolean", "default": false, "title": "动态业务交互"}
+		properties["ai_chat"] = map[string]any{"type": "boolean", "default": false, "title": "业务对话"}
+	}
+	if code == "ssh" || code == "telnet" {
+		properties["ai_terminal"] = map[string]any{"type": "boolean", "default": false, "title": "模拟终端"}
 	}
 	schema, _ := json.Marshal(map[string]any{"type": "object", "properties": properties})
 	return schema

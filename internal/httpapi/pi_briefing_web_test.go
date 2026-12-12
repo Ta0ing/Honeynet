@@ -138,12 +138,12 @@ func TestPiWebCoverageStrictFlagsAndTargets(t *testing.T) {
 		}).Error; err != nil {
 			t.Fatal(err)
 		}
-		var web piWebCoverage
+		var web piInteractionCoverage
 		if _, err := matchScopeAddresses(h.db, nodes, nil, &web); err != nil {
 			t.Fatal(err)
 		}
-		if web.running != tc.running || web.defense.configured != tc.defense || web.interaction.configured != tc.interaction ||
-			web.defense.applied != tc.running*tc.defense || web.interaction.applied != tc.running*tc.interaction {
+		if web.running != tc.running || web.defense.Configured != tc.defense || web.Web.Configured != tc.interaction ||
+			web.defense.Applied != tc.running*tc.defense || web.Web.Applied != tc.running*tc.interaction {
 			t.Fatalf("unexpected deployment evidence %+v for %+v", web, tc)
 		}
 	}
@@ -180,5 +180,52 @@ func TestPiWebCoverageReusesListenerScan(t *testing.T) {
 	body := operationsRequest(t, router, "POST", "/operations/pi/snapshot", `{"objective":"delivery"}`, 200, nil)
 	if pots != 3 || web != 1 || strings.Contains(body, "Web 蜜罐") {
 		t.Fatal("delivery snapshot requested deployment evidence")
+	}
+}
+
+func TestPiInteractionOptInFlagsAndIndependentCapabilities(t *testing.T) {
+	h, _ := operationsFixture(t)
+	all := nodePosture{ID: h.nodeID, Coverage: "confirmed", webDefense: true, webInteraction: true, webChat: true, aiTerminal: true}
+	noChat, noTerminal, noWeb := all, all, all
+	noChat.webChat = false
+	noTerminal.aiTerminal = false
+	noWeb.webInteraction = false
+	const chat = `{"ai_defense":true,"ai_interaction":true,"ai_chat":true}`
+	const terminal = `{"ai_terminal":true}`
+	off, pending, applied := piDeployment{}, piDeployment{Configured: 1}, piDeployment{Configured: 1, Applied: 1}
+	for _, tc := range []struct {
+		node                             nodePosture
+		service, config, desired, actual string
+		chat, terminal                   piDeployment
+	}{
+		{all, "http", chat, "running", "running", applied, off},
+		{all, "https", chat, "running", "running", applied, off},
+		{all, "web-template", chat, "running", "running", off, off},
+		{noChat, "http", chat, "running", "running", pending, off},
+		{noWeb, "http", chat, "running", "running", pending, off},
+		{all, "http", `{"ai_defense":true,"ai_chat":true}`, "running", "running", off, off},
+		{all, "http", `{"ai_interaction":true,"ai_chat":true}`, "running", "running", off, off},
+		{all, "http", `{"ai_defense":true,"ai_interaction":true,"ai_chat":1}`, "running", "running", off, off},
+		{all, "ssh", terminal, "running", "running", off, applied},
+		{all, "telnet", terminal, "running", "running", off, applied},
+		{all, "telnet", terminal, "running", "pending", off, pending},
+		{all, "ssh", terminal, "stopped", "running", off, off},
+		{noTerminal, "ssh", terminal, "running", "running", off, pending},
+		{all, "ssh", `{"ai_terminal":"true"}`, "running", "running", off, off},
+		{all, "ssh", `{"ai_terminal":true,"ai_defense":true}`, "running", "running", off, off},
+		{all, "http", terminal, "running", "running", off, off},
+	} {
+		if err := h.db.Model(&store.PotInstance{}).Where("id = ?", h.potID).Updates(map[string]any{
+			"service_code": tc.service, "config": tc.config, "desired_status": tc.desired, "actual_status": tc.actual,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		var review piInteractionCoverage
+		if _, err := matchScopeAddresses(h.db, []nodePosture{tc.node}, nil, &review); err != nil {
+			t.Fatal(err)
+		}
+		if review.Chat != tc.chat || review.Terminal != tc.terminal {
+			t.Fatalf("unexpected chat/terminal evidence %+v for %+v", review, tc)
+		}
 	}
 }

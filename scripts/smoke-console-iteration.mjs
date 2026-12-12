@@ -19,7 +19,7 @@ try {
  let failed = false;
  const writes = [], reads = [];
  const node = { id: 'node-1', name: '办公网节点', ip: '192.0.2.12', status: 'online', os: 'linux', arch: 'arm64', version: '2.0.0',
-  capabilities: ['pot.http', 'web.ai_defense', 'web.ai_interaction', 'control.pot_receipt'], pot_revision: 8, pot_applied_revision: 7, pot_sync_status: 'pending' };
+  capabilities: ['pot.http', 'pot.ssh', 'pot.telnet', 'web.ai_defense', 'web.ai_interaction', 'web.ai_chat', 'terminal.ai_interaction', 'control.pot_receipt'], pot_revision: 8, pot_applied_revision: 7, pot_sync_status: 'pending' };
  const legacy = { ...node, id: 'node-2', ip: '192.0.2.13', name: '旧版节点', capabilities: ['pot.http'], pot_applied_revision: 0, version: '1.0.0' };
  // Skew the server clock on purpose. A client comparing expiry to its local
  // wall time would suppress fresh evidence or keep stale rows green.
@@ -76,7 +76,11 @@ try {
     { id: 'task-3', node_id: '观察中节点', status: 'restarting', attempt: 1, last_error: 'waiting for stable business readiness' },
    ].map(task => ({ ...task, wave: 0, from_version: '1.0.0', target_version: '2.0.0' })),
   }];
-  if (path === '/pot-services') data = { items: [{ code: 'http', name: 'HTTP', protocol: 'tcp', default_port: 80 }], total: 1 };
+  if (path === '/pot-services') data = { items: [
+    { code: 'http', name: 'HTTP', protocol: 'tcp', default_port: 80 },
+    { code: 'ssh', name: 'SSH', protocol: 'tcp', default_port: 22 },
+    { code: 'telnet', name: 'Telnet', protocol: 'tcp', default_port: 23 },
+  ], total: 3 };
   if (path === '/pots') data = { items: [pot], total: 1 };
   if (['PUT', 'POST'].includes(route.request().method())) { writes.push({ path, body: route.request().postDataJSON() }); data = pot; }
   await route.fulfill({ json: { data } });
@@ -212,27 +216,73 @@ try {
  const defense = modal.locator('.arco-form-item').filter({ hasText: 'AI 防御' }).getByRole('switch');
  assert.equal(await defense.getAttribute('aria-checked'), 'false');
  const interactive = modal.locator('.arco-form-item').filter({ hasText: '动态业务交互' }).getByRole('switch');
+ const chat = modal.locator('.arco-form-item').filter({ hasText: '业务对话' }).getByRole('switch');
+ const terminal = modal.locator('.arco-form-item').filter({ hasText: '模拟终端' }).getByRole('switch');
  assert.equal(await interactive.count(), 0);
  await defense.click();
  assert.equal(await interactive.getAttribute('aria-checked'), 'false');
+ assert.equal(await chat.count(), 0);
  await interactive.click();
+ assert.equal(await chat.getAttribute('aria-checked'), 'false');
+ await chat.click();
+ await interactive.click();
+ assert.equal(await chat.count(), 0);
+ await interactive.click();
+ assert.equal(await chat.getAttribute('aria-checked'), 'false');
+ await chat.click();
  await defense.click();
  assert.equal(await interactive.count(), 0);
+ assert.equal(await chat.count(), 0);
  await defense.click();
  assert.equal(await interactive.getAttribute('aria-checked'), 'false');
  await interactive.click();
- await page.screenshot({ path: `${out}/interaction-settings.png` });
+ assert.equal(await chat.getAttribute('aria-checked'), 'false');
+ await chat.click();
+ assert.equal(await chat.getAttribute('aria-checked'), 'true');
+ await page.screenshot({ path: `${out}/interaction-settings.png`, animations: 'disabled' });
+ await page.setViewportSize({ width: 360, height: 740 });
+ await chat.scrollIntoViewIfNeeded();
+ assert.ok(await modal.evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
+   [...el.querySelectorAll('.pot-option, .arco-modal-content')].every(row => row.scrollWidth <= row.clientWidth + 1)));
+ await page.screenshot({ path: `${out}/interaction-settings-360.png`, animations: 'disabled' });
+ await page.setViewportSize({ width: 1440, height: 1100 });
  await modal.getByRole('button', { name: '保存并重载', exact: true }).click();
  await page.waitForTimeout(300);
  assert.equal(writes.at(-1)?.body.config.ai_defense, true);
  assert.equal(writes.at(-1)?.body.config.ai_interaction, true);
+ assert.equal(writes.at(-1)?.body.config.ai_chat, true);
+ assert.equal(writes.at(-1)?.body.config.ai_terminal, undefined);
  assert.equal(writes.at(-1)?.body.config.custom_banner, 'preserve-me');
- await page.getByRole('button', { name: '创建蜜罐', exact: true }).click();
- assert.equal(await modal.getByRole('switch').count(), 0);
- await modal.locator('.arco-form-item').filter({ hasText: '所属节点' }).locator('.arco-select-view').click();
- await page.locator('.arco-select-option').filter({ hasText: '办公网节点' }).click();
- await modal.locator('.arco-form-item').filter({ hasText: '蜜罐服务' }).locator('.arco-select-view').click();
- await page.locator('.arco-select-option').filter({ hasText: 'HTTP · TCP/80' }).click();
+ const create = async () => {
+  await page.getByRole('button', { name: '创建蜜罐', exact: true }).click();
+  assert.equal(await modal.getByRole('switch').count(), 0);
+  await modal.locator('.arco-form-item').filter({ hasText: '所属节点' }).locator('.arco-select-view').click();
+  await page.locator('.arco-select-option').filter({ hasText: '办公网节点' }).click();
+ };
+ const selectService = async name => {
+  await modal.locator('.arco-form-item').filter({ hasText: '蜜罐服务' }).locator('.arco-select-view').click();
+  await page.locator('.arco-select-option').filter({ hasText: name }).click();
+ };
+ await create();
+ await selectService('Telnet · TCP/23');
+ assert.equal(await terminal.getAttribute('aria-checked'), 'false');
+ await terminal.click();
+ await selectService('SSH · TCP/22');
+ assert.equal(await terminal.getAttribute('aria-checked'), 'false');
+ assert.equal(await modal.getByRole('switch').count(), 1);
+ await terminal.click();
+ await modal.getByPlaceholder('例如：办公网邮件入口').fill('模拟终端实例');
+ await page.screenshot({ path: `${out}/terminal-settings.png`, animations: 'disabled' });
+ await modal.getByRole('button', { name: '创建并启动', exact: true }).click();
+ await modal.waitFor({ state: 'hidden' });
+ assert.equal(writes.at(-1)?.body.config.ai_terminal, true);
+ assert.equal(writes.at(-1)?.body.config.ai_defense, undefined);
+ assert.equal(writes.at(-1)?.body.config.ai_chat, undefined);
+ await create();
+ await selectService('SSH · TCP/22');
+ await terminal.click();
+ await selectService('HTTP · TCP/80');
+ assert.equal(await terminal.count(), 0);
  assert.equal(await defense.getAttribute('aria-checked'), 'false');
  await modal.getByPlaceholder('例如：办公网邮件入口').fill('新实例');
  await modal.getByRole('button', { name: '创建并启动', exact: true }).click();
@@ -240,6 +290,8 @@ try {
  assert.equal(writes.at(-1)?.path, '/pots');
  assert.equal(writes.at(-1)?.body.config.ai_defense, false);
  assert.equal(writes.at(-1)?.body.config.ai_interaction, false);
+ assert.equal(writes.at(-1)?.body.config.ai_chat, false);
+ assert.equal(writes.at(-1)?.body.config.ai_terminal, undefined);
  await dashboard();
  await page.getByRole('button', { name: '切换主题', exact: true }).click();
  await page.waitForTimeout(200);

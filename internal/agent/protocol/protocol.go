@@ -1,6 +1,8 @@
 package protocol
 
 import (
+	"errors"
+	"strings"
 	"time"
 
 	"github.com/honeynet/honeynet/internal/detection"
@@ -9,7 +11,31 @@ import (
 const (
 	AIDefenseCapability     = "web.ai_defense"
 	AIInteractionCapability = "web.ai_interaction"
+	AIChatCapability        = "web.ai_chat"
+	AITerminalCapability    = "terminal.ai_interaction"
 )
+
+// ValidateInteraction checks dependencies at both ends of the control plane.
+// Omitted flags are off, including when an older server sends the configuration.
+func ValidateInteraction(service string, config map[string]any) error {
+	for _, key := range []string{"ai_defense", "ai_interaction", "ai_chat", "ai_terminal"} {
+		if v, exists := config[key]; exists {
+			if _, ok := v.(bool); !ok {
+				return errors.New(key + " must be a boolean")
+			}
+		}
+	}
+	if config["ai_interaction"] == true && (config["ai_defense"] != true || service != "http" && service != "https") {
+		return errors.New("ai_interaction requires http or https with ai_defense")
+	}
+	if config["ai_chat"] == true && config["ai_interaction"] != true {
+		return errors.New("ai_chat requires ai_interaction")
+	}
+	if config["ai_terminal"] == true && (service != "ssh" && service != "telnet" || config["ai_defense"] == true) {
+		return errors.New("ai_terminal requires ssh or telnet without web defense")
+	}
+	return nil
+}
 
 type Endpoint struct {
 	IP   string `json:"ip"`
@@ -41,6 +67,33 @@ type PotTarget struct {
 	Config        map[string]any `json:"config"`
 	DesiredStatus string         `json:"desired_status"`
 	Template      *WebTemplate   `json:"template,omitempty"`
+}
+
+// On reconnect a snapshot can precede the current Agent's hello. Use a
+// distinct service code on the wire so a downgraded Agent rejects that
+// listener instead of silently falling back to its ordinary input collector.
+// Keep the same wire digest for a given revision across Agent upgrades.
+const interactiveServicePrefix = "interactive."
+
+func (p PotTarget) WireTarget() PotTarget {
+	if p.Config["ai_chat"] == true || p.Config["ai_terminal"] == true {
+		p.Service = interactiveServicePrefix + p.Service
+	}
+	return p
+}
+
+func (p PotTarget) LocalTarget() PotTarget {
+	if p.Config["ai_chat"] == true || p.Config["ai_terminal"] == true {
+		service, marked := strings.CutPrefix(p.Service, interactiveServicePrefix)
+		if !marked {
+			// Older servers retain unknown JSON keys. Without an explicit
+			// marker neither the interactive mode nor regular capture is safe.
+			// Leave the factory an unsupported code for this listener only.
+			return p.WireTarget()
+		}
+		p.Service = service
+	}
+	return p
 }
 
 type WebTemplate struct {

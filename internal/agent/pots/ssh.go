@@ -17,11 +17,14 @@ import (
 )
 
 type SSHService struct {
-	listener net.Listener
-	once     sync.Once
+	listener     net.Listener
+	stopTerminal func()
 }
 
 func (s *SSHService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
+	if err := validateAIInteraction(target); err != nil {
+		return err
+	}
 	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return err
@@ -30,26 +33,36 @@ func (s *SSHService) Start(ctx context.Context, target protocol.PotTarget, sink 
 	if err != nil {
 		return err
 	}
-	config := &gossh.ServerConfig{ServerVersion: "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.6", PasswordCallback: func(meta gossh.ConnMetadata, password []byte) (*gossh.Permissions, error) {
-		sink(protocol.NewEvent("ssh.credential", endpoint(meta.RemoteAddr()), endpoint(meta.LocalAddr()), map[string]any{"username": meta.User(), "password": string(password)}, "credential"))
-		return nil, nil
-	}}
+	config := &gossh.ServerConfig{ServerVersion: "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.6"}
+	if target.Config["ai_terminal"] == true {
+		// The isolated report console never requests credentials.
+		config.NoClientAuth = true
+	} else {
+		config.PasswordCallback = func(meta gossh.ConnMetadata, password []byte) (*gossh.Permissions, error) {
+			sink(protocol.NewEvent("ssh.credential", endpoint(meta.RemoteAddr()), endpoint(meta.LocalAddr()), map[string]any{"username": meta.User(), "password": string(password)}, "credential"))
+			return nil, nil
+		}
+	}
 	config.AddHostKey(signer)
 	listener, err := net.Listen("tcp", listenAddress(target))
 	if err != nil {
 		return err
 	}
 	s.listener = listener
-	go acceptLoop(ctx, listener, func(conn net.Conn) { s.handle(conn, config, sink) })
+	if config.NoClientAuth {
+		s.stopTerminal = startAITerminal(ctx, listener, sink, func(ctx context.Context, conn net.Conn, session *terminalSession) {
+			serveTerminalSSH(ctx, conn, config, session)
+		})
+		return nil
+	}
+	s.stopTerminal = startLegacyTerminal(ctx, listener, func(conn net.Conn) { s.handle(conn, config, sink) })
 	return nil
 }
 func (s *SSHService) Stop() error {
-	if s.listener == nil {
-		return nil
+	if s.stopTerminal != nil {
+		s.stopTerminal()
 	}
-	var err error
-	s.once.Do(func() { err = s.listener.Close() })
-	return err
+	return nil
 }
 func (s *SSHService) handle(raw net.Conn, config *gossh.ServerConfig, sink Sink) {
 	defer raw.Close()
@@ -59,7 +72,8 @@ func (s *SSHService) handle(raw net.Conn, config *gossh.ServerConfig, sink Sink)
 		return
 	}
 	defer serverConn.Close()
-	go gossh.DiscardRequests(requests)
+	var workers sync.WaitGroup
+	workers.Go(func() { gossh.DiscardRequests(requests) })
 	src, dst := endpoint(serverConn.RemoteAddr()), endpoint(serverConn.LocalAddr())
 	sink(protocol.NewEvent("ssh.session", src, dst, map[string]any{"username": serverConn.User(), "client_version": string(serverConn.ClientVersion())}, "session"))
 	for newChannel := range channels {
@@ -71,23 +85,31 @@ func (s *SSHService) handle(raw net.Conn, config *gossh.ServerConfig, sink Sink)
 		if err != nil {
 			continue
 		}
-		go s.handleChannel(channel, reqs, src, dst, sink)
+		workers.Go(func() { s.handleChannel(channel, reqs, src, dst, sink) })
 	}
+	workers.Wait()
 }
 func (s *SSHService) handleChannel(channel gossh.Channel, requests <-chan *gossh.Request, src, dst protocol.Endpoint, sink Sink) {
+	var drain sync.WaitGroup
+	defer drain.Wait()
 	defer channel.Close()
-	started := false
 	for req := range requests {
+		if req.Type == "shell" || req.Type == "exec" {
+			// Keep the SSH multiplexer free to deliver EOF on shutdown even
+			// if a client keeps sending requests after starting its command.
+			drain.Go(func() {
+				for range requests {
+					// Preserve the legacy behavior of ignoring subsequent requests.
+				}
+			})
+		}
 		switch req.Type {
 		case "pty-req", "window-change":
 			req.Reply(true, nil)
 		case "shell":
 			req.Reply(true, nil)
-			if !started {
-				started = true
-				s.shell(channel, src, dst, sink)
-				return
-			}
+			s.shell(channel, src, dst, sink)
+			return
 		case "exec":
 			var command struct{ Value string }
 			_ = gossh.Unmarshal(req.Payload, &command)

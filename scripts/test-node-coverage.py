@@ -149,7 +149,8 @@ def main():
             until(lambda: api("/nodes/" + node)["node"]["status"] == "online", "agent enrollment failed")
             pot = api("/pots", dict(node_id=node, name=f"service-{i}", service_code="http", port=18080,
                                    desired_status="running", config=dict(bind=address)))
-            require(not pot["config"].get("ai_defense"), "unexpected AI defense")
+            for flag in ("ai_defense", "ai_interaction", "ai_chat", "ai_terminal"):
+                require(not pot["config"].get(flag), "unexpected " + flag)
             pots.append(pot["id"])
         until(lambda: covered(2), "expected two converged IPs")
         briefing(2)

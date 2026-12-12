@@ -155,7 +155,6 @@ type piRun struct {
 	objective string
 	expires   time.Time
 	totals    operationsTotals
-	web       piWebCoverage
 	observed  time.Time
 	scope     string
 	proposed  map[string]bool
@@ -317,7 +316,8 @@ func (p *piBriefings) plan(c *gin.Context) {
 }
 
 func (p *piBriefings) capture(c *gin.Context, run *piRun, topics []string) bool {
-	s, err := p.api.readSnapshot(c.Request.Context(), slices.Contains(topics, "coverage"), &run.web)
+	coverage := slices.Contains(topics, "coverage")
+	s, err := p.api.readSnapshot(c.Request.Context(), coverage, coverage)
 	if err != nil {
 		fail(c, 503, "POSTURE_UNAVAILABLE", "未能读取巡检数据，请稍后再试")
 		return false
@@ -510,5 +510,9 @@ func (run *piRun) report(priority []string) gin.H {
 	if summary == "" {
 		summary = "本次快照所选指标没有待跟进项。"
 	}
-	return gin.H{"summary": summary, "summary_source": source, "recommendations": recommendations}
+	report := gin.H{"summary": summary, "summary_source": source, "recommendations": recommendations}
+	if run.totals.interactions.enabled() {
+		report["interactions"] = run.totals.interactions
+	}
+	return report
 }

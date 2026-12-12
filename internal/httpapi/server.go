@@ -1246,7 +1246,7 @@ func (a *API) potAction(status string) gin.HandlerFunc {
 			if !requireNodeServiceCapability(c, node, item.ServiceCode) {
 				return
 			}
-			if !a.checkWebFeatures(c, node, item.ServiceCode, potProtocolTarget(item).Config) {
+			if !a.checkInteractionFeatures(c, node, item.ServiceCode, potProtocolTarget(item).Config) {
 				return
 			}
 		}

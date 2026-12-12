@@ -26,6 +26,18 @@ class FirstBoot(unittest.TestCase):
     def test_ready(self):
         self.assertEqual(self.verify().year, 2026)
 
+    def test_independent_pi_settings(self):
+        verify = check["verify_model_settings"]
+        off = dict(enabled=False, send_raw_packet=False, pi_enabled=False)
+        local = dict(off, pi_enabled=True, pi_local_only=True, pi_configured=True)
+        verify(off)
+        verify(local, True)
+        for status, expected in [(local, False), (off, True), (dict(local, pi_configured=False), True),
+                                 (dict(local, pi_local_only=False), True), (dict(local, enabled=True), True),
+                                 (dict(local, send_raw_packet=True), True), (dict(off, pi_enabled=None), False)]:
+            with self.subTest(status=status, expected=expected), self.assertRaises(RuntimeError):
+                verify(status, expected)
+
     def test_reject_partial_startup(self):
         for obj, key, wrong in [
             (self.node, "version", "old"), (self.node, "pot_applied_revision", 0),
@@ -36,6 +48,8 @@ class FirstBoot(unittest.TestCase):
             (self.pots["items"][1]["config"], "bind", "0.0.0.0"),
             (self.pots["items"][2]["config"], "ai_defense", True),
             (self.pots["items"][0]["config"], "ai_interaction", True),
+            (self.pots["items"][0]["config"], "ai_chat", True),
+            (self.pots["items"][0]["config"], "ai_terminal", True),
         ]:
             with self.subTest(key=key), self.assertRaises(RuntimeError):
                 old, obj[key] = obj.get(key), wrong

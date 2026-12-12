@@ -3,11 +3,90 @@ package pots
 import (
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"unicode/utf8"
 )
+
+// Return nil for reads interrupted by replacement or for an old chat form.
+// All HTTP collectors must use the same filtered request for both snapshots.
+func readEvidence(w http.ResponseWriter, r *http.Request, limit int64) (*http.Request, []byte) {
+	raw, _ := io.ReadAll(io.LimitReader(r.Body, limit))
+	if r.Context().Err() != nil || expiredChat(w, r, raw) {
+		return nil, nil
+	}
+	return evidenceRequest(r), raw
+}
+
+func hasReportCookie(r *http.Request) bool {
+	for _, line := range r.Header.Values("Cookie") {
+		for part := range strings.SplitSeq(line, ";") {
+			if strings.HasPrefix(strings.TrimSpace(part), statusCookiePrefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Cookies are shared across ports. Keep the session token out of structured
+// headers and packet snapshots, including on sibling template listeners.
+// Preserve the untouched request for the local interaction state machine.
+func evidenceRequest(r *http.Request) *http.Request {
+	if !hasReportCookie(r) {
+		return r
+	}
+	clean := r.WithContext(r.Context())
+	clean.Header = r.Header.Clone()
+	clean.Header.Del("Cookie")
+	for _, header := range r.Header.Values("Cookie") {
+		var keep []string
+		for part := range strings.SplitSeq(header, ";") {
+			part = strings.TrimSpace(part)
+			if part != "" && !strings.HasPrefix(part, statusCookiePrefix) {
+				keep = append(keep, part)
+			}
+		}
+		if len(keep) > 0 {
+			clean.Header.Add("Cookie", strings.Join(keep, "; "))
+		}
+	}
+	return clean
+}
+
+// An open form can outlive an instance replacement or a disabled chat.
+// Discard its contents before the ordinary collector can see them.
+func expiredChat(w http.ResponseWriter, r *http.Request, raw []byte) bool {
+	if r.Method != http.MethodPost || !isChatPath(r.URL.Path) {
+		return false
+	}
+	// Decode keys only. Even a malformed value or an expired cookie must
+	// not send a previous form's contents into ordinary request evidence.
+	var csrf, message bool
+	for _, encoded := range []string{r.URL.RawQuery, string(raw)} {
+		for field := range strings.SplitSeq(encoded, "&") {
+			name, _, _ := strings.Cut(field, "=")
+			key, _ := url.QueryUnescape(name)
+			switch key {
+			case "csrf":
+				csrf = true
+			case "message":
+				message = true
+			}
+		}
+	}
+	complete := csrf && message
+	partial := (csrf || message) && hasReportCookie(r)
+	if !complete && !partial {
+		return false
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	http.Error(w, "This conversation has expired.", http.StatusGone)
+	return true
+}
 
 // httpRequestSnapshot is a defender-friendly HTTP/1-style representation of
 // the request received by the honeypot. net/http has already parsed the wire,

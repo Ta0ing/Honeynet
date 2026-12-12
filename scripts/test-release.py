@@ -47,7 +47,9 @@ def check_package(work, kind, platform, arch):
         required += ["web/dist/index.html", "configs/server.example.yaml", "scripts/install-server" + ext,
                      "docs/reviews/2026-12-12-production-ops.md", "docs/reviews/2026-12-12-backup.md",
                      "docs/reviews/2026-12-12-honeynet.md", "docs/reviews/2026-12-12-offsite.md",
-                     "docs/reviews/2026-12-12-ai-interaction.md", "docs/reviews/2026-12-12-soar-integration.md"]
+                     "docs/reviews/2026-12-12-ai-interaction.md", "docs/reviews/2026-12-12-soar-integration.md",
+                     "docs/reviews/2026-12-12-chat.md", "docs/reviews/2026-12-12-simulated-terminal.md",
+                     "docs/reviews/2026-12-12-honeynet-interactions.md"]
         binaries["bin/honeynet-server" + exe] = (platform, arch)
         if not windows:
             required += ["scripts/lib/network.sh", "deploy/systemd/honeynet-server.service",

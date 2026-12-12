@@ -2,7 +2,7 @@
 # Use a dedicated read-only account. Client arguments select the target explicitly.
 set -euo pipefail
 usage() {
-  echo "Usage: $0 mysql|mysql-after|clickhouse [client options including database]" >&2
+  echo "Usage: $0 mysql|mysql-after|mysql-rollback|clickhouse [client options including database]" >&2
   exit 2
 }
 [[ $# -gt 1 ]] || usage
@@ -11,6 +11,22 @@ report() {
                 END {exit failed || !seen}'
 }
 case "${1:-}" in
+  mysql-rollback)
+    # A 0.27 server cannot consume a guarded snapshot or an interaction
+    # follow-up. Include stopped instances and completed follow-ups.
+    shift
+    mysql "$@" --batch --skip-column-names <<'SQL' | report
+SET SESSION lock_wait_timeout=5, MAX_EXECUTION_TIME=30000;
+START TRANSACTION READ ONLY;
+SELECT IF(COUNT(*)=0,'OK','BLOCK'),'guarded_instances',COUNT(*) FROM pot_instances
+  WHERE deleted_at IS NULL AND (JSON_UNQUOTE(config->'$.ai_chat')='true' OR JSON_UNQUOTE(config->'$.ai_terminal')='true');
+SELECT IF(COUNT(*)=0,'OK','BLOCK'),'interaction_followups',COUNT(*) FROM operation_followups
+  WHERE deleted_at IS NULL AND topic='interaction';
+SELECT IF(COUNT(*)=0,'OK','BLOCK'),'unconfirmed_snapshots',COUNT(*) FROM nodes
+  WHERE deleted_at IS NULL AND (pot_sync_status<>'synced' OR pot_applied_revision<>pot_revision OR pot_revision=0);
+ROLLBACK;
+SQL
+    ;;
   mysql|mysql-after)
     require_new=0
     if [[ "$1" == mysql-after ]]; then require_new=1; fi
@@ -49,6 +65,20 @@ SELECT IF(COUNT(IF(kind<>'OBJECT' OR JSON_TYPE(v)<>'BOOLEAN',1,NULL))=0,'OK','BL
   'ai_defense_absent_false_true',COUNT(*)-COUNT(v),
   COUNT(IF(JSON_TYPE(v)='BOOLEAN' AND JSON_UNQUOTE(v)='false',1,NULL)),
   COUNT(IF(JSON_TYPE(v)='BOOLEAN' AND JSON_UNQUOTE(v)='true',1,NULL)) FROM settings;
+WITH flags AS (
+  SELECT service_code, config->'$.ai_defense' AS defense, config->'$.ai_interaction' AS web,
+         config->'$.ai_chat' AS chat, config->'$.ai_terminal' AS term
+  FROM pot_instances WHERE deleted_at IS NULL
+)
+SELECT IF(COUNT(*)=0,'OK','BLOCK'),'invalid_interaction_settings',COUNT(*) FROM flags
+  WHERE JSON_TYPE(web)<>'BOOLEAN' OR JSON_TYPE(chat)<>'BOOLEAN' OR JSON_TYPE(term)<>'BOOLEAN'
+     OR (JSON_UNQUOTE(web)='true' AND (COALESCE(JSON_UNQUOTE(defense),'')<>'true' OR service_code NOT IN ('http','https')))
+     OR (JSON_UNQUOTE(chat)='true' AND COALESCE(JSON_UNQUOTE(web),'')<>'true')
+     OR (JSON_UNQUOTE(term)='true' AND (service_code NOT IN ('ssh','telnet') OR JSON_UNQUOTE(defense)='true'));
+-- A textual match can be a YAML comment or page content. Report only the
+-- count for operator review, never the template content itself.
+SELECT 'INFO','review_reserved_event_templates',COUNT(*) FROM pot_templates
+  WHERE deleted_at IS NULL AND REGEXP_LIKE(yaml,'event_type["'']?[[:space:]]*:[[:space:]]*["'']?(web[.]ai_(chat|interaction|defense)|terminal[.]ai_interaction)([^[:alnum:]_.-]|$)','c');
 SELECT IF(COUNT(*)=0,'OK','BLOCK'),'invalid_events',COUNT(*) FROM events
   WHERE COALESCE(TRIM(event_id),'')='' OR COALESCE(TRIM(node_id),'')='' OR COALESCE(TRIM(event_type),'')=''
     OR ts IS NULL OR created_at IS NULL OR YEAR(ts)=0 OR YEAR(created_at)=0

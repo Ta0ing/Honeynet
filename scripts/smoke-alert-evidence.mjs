@@ -275,7 +275,9 @@ try {
   await fit();
   await screenshot('evidence-390');
   await button('同一来源 · 前后 15 分钟').click();
-  await page.locator('article').first().waitFor();
+  await page.waitForURL('**/events?*');
+  await drawer.waitFor({ state: 'hidden' });
+  await page.locator('.event-browser article').first().waitFor();
   await fit();
   await screenshot('source-window-390');
   await button('详情').first().click();

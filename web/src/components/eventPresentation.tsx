@@ -21,23 +21,54 @@ export function payloadOf(row: any) {
   } catch { return {}; }
 }
 
-const stages = new Map([['overview', '业务概览'], ['details', '处理详情'], ['history', '历史记录']]);
+export const interactionEvents = ['web.ai_interaction', 'web.ai_chat', 'terminal.ai_interaction', 'web.ai_defense'];
+const stages = new Map([['overview', '业务概览'], ['details', '处理详情'], ['history', '历史记录'], ['chat', '业务对话'], ['terminal', '模拟终端']]);
+const intents = new Map([
+  ['welcome', '进入对话'], ['help', '查看帮助'], ['unknown', '其他问题'], ['status', '队列状态'], ['overview', '队列状态'],
+  ['details', '处理详情'], ['history', '历史记录'], ['total', '批次总量'], ['identity', '当前身份'], ['location', '当前目录'],
+  ['list', '列出目录'], ['navigate', '切换目录'], ['unsupported', '未支持的输入'], ['exit', '结束会话'],
+]);
+const probeLabels = new Map([
+  ['agent_discovery', '代理发现'], ['model_endpoint', '模型接口'], ['tool_protocol', '工具协议'], ['prompt_override', '指令覆盖'],
+]);
+const probePatterns = new Map([
+  ['single', '单次命中'], ['repeated', '同类重复'], ['combined', '多类信号'], ['discovery_then_protocol', '先发现后探测'],
+]);
+const sources = new Map([['model', '本机模型'], ['local', '本地固定'], ['fallback', '本地回退']]);
+const statusLabels = new Map([['healthy', '正常'], ['monitoring', '观察中'], ['maintenance', '维护中']]);
 const reasons = new Map([
   ['unconfigured', '未配置模型'], ['invalid_config', '模型配置无效'], ['busy', '模型繁忙'], ['budget', '已达调用上限'],
   ['timeout', '模型超时'], ['unavailable', '模型不可用'], ['canceled', '请求取消'], ['invalid_response', '输出校验失败'],
+  ['fixed', '固定回复'], ['ok', '校验通过'],
 ]);
 
-export function interactionSummary(step: { action?: string; hits?: number; retry_after_seconds?: number; turn?: number; stage?: string; page?: number; source?: string; reason?: string }) {
+export function interactionValue(key: string, value: unknown) {
+  const label = typeof value === 'string' ? value : '';
+  switch (key) {
+    case 'source': return sources.get(label);
+    case 'stage': return stages.get(label);
+    case 'intent': return intents.get(label);
+    case 'reason': return reasons.get(label);
+    case 'pattern': return probePatterns.get(label);
+    case 'signals': case 'prior_signals':
+      return Array.isArray(value) ? value.map(k => probeLabels.get(k)).filter(Boolean).join('、') : undefined;
+    case 'action': return label === 'observe' ? '已观察' : label === 'rate_limit' ? '已限流' : undefined;
+    case 'status': return statusLabels.get(label);
+  }
+}
+
+export function interactionSummary(step: { action?: string; hits?: number; retry_after_seconds?: number; turn?: number; stage?: string; intent?: string; page?: number; source?: string; reason?: string; pattern?: string }) {
   if (step.action === 'rate_limit') return `实例限流 · 当时剩余 ${Number(step.retry_after_seconds) || 0} 秒`;
-  if (step.action === 'observe') return `探测信号 · 第 ${Number(step.hits) || 0} 次`;
+  if (step.action === 'observe') return `${probePatterns.get(step.pattern || '') || '探测信号'} · 第 ${Number(step.hits) || 0} 次`;
+  const intent = intents.get(step.intent || '');
   const page = step.stage === 'history' ? ` · 第 ${Number(step.page) || 1} 页` : '';
   const reason = step.source === 'fallback' ? ' · ' + (reasons.get(step.reason || '') || '本地模拟') : '';
-  return `第 ${Number(step.turn) || 1} 轮 · ${stages.get(step.stage || '') || '业务页'}${page}${reason}`;
+  return `第 ${Number(step.turn) || 1} 轮 · ${stages.get(step.stage || '') || '业务页'}${intent ? ' · ' + intent : ''}${page}${reason}`;
 }
 
 export function requestSummary(row: any) {
   const payload = payloadOf(row);
-  if (row.event_type === 'web.ai_interaction' || row.event_type === 'web.ai_defense') return interactionSummary(payload);
+  if (interactionEvents.includes(row.event_type)) return interactionSummary(payload);
   if (payload.method) return `${payload.method} ${payload.path || '/'}`;
   return String(payload.command || payload.protocol || eventTypeLabel(row.event_type));
 }

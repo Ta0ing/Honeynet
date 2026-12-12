@@ -6,33 +6,39 @@ import (
 	"io"
 	"net"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/honeynet/honeynet/internal/agent/protocol"
 )
 
 type TelnetService struct {
-	listener net.Listener
-	once     sync.Once
+	listener     net.Listener
+	stopTerminal func()
 }
 
 func (s *TelnetService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
+	if err := validateAIInteraction(target); err != nil {
+		return err
+	}
 	listener, err := net.Listen("tcp", listenAddress(target))
 	if err != nil {
 		return err
 	}
 	s.listener = listener
-	go acceptLoop(ctx, listener, func(conn net.Conn) { s.handle(conn, sink) })
+	if target.Config["ai_terminal"] == true {
+		s.stopTerminal = startAITerminal(ctx, listener, sink, func(ctx context.Context, conn net.Conn, session *terminalSession) {
+			session.shell(ctx, conn, true)
+		})
+		return nil
+	}
+	s.stopTerminal = startLegacyTerminal(ctx, listener, func(conn net.Conn) { s.handle(conn, sink) })
 	return nil
 }
 func (s *TelnetService) Stop() error {
-	if s.listener == nil {
-		return nil
+	if s.stopTerminal != nil {
+		s.stopTerminal()
 	}
-	var err error
-	s.once.Do(func() { err = s.listener.Close() })
-	return err
+	return nil
 }
 func (s *TelnetService) handle(conn net.Conn, sink Sink) {
 	defer conn.Close()

@@ -362,33 +362,34 @@ func TestPotConcurrentNotificationsSendCurrentSnapshotInOrder(t *testing.T) {
 	}
 }
 
+func (h *potHarness) reconnect() protocol.PotReceipt {
+	h.Helper()
+	h.socket = &potTestSocket{}
+	h.client = &agentConnection{nodeID: h.nodeID, conn: h.socket, handshaking: true}
+	if err := h.api.agents.openSession(h.client, "127.0.0.1"); err != nil {
+		h.Fatal(err)
+	}
+	sent := h.socket.sent
+	if len(sent) != 3 || sent[0].Type != "hello.ack" || sent[1].Type != "cmd.rules.apply" || sent[2].Type != "cmd.pot.apply" || !h.client.bootstrapDone {
+		h.Fatalf("wrong bootstrap sequence: %+v", sent)
+	}
+	_, latest := h.latest()
+	return latest
+}
+
 func TestPotReconnectResendsSnapshotBeforeUpgradeAndRequiresFreshReceipt(t *testing.T) {
 	h := newPotHarness(t)
 	h.send()
 	_, first := h.latest()
 	h.receive("result", first)
-	reconnect := func() protocol.PotReceipt {
-		t.Helper()
-		h.socket = &potTestSocket{}
-		h.client = &agentConnection{nodeID: h.nodeID, conn: h.socket, handshaking: true}
-		if err := h.api.agents.openSession(h.client, "127.0.0.1"); err != nil {
-			t.Fatal(err)
-		}
-		sent := h.socket.sent
-		if len(sent) != 3 || sent[0].Type != "hello.ack" || sent[1].Type != "cmd.rules.apply" || sent[2].Type != "cmd.pot.apply" || !h.client.bootstrapDone {
-			t.Fatalf("wrong bootstrap sequence: %+v", sent)
-		}
-		_, latest := h.latest()
-		return latest
-	}
-	resend := reconnect()
+	resend := h.reconnect()
 	h.receive("result", first)
 	h.check(1, 1, "pending", "running")
 	resend.Success, resend.Error = false, "cannot save revision"
 	resend.Results = []protocol.PotResult{}
 	h.receive("result", resend)
 	h.check(1, 1, "error", "running")
-	last := reconnect()
+	last := h.reconnect()
 	if h.check(1, 1, "pending", "running").PotSyncError != resend.Error {
 		t.Fatal("reconnect erased the previous failure")
 	}
@@ -445,4 +446,100 @@ func TestPotApplyFailuresBackOffUntilNewTarget(t *testing.T) {
 	}
 	h.receive("result", r)
 	h.check(2, 2, "synced", "running")
+}
+
+func TestPotUnsupportedDoesNotBlockOtherListeners(t *testing.T) {
+	h := newPotHarness(t)
+	h.send()
+	_, first := h.latest()
+	h.receive("result", first)
+	prior := h.check(1, 1, "synced", "running")
+	h.request("POST", "/pots", `{"node_id":"`+h.nodeID+`","service_code":"http","name":"second","port":8081,"desired_status":"running"}`, 201)
+	_, receipt := h.latest()
+	blocked := protocol.PotResult{Status: "unsupported", Error: "missing service"}
+	for _, result := range receipt.Results {
+		if result.PotID != h.potID {
+			blocked.PotID = result.PotID
+		}
+	}
+	failed := protocol.PotResult{PotID: h.potID, Status: "error", Error: "listen failed"}
+	live := potObservation{ID: h.potID, Status: "running"}
+	for i, results := range [][]protocol.PotResult{{blocked, failed}, {blocked}} {
+		receipt.Success, receipt.Results = false, results
+		h.receive("result", receipt)
+		h.check(2, 1, "error", "error")
+		sent := len(h.socket.sent)
+		h.heartbeat(receipt, live)
+		if len(h.socket.sent) != sent || h.client.pots.backoff != 15*time.Second<<i {
+			t.Fatal("mixed or incomplete failure bypassed retry backoff")
+		}
+		h.client.pots.retryAt = time.Time{}
+		h.heartbeat(receipt, live)
+		_, retry := h.latest()
+		if retry.Revision != 2 || retry.RefID == receipt.RefID || len(retry.Results) != 2 {
+			t.Fatal("missing complete same-revision retry")
+		}
+		receipt = retry
+	}
+	receipt.Success = false
+	receipt.Results = []protocol.PotResult{blocked, {PotID: h.potID, Success: true, Status: "running"}}
+	h.receive("result", receipt)
+	node := h.check(2, 1, "error", "running")
+	sent := len(h.socket.sent)
+	h.client.pots.retryAt = time.Time{}
+	h.heartbeat(first)
+	if resend, verified := h.api.agents.checkPotHeartbeat(h.client, node, 2, receipt.RefID, []potObservation{live}); resend || verified || len(h.socket.sent) != sent {
+		t.Fatal("unsupported listener alone triggered a retry or verified the node")
+	}
+	h.client.pots.retryAt = time.Now().Add(time.Minute)
+	h.heartbeat(receipt) // The supported listener disappeared.
+	if len(h.socket.sent) != sent {
+		t.Fatal("listener drift bypassed backoff")
+	}
+	h.client.pots.retryAt = time.Time{}
+	h.heartbeat(receipt, live) // A heartbeat cannot replace a fresh receipt.
+	_, repair := h.latest()
+	node = h.check(2, 1, "error", "pending")
+	if repair.RefID == receipt.RefID || node.PotSyncError != blocked.Error || !node.PotSyncedAt.Equal(*prior.PotSyncedAt) {
+		t.Fatal("listener drift was ignored or replaced the last good revision or error")
+	}
+}
+
+func TestPotUnsupportedReconnectAndRestart(t *testing.T) {
+	h := newPotHarness(t)
+	hello := gin.H{"capabilities": []string{"pot.http", protocol.AIDefenseCapability, protocol.AIInteractionCapability, protocol.AIChatCapability}}
+	h.receive("hello", hello)
+	path := "/pots/" + h.potID
+	h.request("PUT", path, `{"config":{"ai_defense":true,"ai_interaction":true,"ai_chat":true}}`, 200)
+	cmd, initial := h.latest()
+	if cmd.Pots[0].Service != "interactive.http" {
+		t.Fatal("interactive target lost its downgrade guard")
+	}
+	h.receive("result", initial)
+	failed := h.reconnect()
+	failed.Success = false
+	failed.Results[0] = protocol.PotResult{PotID: h.potID, Status: "unsupported", Error: "missing service"}
+	h.receive("result", failed)
+	h.check(2, 2, "error", "unsupported")
+	recovered := h.reconnect()
+	h.receive("hello", hello)
+	h.receive("result", initial)
+	h.check(2, 2, "pending", "unsupported")
+	h.receive("result", recovered)
+	if h.check(2, 2, "synced", "running").PotSyncError != "" {
+		t.Fatal("successful recovery retained a downgrade error")
+	}
+	h.request("POST", path+"/stop", "", 200)
+	_, stopped := h.latest()
+	h.receive("result", stopped)
+	h.check(3, 3, "synced", "stopped")
+	h.request("POST", path+"/start", "", 200)
+	cmd, restarted := h.latest()
+	if cmd.Pots[0].Service != "interactive.http" {
+		t.Fatal("restart lost the interaction guard")
+	}
+	h.receive("result", stopped)
+	h.check(4, 3, "pending", "pending")
+	h.receive("result", restarted)
+	h.check(4, 4, "synced", "running")
 }

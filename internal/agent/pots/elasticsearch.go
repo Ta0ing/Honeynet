@@ -3,11 +3,9 @@ package pots
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/honeynet/honeynet/internal/agent/protocol"
 )
@@ -15,8 +13,7 @@ import (
 const maxElasticsearchBody = 64 << 10
 
 type ElasticsearchService struct {
-	listener net.Listener
-	server   *http.Server
+	httpListener
 }
 
 func (s *ElasticsearchService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
@@ -24,11 +21,13 @@ func (s *ElasticsearchService) Start(ctx context.Context, target protocol.PotTar
 	if err != nil {
 		return err
 	}
-	s.listener = listener
 	clusterName := configString(target.Config, "cluster_name", "production-search")
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer r.Body.Close()
-		body, _ := io.ReadAll(io.LimitReader(r.Body, maxElasticsearchBody))
+		r, body := readEvidence(w, r, maxElasticsearchBody)
+		if r == nil {
+			return
+		}
 		src, dst := endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context()))
 		rawRequest, bodyBase64 := httpRequestSnapshot(r, body, false)
 		payload := map[string]any{
@@ -50,15 +49,7 @@ func (s *ElasticsearchService) Start(ctx context.Context, target protocol.PotTar
 		response := elasticsearchResponse(clusterName, r.URL.Path)
 		_ = json.NewEncoder(w).Encode(response)
 	})
-	s.server = &http.Server{
-		Handler:           http.MaxBytesHandler(handler, maxElasticsearchBody),
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       30 * time.Second,
-		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
-			return context.WithValue(ctx, localAddressKey{}, conn.LocalAddr())
-		},
-	}
-	go serveHTTP(ctx, listener, s.server)
+	s.startHTTP(ctx, listener, handler, maxElasticsearchBody)
 	return nil
 }
 
@@ -81,13 +72,4 @@ func elasticsearchResponse(clusterName, path string) map[string]any {
 			"tagline": "You Know, for Search",
 		}
 	}
-}
-
-func (s *ElasticsearchService) Stop() error {
-	if s.server == nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	return s.server.Shutdown(ctx)
 }

@@ -5,6 +5,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/honeynet/honeynet/internal/agent/protocol"
 )
@@ -31,8 +33,78 @@ func serveListener(ctx context.Context, socket io.Closer, serve func()) {
 	serve()
 }
 
-func serveHTTP(ctx context.Context, listener net.Listener, server *http.Server) {
-	serveListener(ctx, listener, func() { _ = server.Serve(listener) })
+type httpListener struct {
+	listener net.Listener
+	server   *http.Server
+	stop     func() error
+}
+
+// All HTTP collectors must cancel the request context before interrupting
+// body reads. Closing only the listening socket leaves accepted clients alive.
+func (s *httpListener) startHTTP(ctx context.Context, listener net.Listener, handler http.Handler, limit int64) {
+	base, cancel := context.WithCancel(ctx)
+	var mu sync.Mutex
+	var active sync.WaitGroup
+	stopping := false
+	stopAccepting := func() {
+		mu.Lock()
+		stopping = true
+		mu.Unlock()
+		cancel()
+	}
+	// A connection may have been accepted before shutdown without having
+	// entered the handler yet. Serialize admission with the last possible Add.
+	guarded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		if stopping || base.Err() != nil {
+			mu.Unlock()
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		active.Add(1)
+		mu.Unlock()
+		defer active.Done()
+		handler.ServeHTTP(w, r)
+	})
+	server := &http.Server{
+		Handler:           http.MaxBytesHandler(guarded, limit),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      20 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+		BaseContext:       func(net.Listener) context.Context { return base },
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			return context.WithValue(ctx, localAddressKey{}, c.LocalAddr())
+		},
+	}
+	done := make(chan struct{})
+	var closeErr error
+	s.listener, s.server = listener, server
+	s.stop = func() error {
+		stopAccepting()
+		<-done
+		return closeErr
+	}
+	go func() {
+		defer close(done)
+		// Cancellation closes the listening socket first. Only the serving
+		// goroutine closes active connections, then joins in-flight sinks
+		// before either Stop or StartMonitored can signal completion.
+		serveListener(base, listener, func() {
+			_ = server.Serve(listener)
+			stopAccepting()
+			closeErr = server.Close()
+			active.Wait()
+		})
+	}()
+}
+
+func (s *httpListener) Stop() error {
+	if s.stop == nil {
+		return nil
+	}
+	return s.stop()
 }
 
 func acceptLoop(ctx context.Context, listener net.Listener, handler func(net.Conn)) {

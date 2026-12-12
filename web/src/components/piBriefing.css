@@ -24,3 +24,12 @@
   .pi-evidence dl { grid-template-columns: 1fr; }
   .pi-briefing .arco-radio-button { font-size: 13px; }
 }
+.pi-interactions table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.pi-interactions th, .pi-interactions td { text-align: right; padding: 4px 6px; font-weight: 400; }
+.pi-interactions th:first-child { text-align: left; }
+.pi-interactions thead { color: var(--text-2); background: var(--panel-muted); }
+.pi-interactions td strong { color: rgb(var(--orangered-6)); font-weight: 500; }
+.pi-interactions h4 { margin-top: 12px; }
+.pi-interactions p { font-size: 12px; }
+.pi-interactions p a { display: inline-block; }
+.pi-interactions svg { vertical-align: middle; }

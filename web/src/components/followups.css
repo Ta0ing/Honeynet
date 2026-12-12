@@ -10,7 +10,8 @@
 .followup-item a { text-decoration: none; color: rgb(var(--primary-6)); }
 .followup-item a:hover { text-decoration: underline; }
 .followup-item footer, .followup-item small, .followup-item p { color: var(--text-2); font-size: 12px; font-weight: 400; }
-.followup-item p { margin-top: 4px; }
+.followup-item p, .followup-events { margin-top: 4px; }
+.followup-events { font-size: 12px; color: var(--text-2); }
 .followup-state { color: var(--text-2); font-size: 13px; }
 .followup-state.increased, .followup-state.late { color: rgb(var(--orangered-6)); }
 .followup-item table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 12px 0; font-variant-numeric: tabular-nums; }

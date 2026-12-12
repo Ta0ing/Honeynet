@@ -265,8 +265,11 @@ func TestAIInteractionOverlapCommitsOncePerResponse(t *testing.T) {
 func TestAIInteractionModelBudgetsAndHistory(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		io.WriteString(w, completion(`{"status":"monitoring","processed":64,"queued":8}`))
+		if calls.Add(1)%2 == 0 {
+			io.WriteString(w, completion(`{"status":"monitoring","processed":64,"queued":4}`))
+		} else {
+			io.WriteString(w, completion(`{"status":"monitoring","processed":64,"queued":8}`))
+		}
 	}))
 	defer srv.Close()
 	setDecoyModel(t, srv.URL+"/v1/chat/completions", "queue", "")
@@ -288,10 +291,10 @@ func TestAIInteractionModelBudgetsAndHistory(t *testing.T) {
 		t.Fatal("session exceeded its model budget")
 	}
 	s.next(t.Context(), a.model, "history", 1)
-	archive := s.history
+	archive := s.pages
 	s.next(t.Context(), a.model, "history", 2)
 	s.next(t.Context(), a.model, "history", 1)
-	if s.history != archive {
+	if s.pages != archive {
 		t.Fatal("page navigation shifted the archive")
 	}
 	for i := statusModelTurns; i < maxDecoyCallsPerMinute; i++ {
@@ -317,6 +320,29 @@ func TestAIInteractionRejectsContradictoryFollowups(t *testing.T) {
 	} {
 		if _, ok := parseDecoyResponse([]byte(completion(sample)), opts); ok {
 			t.Fatalf("accepted inconsistent next interval %q", sample)
+		}
+	}
+}
+
+func TestAdaptiveQueueAndBoundedNarrative(t *testing.T) {
+	const sample = `{"status":"healthy","processed":64,"queued":4,"note":"Totals include earlier deliveries."}`
+	for _, p := range []statusPrompt{
+		{Stage: "chat", Previous: "overview", Last: statusSample{"healthy", 64, 8}, Shift: true},
+		{Terminal: true, Stage: "details", Previous: "overview", Last: statusSample{"healthy", 64, 8}, Shift: true},
+	} {
+		opts := p.options()
+		if reply, ok := parseDecoyResponse([]byte(completion(sample)), opts); !ok || reply.Note != reportNotes[1] {
+			t.Fatalf("validated note disappeared: %+v", reply)
+		}
+		for _, test := range []string{
+			strings.Replace(sample, "Totals include earlier deliveries.", "unknown note", 1),
+			strings.Replace(sample, `"queued":4`, `"queued":8`, 1),
+			strings.Replace(sample, `"note":`, `"note":"invalid","note":`, 1),
+			strings.Replace(sample, `,"note":"Totals include earlier deliveries."`, "", 1),
+		} {
+			if _, ok := parseDecoyResponse([]byte(completion(test)), opts); ok {
+				t.Errorf("invalid queue or note accepted: %s", test)
+			}
 		}
 	}
 }

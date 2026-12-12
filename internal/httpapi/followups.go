@@ -22,6 +22,24 @@ import (
 const followupInterval = 5 * time.Minute
 const followupHistoryLimit = 5
 
+func followupTopics(includeInteraction bool) []string {
+	topics := []string{"alerts", "coverage", "delivery"}
+	if includeInteraction {
+		topics = append(topics, "interaction")
+	}
+	return topics
+}
+
+// Filter before pagination and scheduling. A newer server can leave topics
+// this version cannot display or sample. MySQL comparisons must be exact.
+func supportedFollowups(db *gorm.DB, includeInteraction bool) *gorm.DB {
+	column := "topic"
+	if db.Dialector.Name() == "mysql" {
+		column = "CAST(topic AS BINARY)"
+	}
+	return db.Where(column+" IN ?", followupTopics(includeInteraction))
+}
+
 func (p *piBriefings) followupRoutes(staff *gin.RouterGroup) {
 	group := staff.Group("/followups", limitRequestBody(1024))
 	group.GET("", p.api.listFollowups)
@@ -37,16 +55,43 @@ func (s operationsSnapshot) scopeHash() string {
 	for _, n := range s.nodes {
 		ids = append(ids, n.ID)
 	}
+	return scopeDigest(ids)
+}
+
+func scopeDigest(ids []string) string {
 	sort.Strings(ids)
 	d := sha256.Sum256([]byte(strings.Join(ids, "\x00")))
 	return hex.EncodeToString(d[:])
 }
 
+type followupMetrics []piMetric
+
+// JSON null decoded directly into an integer would look like a measured zero.
+// Keep an incomplete sample unavailable instead of reporting an improvement.
+func (m *followupMetrics) UnmarshalJSON(data []byte) error {
+	var values []struct {
+		Label, Focus string
+		Value        *int64
+	}
+	*m = followupMetrics{}
+	if json.Unmarshal(data, &values) != nil {
+		return nil
+	}
+	for _, v := range values {
+		if strings.TrimSpace(v.Label) == "" || v.Value == nil || *v.Value < 0 {
+			*m = followupMetrics{}
+			return nil
+		}
+		*m = append(*m, piMetric{Label: v.Label, Focus: v.Focus, Value: *v.Value})
+	}
+	return nil
+}
+
 type followupCheck struct {
-	At     time.Time  `json:"at"`
-	Via    string     `json:"via"`
-	Change string     `json:"change"`
-	Values []piMetric `json:"values"`
+	At     time.Time       `json:"at"`
+	Via    string          `json:"via"`
+	Change string          `json:"change"`
+	Values followupMetrics `json:"values"`
 }
 
 // Optional JSON fields keep old rows readable. Source belongs to the frozen
@@ -58,7 +103,7 @@ type followupSample struct {
 	At      time.Time       `json:"at"`
 	Scope   string          `json:"scope,omitempty"`
 	Partial bool            `json:"partial,omitempty"`
-	Values  []piMetric      `json:"values"`
+	Values  followupMetrics `json:"values"`
 }
 
 // Trends use adverse counts only. The IP denominator and its confirmed
@@ -66,6 +111,8 @@ type followupSample struct {
 func takeSample(t operationsTotals, topic, scope string, at time.Time) followupSample {
 	s := followupSample{At: at, Scope: scope, Partial: t.Nodes == 0}
 	switch topic {
+	case "interaction":
+		return t.interactions.sample(at)
 	case "alerts":
 		s.Scope, s.Partial = "", false
 		s.Values = t.metrics("alerts")
@@ -92,10 +139,13 @@ func takeSample(t operationsTotals, topic, scope string, at time.Time) followupS
 }
 
 func (s followupSample) changeFrom(before followupSample) string {
+	if len(before.Values) == 0 || len(s.Values) == 0 {
+		return "unknown"
+	}
 	if before.Scope != s.Scope {
 		return "scope_changed"
 	}
-	if before.Partial || s.Partial || len(s.Values) == 0 || len(s.Values) != len(before.Values) {
+	if before.Partial || s.Partial || len(s.Values) != len(before.Values) {
 		return "unknown"
 	}
 	var more, fewer bool
@@ -103,8 +153,8 @@ func (s followupSample) changeFrom(before followupSample) string {
 		if v.Label != before.Values[i].Label {
 			return "unknown"
 		}
-		if v.Label == confirmedIPLabel {
-			continue // already accounted for by the inverse gap counter
+		if v.Label == confirmedIPLabel || v.Focus == "activity" {
+			continue // only adverse counters affect the trend
 		}
 		more = more || v.Value > before.Values[i].Value
 		fewer = fewer || v.Value < before.Values[i].Value
@@ -128,12 +178,22 @@ func (s followupSample) encode() datatypes.JSON {
 }
 
 func followupView(row store.OperationFollowup) (gin.H, error) {
-	var before, now followupSample
+	before, now := followupSample{Values: followupMetrics{}}, followupSample{Values: followupMetrics{}}
 	if err := json.Unmarshal(row.Baseline, &before); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal(row.CurrentSample, &now); err != nil {
 		return nil, err
+	}
+	// Old schedulers could write null metrics for an unrecognized topic.
+	// Keep those gaps distinct from a measured zero, including in history.
+	for i := range now.History {
+		check := &now.History[i]
+		if len(check.Values) == 0 {
+			check.Values, check.Change = followupMetrics{}, "unknown"
+		} else if len(before.Values) == 0 {
+			check.Change = "unknown"
+		}
 	}
 	change := now.changeFrom(before)
 	if row.Checks == 0 {
@@ -157,7 +217,10 @@ func followupError(c *gin.Context) {
 
 func (a *API) listFollowups(c *gin.Context) {
 	var rows []store.OperationFollowup
-	if err := a.db.WithContext(c.Request.Context()).Where("owner_id = ?", currentUser(c).ID).
+	// Earlier consoles index a fixed map of three topics without a fallback.
+	include := slices.Equal(c.QueryArray("include_interaction"), []string{"1"})
+	db := supportedFollowups(a.db.WithContext(c.Request.Context()), include)
+	if err := db.Where("owner_id = ?", currentUser(c).ID).
 		Order("active DESC, updated_at DESC, id DESC").Limit(20).Find(&rows).Error; err != nil {
 		followupError(c)
 		return
@@ -178,8 +241,13 @@ func (a *API) listFollowups(c *gin.Context) {
 func (run *piRun) canFollow(topic string) bool {
 	// A completed report may offer a neutral inventory check. Unconsumed
 	// model plans have no report and cannot issue a follow-up.
-	return run.proposed[topic] || run.proposed != nil && topic == "coverage" &&
-		run.totals.addresses != nil && run.totals.addresses.count == 0
+	if run.proposed == nil {
+		return false
+	}
+	if topic == "interaction" {
+		return run.totals.interactions.enabled()
+	}
+	return run.proposed[topic] || topic == "coverage" && run.totals.addresses != nil && run.totals.addresses.count == 0
 }
 
 func (p *piBriefings) startFollowup(c *gin.Context) {
@@ -187,7 +255,9 @@ func (p *piBriefings) startFollowup(c *gin.Context) {
 		Topic string `json:"topic"`
 		RunID string `json:"run_id"`
 	}
-	if !strictPiJSON(c.Request.Body, &req) || piTopics[req.Topic].path == "" {
+	// Interaction review requires a completed coverage report. It is never
+	// a model-selectable topic or a user-supplied baseline.
+	if !strictPiJSON(c.Request.Body, &req) || !slices.Contains(followupTopics(req.RunID != ""), req.Topic) {
 		fail(c, 400, "INVALID_FOLLOWUP", "请选择要跟进的主题")
 		return
 	}
@@ -246,7 +316,8 @@ func (a *API) updateFollowup(finish bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
 		var row store.OperationFollowup
-		err := a.db.WithContext(ctx).First(&row, "id = ? AND owner_id = ? AND active = ?", c.Param("id"), currentUser(c).ID, true).Error
+		err := supportedFollowups(a.db.WithContext(ctx), true).
+			First(&row, "id = ? AND owner_id = ? AND active = ?", c.Param("id"), currentUser(c).ID, true).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			fail(c, 404, "FOLLOWUP_NOT_FOUND", "跟进不存在或已结束")
 			return
@@ -278,14 +349,17 @@ func (a *API) updateFollowup(finish bool) gin.HandlerFunc {
 					fail(c, 409, "FOLLOWUP_CHANGED", "复核结果已更新，请查看后重试")
 					return
 				}
-				if req.Outcome == "verified" && row.Checks == 0 {
-					fail(c, 400, "FOLLOWUP_UNCHECKED", "请先复核本地指标")
-					return
+				if req.Outcome == "verified" {
+					var baseline followupSample
+					if row.Checks == 0 || len(sample.Values) == 0 || json.Unmarshal(row.Baseline, &baseline) != nil || len(baseline.Values) == 0 {
+						fail(c, 400, "FOLLOWUP_UNCHECKED", "缺少基线或复核指标，无法标记为已核实")
+						return
+					}
 				}
 				sample.Outcome = req.Outcome
 			}
 		} else {
-			snap, err := a.briefingSnapshot(ctx, row.Topic == "coverage")
+			snap, err := a.readSnapshot(ctx, row.Topic == "coverage", row.Topic == "interaction")
 			if err != nil {
 				followupError(c)
 				return
@@ -309,6 +383,9 @@ func (a *API) updateFollowup(finish bool) gin.HandlerFunc {
 // The prior check count fences a late background sample against a newer
 // manual review. A closed record can never be revived by an in-flight read.
 func (a *API) recordFollowup(ctx context.Context, row store.OperationFollowup, sample followupSample, via string) (bool, error) {
+	if !slices.Contains(followupTopics(true), row.Topic) || sample.Outcome == "" && len(sample.Values) == 0 {
+		return false, nil
+	}
 	changes := map[string]any{"active": nil, "next_check_at": nil, "finished_at": time.Now().UTC()}
 	if sample.Outcome == "" {
 		var baseline, previous followupSample
@@ -350,12 +427,13 @@ func (a *API) checkDueFollowups(ctx context.Context, now time.Time) error {
 	var rows []store.OperationFollowup
 	db := a.db.WithContext(ctx)
 	owners := db.Model(&store.User{}).Select("id").Where("enabled = ? AND role IN ?", true, []string{"operator", "admin"})
-	if err := db.Where("active = ? AND next_check_at <= ? AND owner_id IN (?)", true, now, owners).
+	if err := supportedFollowups(db, true).Where("active = ? AND next_check_at <= ? AND owner_id IN (?)", true, now, owners).
 		Order("next_check_at, id").Limit(250).Find(&rows).Error; err != nil || len(rows) == 0 {
 		return err
 	}
 	coverage := slices.ContainsFunc(rows, func(row store.OperationFollowup) bool { return row.Topic == "coverage" })
-	snap, err := a.briefingSnapshot(ctx, coverage)
+	interaction := slices.ContainsFunc(rows, func(row store.OperationFollowup) bool { return row.Topic == "interaction" })
+	snap, err := a.readSnapshot(ctx, coverage, interaction)
 	if err != nil {
 		return err
 	}

@@ -40,6 +40,7 @@
 .interaction-trail a { text-decoration: none; color: rgb(var(--primary-6)); }
 .interaction-trail a:hover { text-decoration: underline; }
 .interaction-alert { display: inline-block; margin-inline-start: 8px; font-size: 12px; }
+.interaction-signals { margin-top: 2px; color: var(--text-2); font-size: 12px; }
 .interaction-result { display: flex; flex-wrap: wrap; gap: 5px 16px; margin: 10px 0 5px; }
 @media (max-width: 480px) {
   .interaction-trail li { grid-template-columns: max-content minmax(0, 1fr) auto; gap: 6px; padding-inline: 4px; font-size: 13px; }

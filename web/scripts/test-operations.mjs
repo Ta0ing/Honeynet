@@ -12,7 +12,7 @@ async function run(bin, args, extra = {}) {
   if (status !== 0) throw new Error(`${bin} ${args.join(' ')} failed (${signal || status})`);
 }
 
-await run('go', ['test', '-count=1', '-tags', 'operations_integration', './internal/httpapi', '-run', '^TestOperationsBrowser$'], { GIN_MODE: 'release' });
+await run('go', ['test', '-count=1', '-tags', 'operations_integration', './internal/httpapi', '-run', '^Test(Operations|Interaction)Browser$'], { GIN_MODE: 'release' });
 
 await run(process.execPath, ['web/scripts/smoke-intel.mjs'], { CONSOLE_SCREENSHOTS: join(output, 'fixtures', 'intel') });
 

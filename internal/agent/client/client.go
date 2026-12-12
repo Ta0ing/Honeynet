@@ -772,12 +772,13 @@ func agentCapabilities(templateRoots ...string) []string {
 	if len(templateRoots) > 0 {
 		codes = pots.SupportedCodesAt(templateRoots[0])
 	}
-	capabilities := make([]string, 0, len(codes)+8)
+	capabilities := make([]string, 0, len(codes)+11)
 	for _, code := range codes {
 		capabilities = append(capabilities, "pot."+code)
 	}
 	capabilities = append(capabilities, "decoy.file", "decoy.credential", "decoy.network.passive", "network.ipv6",
-		protocol.AIDefenseCapability, protocol.AIInteractionCapability, protocol.PotReceiptCapability, protocol.ObservationCapability)
+		protocol.AIDefenseCapability, protocol.AIInteractionCapability, protocol.AIChatCapability,
+		protocol.AITerminalCapability, protocol.PotReceiptCapability, protocol.ObservationCapability)
 	if runtime.GOOS == "linux" {
 		capabilities = append(capabilities, "sense.passive")
 	}

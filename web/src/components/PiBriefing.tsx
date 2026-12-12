@@ -7,6 +7,7 @@ import { api, formatTime } from '../api';
 import { useAuth } from '../store';
 import { addressPath, localBriefing, type Briefing, type LocalResult, type Objective, type Snapshot, type Topic } from './piBriefingData';
 import { FollowSuggestion } from './Followups';
+import PiBriefingInteractions from './PiBriefingInteractions';
 import './piBriefing.css';
 
 const objectives = [
@@ -34,7 +35,7 @@ function EvidenceList({ snapshot, onOpen }: { snapshot: Snapshot; onOpen?: () =>
         </div>;
       })}</dl>
       {topic === 'coverage' && metrics.some(item => item.label === '运行已核实 Web 蜜罐') && <p><small>
-        AI 防御默认关闭，不影响覆盖核查。仅统计设为运行的 Web 蜜罐。节点能力、配置回执和运行心跳均已核实才计为“已生效”。模型是否参与响应，请查看交互事件。
+        AI 防御默认关闭，业务对话和模拟终端需单独启用。未启用不影响覆盖核查。节点能力、配置回执和运行心跳均已核实才计为“已生效”。模型是否参与响应，请查看交互事件。
       </small></p>}
     </article>)}
   </section>;
@@ -172,6 +173,8 @@ function BriefingDrawer({ admin, onConfigure }: Props & { admin: boolean }) {
               </div>
             </article>)}
           </section>}
+          {report.interactions && snapshot && <PiBriefingInteractions key={report.runID} review={report.interactions}
+            observedAt={snapshot.observedAt} runID={report.runID} expired={expired} onOpen={close} />}
         </>}
         {!!snapshot?.records.length && <EvidenceList snapshot={snapshot} onOpen={report ? close : undefined} />}
         {snapshot?.topics.includes('coverage') && <p className="pi-boundary">{inventory

@@ -46,6 +46,48 @@ func TestInteractionContract(t *testing.T) {
 	runInteractionContract(t, ingestTestAPIForDB(t, authTestDB(t), nil))
 }
 
+func TestInteractionProjectionByService(t *testing.T) {
+	const id = "1234567890abcdef1234567890abcdef"
+	project := func(service, kind, fields string) (interactionStep, string) {
+		return projectInteraction(store.AttackEvent{NodeID: "node", PotID: "pot", SrcIP: "192.0.2.1", Service: service, EventType: kind,
+			Payload: []byte(`{"interaction_id":"` + id + `","step":2,"page":1,"turn":2,"status":"healthy",` + fields + `}`)})
+	}
+	chat := `"stage":"chat","intent":"total","source":"model","reason":"ok"`
+	shell := `"stage":"terminal","intent":"help","source":"local","reason":"fixed"`
+	for _, tc := range []struct {
+		service, kind, fields string
+		valid                 bool
+	}{
+		{"http", protocol.AIChatCapability, chat, true},
+		{"https", protocol.AIChatCapability, chat, true},
+		{"ssh", protocol.AITerminalCapability, shell, true},
+		{"telnet", protocol.AITerminalCapability, shell, true},
+		{"ssh", protocol.AIChatCapability, chat, false},
+		{"http", protocol.AITerminalCapability, shell, false},
+		{"http", protocol.AIInteractionCapability, chat, false},
+		{"ssh", protocol.AITerminalCapability, strings.Replace(shell, "help", "details", 1), false},
+		{"ssh", protocol.AITerminalCapability, strings.Replace(shell, "fixed", "ok", 1), false},
+		{"https", protocol.AIChatCapability, strings.Replace(chat, "total", "welcome", 1), false},
+		{"https", protocol.AIChatCapability, strings.Replace(chat, "total", "untrusted", 1), false},
+	} {
+		step, key := project(tc.service, tc.kind, tc.fields)
+		if (key == id) != tc.valid || tc.valid && (step.Status != "healthy" || step.Intent == "") {
+			t.Errorf("invalid scene projection for %+v: %+v", tc, step)
+		}
+	}
+	const defense = `"hits":2,"action":"observe","signals":["tool_protocol"],"prior_signals":["agent_discovery"],"pattern":"untrusted"`
+	step, key := project("https", protocol.AIDefenseCapability, defense)
+	if key != id || step.Pattern != "discovery_then_protocol" || len(step.Signals) != 1 || len(step.Prior) != 1 {
+		t.Fatalf("wrong probe description: %+v", step)
+	}
+	for _, bad := range []string{`"untrusted"`, `"tool_protocol","tool_protocol"`} {
+		step, _ = project("https", protocol.AIDefenseCapability, strings.Replace(defense, `"tool_protocol"`, bad, 1))
+		if step.Pattern != "" || step.Signals != nil || step.Prior != nil {
+			t.Fatalf("unexpected signal reached the timeline: %+v", step)
+		}
+	}
+}
+
 // Shared by the SQLite suite and the isolated MySQL / ClickHouse job.
 func runInteractionContract(t *testing.T, api *API) {
 	t.Helper()

@@ -50,12 +50,17 @@ type interactionStep struct {
 	Time       time.Time `json:"ts"`
 	Step       uint32    `json:"step"`
 	Stage      string    `json:"stage,omitempty"`
+	Intent     string    `json:"intent,omitempty"`
+	Status     string    `json:"status,omitempty"`
 	Page       uint32    `json:"page,omitempty"`
 	Turn       uint32    `json:"turn,omitempty"`
 	Source     string    `json:"source,omitempty"`
 	Reason     string    `json:"reason,omitempty"`
 	Action     string    `json:"action,omitempty"`
 	Hits       uint32    `json:"hits,omitempty"`
+	Signals    []string  `json:"signals,omitempty"`
+	Prior      []string  `json:"prior_signals,omitempty"`
+	Pattern    string    `json:"pattern,omitempty"`
 	Retry      uint32    `json:"retry_after_seconds,omitempty"`
 	AlertCount int64     `json:"alert_count,omitempty"`
 }
@@ -63,8 +68,19 @@ type interactionStep struct {
 // Only the listener's independent evidence identifier can become a grouping
 // key. Never index a request cookie, a template field or an arbitrary session.
 func projectInteraction(event store.AttackEvent) (interactionStep, string) {
-	if event.EventType != protocol.AIInteractionCapability && event.EventType != protocol.AIDefenseCapability ||
-		event.Service != "http" && event.Service != "https" || event.NodeID == "" || event.PotID == "" || event.SrcIP == "" {
+	switch event.EventType {
+	case protocol.AIInteractionCapability, protocol.AIChatCapability, protocol.AIDefenseCapability:
+		if event.Service != "http" && event.Service != "https" {
+			return interactionStep{}, ""
+		}
+	case protocol.AITerminalCapability:
+		if event.Service != "ssh" && event.Service != "telnet" {
+			return interactionStep{}, ""
+		}
+	default:
+		return interactionStep{}, ""
+	}
+	if event.NodeID == "" || event.PotID == "" || event.SrcIP == "" {
 		return interactionStep{}, ""
 	}
 	var value struct {
@@ -77,18 +93,50 @@ func projectInteraction(event store.AttackEvent) (interactionStep, string) {
 	// Build a narrow response even when raw evidence disclosure is enabled.
 	step := interactionStep{EventID: event.EventID, Time: event.Timestamp, Step: value.Step}
 	if event.EventType == protocol.AIDefenseCapability {
-		if (value.Action != "observe" && value.Action != "rate_limit") || value.Hits == 0 {
+		if value.Hits == 0 || value.Hits > 3 || value.Retry > 30 ||
+			(value.Hits < 3 && (value.Action != "observe" || value.Retry != 0)) ||
+			(value.Hits == 3 && (value.Action != "rate_limit" || value.Retry == 0)) {
 			return interactionStep{}, ""
 		}
 		step.Action, step.Hits, step.Retry = value.Action, value.Hits, value.Retry
+		step.Pattern = protocol.ProbePattern(int(value.Hits), value.Signals, value.Prior)
+		if step.Pattern != "" {
+			step.Signals, step.Prior = value.Signals, value.Prior
+		}
 		return step, value.ID
 	}
-	if !slices.Contains([]string{"overview", "details", "history"}, value.Stage) ||
-		value.Page < 1 || value.Page > 2 || value.Page == 2 && value.Stage != "history" ||
-		value.Turn == 0 || value.Turn > value.Step {
+	if value.Turn == 0 || value.Turn > value.Step || value.Page == 0 ||
+		(value.Status != "" && !slices.Contains([]string{"healthy", "monitoring", "maintenance"}, value.Status)) {
+		return interactionStep{}, ""
+	}
+	fixed := false
+	switch event.EventType {
+	case protocol.AIInteractionCapability:
+		if !slices.Contains([]string{"overview", "details", "history"}, value.Stage) ||
+			value.Page > 2 || value.Page == 2 && value.Stage != "history" || value.Intent != "" {
+			return interactionStep{}, ""
+		}
+	case protocol.AIChatCapability:
+		fixed = slices.Contains([]string{"welcome", "help", "unknown"}, value.Intent)
+		if value.Stage != "chat" || value.Page != 1 ||
+			!fixed && !slices.Contains([]string{"status", "details", "history", "total"}, value.Intent) {
+			return interactionStep{}, ""
+		}
+	case protocol.AITerminalCapability:
+		fixed = slices.Contains([]string{"help", "identity", "location", "list", "navigate", "unsupported", "exit"}, value.Intent)
+		if value.Stage != "terminal" || value.Page != 1 || value.Step != value.Turn || value.Step > maxInteractionSteps ||
+			!fixed && !slices.Contains([]string{"overview", "details", "history"}, value.Intent) {
+			return interactionStep{}, ""
+		}
+	}
+	if fixed != (value.Source == "local") {
 		return interactionStep{}, ""
 	}
 	switch value.Source {
+	case "local":
+		if value.Reason != "fixed" {
+			return interactionStep{}, ""
+		}
 	case "model":
 		if value.Reason != "ok" {
 			return interactionStep{}, ""
@@ -101,6 +149,7 @@ func projectInteraction(event store.AttackEvent) (interactionStep, string) {
 		return interactionStep{}, ""
 	}
 	step.Stage, step.Page, step.Turn = value.Stage, value.Page, value.Turn
+	step.Intent, step.Status = value.Intent, value.Status
 	step.Source, step.Reason = value.Source, value.Reason
 	return step, value.ID
 }
