@@ -33,4 +33,16 @@ jobs:
           cache: false
       - name: Check Windows binaries, installers and a temporary loopback service
         shell: pwsh
-        run: ./scripts/test-windows-runtime.ps1 -Arch '${{ matrix.arch }}' -HostedServiceCheck
+        run: |
+          try {
+            ./scripts/test-windows-runtime.ps1 -Arch '${{ matrix.arch }}' -HostedServiceCheck
+          } catch {
+            # Keep public annotations useful without exposing paths, commands or environment values.
+            $frame = [regex]::Match($_.ScriptStackTrace, 'test-windows-[a-z]+\.ps1: line \d+').Value
+            $reason = $_.Exception.GetBaseException().GetType().Name
+            if ($_.Exception.Message -match '^([a-zA-Z0-9 /-]+) failed \(exit (-?\d+)\)$') {
+              $reason = "$($Matches[1]) exited $($Matches[2])"
+            }
+            Write-Output "::error title=Windows ${{ matrix.arch }}::$frame $reason"
+            throw
+          }
