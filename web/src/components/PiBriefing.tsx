@@ -33,6 +33,9 @@ function EvidenceList({ snapshot, onOpen }: { snapshot: Snapshot; onOpen?: () =>
             : count}</dd>
         </div>;
       })}</dl>
+      {topic === 'coverage' && metrics.some(item => item.label === '运行已核实 Web 蜜罐') && <p><small>
+        AI 防御默认关闭，不影响覆盖核查。仅统计设为运行的 Web 蜜罐。节点能力、配置回执和运行心跳均已核实才计为“已生效”。模型是否参与响应，请查看交互事件。
+      </small></p>}
     </article>)}
   </section>;
 }

@@ -145,7 +145,7 @@ type addressCoverage struct {
 	scope            string // local follow-up comparison only
 }
 
-func readAddressCoverage(tx *gorm.DB, nodes []nodePosture) (*addressCoverage, error) {
+func readAddressCoverage(tx *gorm.DB, nodes []nodePosture, web *piWebCoverage) (*addressCoverage, error) {
 	owners := make(map[netip.Addr]*scopeOwner)
 	if err := scanScopeInventory(tx, owners, true); err != nil {
 		// Only pre-inventory installations may omit this projection. A malformed
@@ -157,7 +157,7 @@ func readAddressCoverage(tx *gorm.DB, nodes []nodePosture) (*addressCoverage, er
 		}
 		return nil, err
 	}
-	listeners, err := matchScopeAddresses(tx, nodes, owners)
+	listeners, err := matchScopeAddresses(tx, nodes, owners, web)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +199,7 @@ func matchScopeCandidates(tx *gorm.DB, nodes map[string]*scopeNode, owners map[n
 	return nil
 }
 
-func matchScopeAddresses(tx *gorm.DB, nodes []nodePosture, owners map[netip.Addr]*scopeOwner) (scopeListeners, error) {
+func matchScopeAddresses(tx *gorm.DB, nodes []nodePosture, owners map[netip.Addr]*scopeOwner, web *piWebCoverage) (scopeListeners, error) {
 	var counts scopeListeners
 	posture := make(map[string]*scopeNode, len(nodes))
 	for i := range nodes {
@@ -223,21 +223,32 @@ func matchScopeAddresses(tx *gorm.DB, nodes []nodePosture, owners map[netip.Addr
 			WHEN JSON_TYPE(JSON_EXTRACT(config, '$.bind')) = 'STRING' THEN JSON_UNQUOTE(JSON_EXTRACT(config, '$.bind'))
 			END END`
 	}
-	rows, err := tx.Model(&store.PotInstance{}).Select("node_id, desired_status, actual_status, " + bindColumn).
+	columns := "node_id, desired_status, actual_status, " + bindColumn
+	var id, desired, actual, service string
+	var bind *string
+	var defense, interaction bool
+	fields := []any{&id, &desired, &actual, &bind}
+	if web != nil {
+		columns += piWebColumns(tx.Dialector.Name() == "mysql")
+		fields = append(fields, &service, &defense, &interaction)
+	}
+	rows, err := tx.Model(&store.PotInstance{}).Select(columns).
 		Where("desired_status = 'running' OR actual_status = 'running'").Rows()
 	if err != nil {
 		return counts, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, desired, actual string
-		var bind *string
-		if err := rows.Scan(&id, &desired, &actual, &bind); err != nil {
+		if err := rows.Scan(fields...); err != nil {
 			return counts, err
 		}
 		node := posture[id]
 		if node == nil {
 			continue
+		}
+		verified := node.Coverage == "confirmed" && desired == "running" && actual == "running"
+		if web != nil && desired == "running" {
+			web.observe(node.nodePosture, service, verified, defense, interaction)
 		}
 		var ip netip.Addr
 		if bind != nil {
@@ -248,7 +259,7 @@ func matchScopeAddresses(tx *gorm.DB, nodes []nodePosture, owners map[netip.Addr
 			owner.claim(node, false)
 		}
 		switch {
-		case node.Coverage != "confirmed" || desired != "running" || actual != "running":
+		case !verified:
 			counts.Unverified++
 		case !ip.IsValid() || ip.Zone() != "" || ip.Is4In6():
 			counts.Unknown++

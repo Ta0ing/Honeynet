@@ -15,23 +15,17 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-func TestSOARChannelRequiresExplicitActivation(t *testing.T) {
-	db := authTestDB(t)
-	if err := db.AutoMigrate(&store.AlertChannel{}); err != nil {
-		t.Fatal(err)
-	}
-	var traces bytes.Buffer
-	db = db.Session(&gorm.Session{Logger: logger.New(log.New(&traces, "", 0), logger.Config{LogLevel: logger.Info})})
-	api := &API{db: db, tokens: NewTokenManager("soar-test-secret", time.Minute)}
+func soarConsole(t *testing.T, api *API, prefix string) func(string, string, string, string, int, any) {
+	t.Helper()
 	api.cfg.CORSOrigins = []string{"http://localhost"}
 	router := api.consoleRouter()
-	call := func(role, method, path, body string, status int, out any) {
+	return func(role, method, path, body string, status int, out any) {
 		t.Helper()
 		token, _, err := api.tokens.Issue(AuthUser{ID: "account", Role: role})
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequest(method, "/api/v1/alert-channels"+path, strings.NewReader(body))
+		req := httptest.NewRequest(method, "/api/v1"+prefix+path, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
@@ -49,6 +43,17 @@ func TestSOARChannelRequiresExplicitActivation(t *testing.T) {
 			t.Fatal("SOAR endpoint or secret exposed")
 		}
 	}
+}
+
+func TestSOARChannelRequiresExplicitActivation(t *testing.T) {
+	db := authTestDB(t)
+	if err := db.AutoMigrate(&store.AlertChannel{}); err != nil {
+		t.Fatal(err)
+	}
+	var traces bytes.Buffer
+	db = db.Session(&gorm.Session{Logger: logger.New(log.New(&traces, "", 0), logger.Config{LogLevel: logger.Info})})
+	api := &API{db: db, tokens: NewTokenManager("soar-test-secret", time.Minute)}
+	call := soarConsole(t, api, "/alert-channels")
 	const config = `{"url":"https://127.0.0.1:1/private-hook","secret":"private-synthetic-key-for-testing-only"}`
 	body := fmt.Sprintf(`{"type":"soar","name":"SOAR","config":%s}`, config)
 	for _, role := range []string{"operator", "viewer"} {

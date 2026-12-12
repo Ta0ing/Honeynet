@@ -13,6 +13,7 @@ const localConsole = ['localhost', '127.0.0.1', '::1'].includes(window.location.
 const actualStatusColors: Record<string, string> = { running: 'green', pending: 'arcoblue', stopped: 'gray', unsupported: 'orange', error: 'red' };
 const actualStatusLabels: Record<string, string> = { running: '运行中', pending: '等待节点同步', stopped: '已停止', unsupported: 'Agent 不支持', error: '运行错误' };
 const statusOptions = [{ value: '', label: '全部实际状态' }, ...Object.entries(actualStatusLabels).map(([value, label]) => ({ value, label }))];
+const supportsStatusPage = (code: string) => code === 'http' || code === 'https';
 
 function potFilters(params: URLSearchParams) {
   const status = params.get('actual_status') || '';
@@ -60,6 +61,7 @@ export default function Pots() {
   const [selectedNodeID, setSelectedNodeID] = useState('');
   const [selectedService, setSelectedService] = useState('');
   const [form] = Form.useForm();
+  const defenseEnabled = Form.useWatch('ai_defense', form) === true;
   const assets = useNodeAssets('pots', visible, selectedNodeID, potFilters);
   const { canManage, nodes, options, target, focusID, createID, params, setParams, refresh } = assets;
   const status = assets.filters?.actual_status || '';
@@ -84,13 +86,17 @@ export default function Pots() {
   const templates = useQuery<any>({ queryKey: ['templates', 'options'], queryFn: () => api.get('/pot-templates?page_size=200'), enabled: canManage && visible && selectedService === 'web-template' });
   const save = useMutation({
     mutationFn: async (value: any) => {
+      const code = editing?.service_code || value.service_code;
+      const config = { ...editing?.config, bind: value.bind };
+      if (isBrowserService(code)) config.ai_defense = value.ai_defense === true;
+      if (supportsStatusPage(code)) config.ai_interaction = config.ai_defense && value.ai_interaction === true;
       if (editing) await api.put(`/pots/${editing.id}`, {
         name: value.name,
         port: value.port,
-        config: { ...(editing.config || {}), bind: value.bind, ...(isBrowserService(editing.service_code) ? { ai_defense: value.ai_defense === true } : {}) },
+        config,
         ...(editing.service_code === 'web-template' ? { template_id: value.template_id } : {}),
       });
-      else await api.post('/pots', { node_id: value.node_id, service_code: value.service_code, template_id: value.template_id, name: value.name, port: value.port, config: { bind: value.bind, ...(isBrowserService(value.service_code) ? { ai_defense: value.ai_defense === true } : {}) }, desired_status: 'running' });
+      else await api.post('/pots', { node_id: value.node_id, service_code: code, template_id: value.template_id, name: value.name, port: value.port, config, desired_status: 'running' });
     },
     onSuccess: () => {
       Message.success(editing ? '配置已保存，等待节点同步并重载' : '部署目标已保存，等待节点同步并启动');
@@ -129,7 +135,7 @@ export default function Pots() {
   const openCreate = (nodeID: string) => {
     if (!canManage || (nodeID && !target)) return;
     form.resetFields();
-    form.setFieldsValue({ node_id: nodeID || undefined, bind: '0.0.0.0', ai_defense: false });
+    form.setFieldsValue({ node_id: nodeID || undefined, bind: '0.0.0.0', ai_defense: false, ai_interaction: false });
     setEditing(undefined);
     setSelectedNodeID(nodeID);
     setSelectedService('');
@@ -147,6 +153,7 @@ export default function Pots() {
       port: row.port,
       bind: row.config?.bind || '0.0.0.0',
       ai_defense: row.config?.ai_defense === true,
+      ai_interaction: row.config?.ai_interaction === true,
     });
     setVisible(true);
   };
@@ -165,14 +172,15 @@ export default function Pots() {
     setParams(updated, { replace: true });
   }, [createID, target, params, setParams]);
   const onFormChange = (changed: any) => {
+    if (changed.ai_defense === false) form.setFieldValue('ai_interaction', false);
     if (Object.prototype.hasOwnProperty.call(changed, 'node_id')) {
       setSelectedNodeID(changed.node_id || '');
       setSelectedService('');
-      form.setFieldsValue({ service_code: undefined, template_id: undefined, ai_defense: false });
+      form.setFieldsValue({ service_code: undefined, template_id: undefined, ai_defense: false, ai_interaction: false });
     }
     if (changed.service_code) {
       setSelectedService(changed.service_code);
-      form.setFieldValue('ai_defense', false);
+      form.setFieldsValue({ ai_defense: false, ai_interaction: false });
       const service = serviceItems.find((item: any) => item.code === changed.service_code);
       if (service) {
         const localPort = localDeployment && listeners.isSuccess
@@ -201,7 +209,9 @@ export default function Pots() {
       <PotSync node={row.node} />
     </div> },
     { title: '监听端口', width: 230, render: (_: any, row: any) => <ListenerEndpoint row={row} /> },
-    { title: '交互深度', render: (_: any, row: any) => <Tag>{row.service?.depth || '—'}</Tag> },
+    { title: '交互模式', render: (_: any, row: any) => row.config?.ai_interaction === true
+      ? <Tag color="arcoblue">动态业务页</Tag>
+      : <Tag>{row.config?.ai_defense === true ? '探测限流' : row.service?.depth || '—'}</Tag> },
     { title: '目标状态', dataIndex: 'desired_status', render: (value: string) => <Tag color={value === 'running' ? 'green' : 'gray'}>{value === 'running' ? '运行' : '停止'}</Tag> },
     { title: '实际状态', render: (_: unknown, row: any) => <PotStatus row={row} /> },
     ...(canManage ? [{ title: '操作', width: 245, fixed: 'right', render: (_: unknown, row: any) => actions(row) }] : []),
@@ -243,8 +253,12 @@ export default function Pots() {
           extra={templates.isSuccess && (templates.data?.items?.length ? '模板更新后，运行中的实例会自动重载' : '暂无模板，请先在“自定义 Web 蜜罐”页面创建')}>
           <Select showSearch loading={templates.isLoading} placeholder="选择要部署的模板" options={(templates.data?.items || []).map((item: any) => ({ label: `${item.name} · v${item.version}`, value: item.id }))} />
         </Form.Item>}
-        {isBrowserService(selectedService) && <Form.Item label="AI 防御" field="ai_defense" initialValue={false} triggerPropName="checked" extra={supportedCapabilities.has('web.ai_defense') ? '默认关闭。30 秒内第三次命中模型接口探测或提示操纵等信号时，仅对同类可疑请求限流并留证；这些信号不能确认访问者使用了 AI。' : '节点尚未上报防御能力，请升级 Agent 并等待节点上线。已开启的实例仍可关闭。'}>
+        {isBrowserService(selectedService) && <Form.Item label="AI 防御" field="ai_defense" initialValue={false} triggerPropName="checked" extra={supportedCapabilities.has('web.ai_defense') ? '默认关闭。30 秒内第 3 次命中探测信号时，仅对该来源在本实例的同类请求限流。命中信号无法确认访问者身份。' : '节点尚未上报防御能力，请升级 Agent 并等待节点上线。已开启的实例仍可关闭。'}>
           <Switch checkedText="开启" uncheckedText="关闭" disabled={!supportedCapabilities.has('web.ai_defense') && editing?.config?.ai_defense !== true} />
+        </Form.Item>}
+        {supportsStatusPage(selectedService) && defenseEnabled && <Form.Item label="动态业务交互" field="ai_interaction" initialValue={false} triggerPropName="checked"
+          extra={supportedCapabilities.has('web.ai_interaction') ? '在 /status 提供虚构的业务状态、详情和历史记录。本机模型不可用时，使用本地模拟数据。关闭防御会同时关闭交互。' : '该节点尚未上报动态交互能力，已有配置可以关闭。'}>
+          <Switch checkedText="开启" uncheckedText="关闭" disabled={!supportedCapabilities.has('web.ai_interaction') && editing?.config?.ai_interaction !== true} />
         </Form.Item>}
         <Form.Item label="实例名称" field="name" rules={[{ required: true }]}><Input placeholder="例如：办公网邮件入口" /></Form.Item>
         <Form.Item label="监听端口" field="port" rules={[{ required: true }]} extra={selectedNodeID === BUILTIN_NODE_ID && localConsole && webTemplateServices.has(selectedService) ? '本机节点会优先使用 20000–20099 空闲端口，启动后可从列表直接打开页面。' : undefined}><InputNumber min={1} max={65535} style={{ width: '100%' }} /></Form.Item>

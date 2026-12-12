@@ -1,9 +1,12 @@
 package geoip
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +34,19 @@ type Result struct {
 	Internal bool
 }
 
+// Status describes the database bytes used for lookups. City and the address
+// families describe declared capabilities, not accuracy for a particular IP.
+type Status struct {
+	Loaded         bool       `json:"loaded"`
+	BuildTime      *time.Time `json:"build_time,omitempty"`
+	Language       string     `json:"language,omitempty"`
+	IPv4           bool       `json:"ipv4"`
+	IPv6           bool       `json:"ipv6"`
+	City           bool       `json:"city"`
+	NodeCount      int        `json:"node_count,omitempty"`
+	DatabaseSHA256 string     `json:"database_sha256,omitempty"`
+}
+
 // Resolver keeps the IPIP database in memory. Lookup is guarded so a future
 // online Reload can be introduced without racing event ingestion.
 type Resolver struct {
@@ -41,6 +57,7 @@ type Resolver struct {
 	buildTime time.Time
 	languages []string
 	fields    []string
+	status    Status
 }
 
 // Open loads an IPIP City .ipdb file. An empty path explicitly disables
@@ -54,17 +71,36 @@ func Open(path, language string) (*Resolver, error) {
 	if language == "" {
 		language = "CN"
 	}
-	db, err := ipdb.NewCity(path)
+	// Validate, fingerprint and open a single snapshot, even if the operator
+	// replaces the on-disk file while the server is starting up.
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read IPIP database: %w", err)
+	}
+	meta, err := validateCityDatabase(raw)
+	if err != nil {
+		return nil, fmt.Errorf("validate IPIP database %q: %w", path, err)
+	}
+	db, err := ipdb.NewCityFromBytes(raw)
 	if err != nil {
 		return nil, fmt.Errorf("load IPIP database %q: %w", path, err)
 	}
 	languages := db.Languages()
-	if !containsFold(languages, language) {
+	if _, ok := meta.Languages[language]; !ok {
 		return nil, fmt.Errorf("IPIP database %q does not support language %q (available: %s)", path, language, strings.Join(languages, ", "))
+	}
+	status := Status{
+		Loaded: true, Language: language, IPv4: db.IsIPv4(), IPv6: db.IsIPv6(),
+		City: slices.Contains(meta.Fields, "city_name"), NodeCount: meta.NodeCount,
+		DatabaseSHA256: fmt.Sprintf("%x", sha256.Sum256(raw)),
+	}
+	if meta.Build > 0 {
+		built := db.BuildTime()
+		status.BuildTime = &built
 	}
 	return &Resolver{
 		db: db, language: language, path: path, buildTime: db.BuildTime(),
-		languages: append([]string(nil), languages...), fields: append([]string(nil), db.Fields()...),
+		languages: append([]string(nil), languages...), fields: append([]string(nil), db.Fields()...), status: status,
 	}, nil
 }
 
@@ -106,6 +142,8 @@ func (r *Resolver) Lookup(address string) (Result, error) {
 
 func (r *Resolver) Path() string { return r.path }
 
+func (r *Resolver) Status() Status { return r.status }
+
 func (r *Resolver) BuildTime() time.Time { return r.buildTime }
 
 func (r *Resolver) Languages() []string { return append([]string(nil), r.languages...) }
@@ -140,13 +178,4 @@ func normalizeASN(value string) string {
 		}
 	}
 	return "AS" + value
-}
-
-func containsFold(values []string, want string) bool {
-	for _, value := range values {
-		if strings.EqualFold(strings.TrimSpace(value), want) {
-			return true
-		}
-	}
-	return false
 }

@@ -776,7 +776,8 @@ func agentCapabilities(templateRoots ...string) []string {
 	for _, code := range codes {
 		capabilities = append(capabilities, "pot."+code)
 	}
-	capabilities = append(capabilities, "decoy.file", "decoy.credential", "decoy.network.passive", "network.ipv6", protocol.AIDefenseCapability, protocol.PotReceiptCapability, protocol.ObservationCapability)
+	capabilities = append(capabilities, "decoy.file", "decoy.credential", "decoy.network.passive", "network.ipv6",
+		protocol.AIDefenseCapability, protocol.AIInteractionCapability, protocol.PotReceiptCapability, protocol.ObservationCapability)
 	if runtime.GOOS == "linux" {
 		capabilities = append(capabilities, "sense.passive")
 	}

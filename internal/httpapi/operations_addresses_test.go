@@ -114,7 +114,8 @@ func TestAddressBriefingAndFollowups(t *testing.T) {
 		}
 	}
 	counts := brief()
-	if len(counts) != 11 || counts["运行已核实节点"] != 1 || counts["仅本机监听实例"] != 5 || counts["通配监听实例"] != 1 ||
+	if len(counts) != 18 || counts["运行已核实节点"] != 1 || counts["仅本机监听实例"] != 5 || counts["通配监听实例"] != 1 ||
+		counts["运行已核实 Web 蜜罐"] != 6 || counts["AI 探测防护已配置"] != 0 || counts["动态业务交互已配置"] != 0 ||
 		counts["指定 IP 监听实例"] != 0 || counts["监听地址不明实例"] != 0 || counts["授权业务 IP（去重）"] != 0 || len(report.Recommendations) != 0 ||
 		!strings.Contains(report.Summary, "暂无授权清单，业务 IP 覆盖未核实") {
 		t.Fatalf("missing inventory confused with a failure or success: %+v", report)
@@ -128,7 +129,7 @@ func TestAddressBriefingAndFollowups(t *testing.T) {
 	primary := addBriefingScope(t, h.db, "private-one", 217, "192.0.2.77", "192.0.2.78")
 	duplicate := addBriefingScope(t, h.db, "private-two", 217, "192.0.2.77")
 	counts = brief()
-	if len(counts) != 13 || counts["授权业务 IP（去重）"] != 2 || counts["已确认覆盖 IP"] != 0 || counts["待核实业务 IP"] != 2 ||
+	if len(counts) != 20 || counts["授权业务 IP（去重）"] != 2 || counts["已确认覆盖 IP"] != 0 || counts["待核实业务 IP"] != 2 ||
 		len(report.Recommendations) != 1 || report.Recommendations[0].Path != "/dashboard?check=addresses" {
 		t.Fatalf("wildcard mistaken for a business address: %+v", report)
 	}

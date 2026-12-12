@@ -35,6 +35,7 @@ class FirstBoot(unittest.TestCase):
             (self.pots["items"][0], "actual_status", "pending"),
             (self.pots["items"][1]["config"], "bind", "0.0.0.0"),
             (self.pots["items"][2]["config"], "ai_defense", True),
+            (self.pots["items"][0]["config"], "ai_interaction", True),
         ]:
             with self.subTest(key=key), self.assertRaises(RuntimeError):
                 old, obj[key] = obj.get(key), wrong

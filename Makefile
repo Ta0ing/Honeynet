@@ -1,11 +1,11 @@
-VERSION ?= 0.26.1-dev
+VERSION ?= 0.27.0-dev
 export GOTOOLCHAIN ?= go1.26.5
 TARGET_OS ?= linux
 TARGET_ARCH ?= amd64
 export VERSION TARGET_OS TARGET_ARCH
 
 .PHONY: dev-server dev-agent dev-web build build-server build-agent agents release release-server release-server-only release-agent release-agents release-all test smoke-pot-control clickhouse-install clickhouse-migrate clickhouse-smoke clickhouse-uninstall
-.PHONY: test-backup test-capacity test-coverage test-scripts test-release test-windows test-windows-cross test-linux-installer test-linux-upgrade
+.PHONY: test-offsite test-soar test-backup test-capacity test-coverage test-scripts test-release test-windows test-windows-cross test-linux-installer test-linux-upgrade
 
 dev-server:
 	go run ./cmd/server
@@ -51,7 +51,7 @@ test: test-scripts
 test-scripts:
 	./scripts/test-network-addresses.sh
 	python3 scripts/test-first-boot.py
-	@set -e; for script in backup-honeynet verify-backup test-backup; do bash -n "scripts/$$script.sh"; done
+	@set -e; for script in backup-honeynet verify-backup test-backup export-backup offsite-drill check-soar-integration; do bash -n "scripts/$$script.sh"; done
 	bash -n scripts/check-migration.sh
 	bash -n scripts/test-migration-rehearsal.sh
 	@set -e; for script in build-release build-agent-downloads build-agent-release build-all-agent-releases \
@@ -76,6 +76,13 @@ test-windows-cross:
 
 test-backup:
 	./scripts/test-backup.sh
+
+test-offsite:
+	python3 -I -B scripts/test-offsite.py
+
+test-soar:
+	./scripts/check-soar-integration.sh
+	go test -race -count=1 -run '^TestHoneynetLoop$$' ./internal/httpapi
 
 test-capacity:
 	WITH_SUSTAINED=1 ./scripts/test-linux-upgrade.sh

@@ -33,6 +33,7 @@ const exactEventLabels: Record<string, string> = {
   'decoy.*': '所有蜜饵命中',
   'web.request': 'Web 访问请求',
   'web.ai_defense': 'AI 防御',
+  'web.ai_interaction': '动态业务交互',
   'web.credential': 'Web 凭据尝试',
   'port.scan': '端口扫描',
   'ssh.credential': 'SSH 凭据尝试',

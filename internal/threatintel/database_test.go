@@ -78,7 +78,7 @@ func TestManagerDownloadsEncryptedArchiveAndKeepsOldDatabaseOnFailure(t *testing
 	}))
 	defer server.Close()
 	databasePath := filepath.Join(t.TempDir(), "threat-intelligence.db")
-	manager, err := NewManager(Config{Enabled: true, DatabasePath: databasePath, DownloadURL: server.URL, ArchivePassword: "test-password", UpdateInterval: time.Hour, HTTPClient: server.Client()})
+	manager, err := NewManager(Config{Enabled: true, DatabasePath: databasePath, DownloadURL: server.URL, ArchivePassword: "test-password", UpdateInterval: time.Hour, HTTPClient: server.Client(), AllowLimitedFeed: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,14 +184,14 @@ func testDatabaseBytes(t *testing.T, header databaseHeader, items map[string]Res
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	recordNumber := byte(1)
+	recordNumber := uint64(1)
 	writeRecord := func(value any) {
 		plain, err := json.Marshal(value)
 		if err != nil {
 			t.Fatal(err)
 		}
 		nonce := make([]byte, gcm.NonceSize())
-		nonce[len(nonce)-1] = recordNumber
+		binary.BigEndian.PutUint64(nonce[len(nonce)-8:], recordNumber)
 		recordNumber++
 		encrypted := append(nonce, gcm.Seal(nil, nonce, plain, nil)...)
 		if err := binary.Write(&output, binary.BigEndian, uint32(len(encrypted))); err != nil {

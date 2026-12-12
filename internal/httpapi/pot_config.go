@@ -43,9 +43,16 @@ func normalizePotConfig(raw json.RawMessage) (map[string]any, error) {
 		}
 		config["bind"] = ip.String()
 	}
-	if value, exists := config["ai_defense"]; exists {
-		if _, ok := value.(bool); !ok {
-			return nil, errors.New("pot ai_defense must be a boolean")
+	for _, key := range []string{"ai_defense", "ai_interaction"} {
+		if value, exists := config[key]; exists {
+			if _, ok := value.(bool); !ok {
+				return nil, errors.New("pot " + key + " must be a boolean")
+			}
+		}
+	}
+	for key := range config {
+		if strings.HasPrefix(strings.ToLower(key), "ai_interaction_") || strings.HasPrefix(strings.ToLower(key), "decoy_model") {
+			return nil, errors.New("the interaction model is configured only on the Agent")
 		}
 	}
 	return config, nil
@@ -54,10 +61,10 @@ func normalizePotConfig(raw json.RawMessage) (map[string]any, error) {
 func (a *API) checkedPotConfig(c *gin.Context, node store.Node, service string, raw json.RawMessage) (json.RawMessage, bool) {
 	config, err := normalizePotConfig(raw)
 	if err != nil {
-		fail(c, 400, "INVALID_CONFIG", "蜜罐配置须为不超过 32 KiB 的对象，bind 须为 IP 地址，ai_defense 须为布尔值")
+		fail(c, 400, "INVALID_CONFIG", "配置须为 32 KiB 以内的对象。bind 须为 IP，AI 开关须为布尔值，交互模型只可在节点本地配置")
 		return nil, false
 	}
-	if config["ai_defense"] == true && !a.requireAIDefense(c, node, service) {
+	if !a.checkWebFeatures(c, node, service, config) {
 		return nil, false
 	}
 	encoded, err := json.Marshal(config)
@@ -68,7 +75,15 @@ func (a *API) checkedPotConfig(c *gin.Context, node store.Node, service string, 
 	return encoded, true
 }
 
-func (a *API) requireAIDefense(c *gin.Context, node store.Node, service string) bool {
+func (a *API) checkWebFeatures(c *gin.Context, node store.Node, service string, config map[string]any) bool {
+	interactive := config["ai_interaction"] == true
+	if interactive && (config["ai_defense"] != true || service != "http" && service != "https") {
+		fail(c, 400, "INVALID_CONFIG", "动态业务交互只适用于已开启 AI 防御的通用 HTTP 或 HTTPS 蜜罐")
+		return false
+	}
+	if config["ai_defense"] != true {
+		return true
+	}
 	if !store.IsWebPotService(service) {
 		fail(c, 400, "INVALID_CONFIG", "只有 Web 蜜罐支持 ai_defense")
 		return false
@@ -79,6 +94,10 @@ func (a *API) requireAIDefense(c *gin.Context, node store.Node, service string) 
 	}
 	if _, supported := nodeSupportsCapability(node, protocol.AIDefenseCapability); !supported {
 		fail(c, 409, "AI_DEFENSE_UNSUPPORTED", "节点尚未上报 web.ai_defense 能力，请升级 Agent 并等待节点上线")
+		return false
+	}
+	if _, supported := nodeSupportsCapability(node, protocol.AIInteractionCapability); interactive && !supported {
+		fail(c, 409, "AI_INTERACTION_UNSUPPORTED", "节点尚未上报动态业务交互能力，请升级 Agent 并等待节点上线")
 		return false
 	}
 	return true

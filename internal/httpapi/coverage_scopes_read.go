@@ -88,11 +88,11 @@ func (a *API) readCoverageScopes(c *gin.Context) {
 		}
 		// Include the listener breakdown even before the first inventory is saved.
 		// Observe nodes, instances and ownership together in this read transaction.
-		snapshot, err := a.readOperations(tx)
+		snapshot, err := a.readOperations(tx, false)
 		if err != nil {
 			return err
 		}
-		listeners, err := matchScopeAddresses(tx, snapshot.nodes, owners)
+		listeners, err := matchScopeAddresses(tx, snapshot.nodes, owners, nil)
 		if err != nil {
 			return err
 		}

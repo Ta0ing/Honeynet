@@ -90,7 +90,7 @@ func runOperationsBrowser(t *testing.T, local *aimodule.Runtime) {
 	}
 	var pot store.PotInstance
 	check(db.First(&pot, "node_id = ?", agent.ID).Error)
-	if strings.Contains(string(pot.Config), `"ai_defense":true`) {
+	if strings.Contains(string(pot.Config), `"ai_defense":true`) || strings.Contains(string(pot.Config), `"ai_interaction":true`) {
 		t.Fatal("unexpected AI defense")
 	}
 	eventID := seedOperationsEvents(t, api, agent.ID, pot.ID)

@@ -12,12 +12,15 @@ import {
   payloadOf, readableEvidenceValue, threatIntelOf, ThreatIntelTags,
 } from './eventPresentation';
 import './eventEvidence.css';
+import InteractionTrail from './InteractionTrail';
 
 function detectionSourceLabel(value: string) {
   return value === 'builtin' ? '内置规则' : value === 'custom' ? '自定义规则' : '导入规则';
 }
 
 const fieldLabels: Record<string, string> = {
+  interaction_id: '交互编号', step: '步骤', turn: '交互轮次', retry_after_seconds: '限流剩余秒数',
+  stage: '页面阶段', page: '页码', source: '来源', reason: '原因', status: '状态',
   signals: '命中信号', action: '动作', hits: '窗口内命中', threshold: '限流阈值', window_seconds: '统计窗口（秒）',
   method: '请求方法', path: '请求路径', host: 'Host', scheme: '协议', user_agent: 'User-Agent', headers: '请求头', body: '请求正文',
   command: '命令', query: '查询语句', username: '用户名', password: '密码', protocol: '协议', mechanism: '认证方式', template_code: '蜜罐模板',
@@ -204,6 +207,8 @@ function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceConte
       <Button type="text" icon={<IconLink />} onClick={copyLink}>复制事件链接</Button>
     </div>
     {manualLink && <Input readOnly aria-label="手动复制事件链接" value={manualLink} onFocus={(e) => e.target.select()} />}
+    {['web.ai_interaction', 'web.ai_defense'].includes(event.event_type) && /^[a-f0-9]{32}$/.test(payloadOf(event).interaction_id) &&
+      <InteractionTrail eventID={eventID} />}
     <Detail label="事件时间" value={formatTime(event.ts)} />
     <Detail label="来源" value={event.src_ip ? formatHostPort(event.src_ip, event.src_port) : '未记录'} />
     <Detail label="被攻击节点" value={`${displayNodeName(event, nodes)} / ${formatHostPort(displayAddress, event.dst_port)}`} />

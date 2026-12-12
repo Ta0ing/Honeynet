@@ -1,0 +1,64 @@
+import { Alert, Button, Spin, Tag, Typography } from '@arco-design/web-react';
+import { useQuery } from '@tanstack/react-query';
+import { Link, useLocation } from 'react-router-dom';
+import { api } from '../api';
+import { useAuth } from '../store';
+import { interactionSummary } from './eventPresentation';
+
+type Step = {
+  event_id: string; ts: string; step: number; turn?: number; page?: number; stage?: string;
+  source?: string; reason?: string; hits?: number; action?: string; retry_after_seconds?: number;
+  alert_count?: number;
+};
+type Trail = {
+  items: Step[]; truncated: boolean;
+  alerts: { total: number; acknowledged: number; sent: number; pending: number; failed: number };
+};
+
+export default function InteractionTrail({ eventID }: { eventID: string }) {
+  const user = useAuth((state) => state.user);
+  const location = useLocation();
+  const query = useQuery({
+    queryKey: ['interaction', eventID, user?.id, user?.role],
+    queryFn: ({ signal }) => api.get<unknown, Trail>(`/events/${encodeURIComponent(eventID)}/interaction`, { signal }),
+    retry: false, gcTime: 0, refetchOnWindowFocus: false,
+  });
+  const view = query.data;
+  const reload = <Button size="mini" type="text" loading={query.isFetching} onClick={() => query.refetch()}>刷新</Button>;
+  if (query.isError) return <Alert type="warning" content="暂时无法核对本次交互" action={reload} />;
+  if (!view) return <Spin />;
+  const { items, alerts } = view;
+  const stepLink = (id: string) => {
+    const params = new URLSearchParams(location.search);
+    params.delete('include_sensitive');
+    params.set('event_id', id);
+    return '?' + params.toString();
+  };
+  const mode = (s: Step) => s.source === 'model' ? <Tag color="arcoblue">本机模型</Tag>
+    : s.source === 'fallback' ? <Tag color="gray">本地模拟</Tag>
+      : s.action === 'rate_limit' ? <Tag color="orange">HTTP 429</Tag> : <Tag>已观察</Tag>;
+  return <section className="interaction-trail" aria-label="交互轨迹">
+    <div className="evidence-heading">
+      <Typography.Text bold>交互轨迹</Typography.Text>{reload}
+    </div>
+    {view.truncated && <Typography.Paragraph type="secondary">步骤可能不完整。下方仅统计本次展示的记录，最多 64 条。</Typography.Paragraph>}
+    <ol>{items.map((step) => {
+      const current = step.event_id === eventID;
+      const title = interactionSummary(step);
+      return <li key={step.event_id} aria-current={current ? 'step' : undefined}>
+        <time dateTime={step.ts}>{new Date(step.ts).toLocaleTimeString('zh-CN', { hour12: false })}</time>
+        <div>{current ? <strong>{title}</strong>
+          : <Link to={stepLink(step.event_id)} replace state={location.state}>{title}</Link>}
+          {!!step.alert_count && <Link className="interaction-alert" to={`/alerts?related_event=${encodeURIComponent(step.event_id)}`}>查看告警 ({step.alert_count})</Link>}
+        </div>
+        {mode(step)}
+      </li>;
+    })}</ol>
+    <div className="interaction-result">
+      <span>告警 {alerts.total} · 已确认 {alerts.acknowledged}</span>
+      {alerts.total > 0 && <span>通知已送达 {alerts.sent} · 待投递 {alerts.pending} · 失败 {alerts.failed}</span>}
+    </div>
+    {items.some(s => s.action === 'rate_limit') &&
+      <Typography.Text type="secondary">限流仅作用于该实例的同类请求。探测信号无法确认访问者是否使用 AI。</Typography.Text>}
+  </section>;
+}

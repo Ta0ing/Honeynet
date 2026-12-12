@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -28,7 +30,7 @@ func TestPublisherArchiveAgainstSDK(t *testing.T) {
 	}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, archive) }))
 	defer srv.Close()
-	cfg := Config{Enabled: true, DatabasePath: filepath.Join(t.TempDir(), "intelligence.db"), DownloadURL: srv.URL, ArchivePassword: password, HTTPClient: srv.Client()}
+	cfg := Config{Enabled: true, DatabasePath: filepath.Join(t.TempDir(), "intelligence.db"), DownloadURL: srv.URL, ArchivePassword: password, HTTPClient: srv.Client(), AllowLimitedFeed: true}
 	m, err := NewManager(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -41,11 +43,77 @@ func TestPublisherArchiveAgainstSDK(t *testing.T) {
 		t.Fatal(err)
 	}
 	status := fresh.Status()
-	if !status.Loaded || status.RecordCount != m.Status().RecordCount || status.DatabaseUpdated == nil || status.Limited != (status.RecordCount < fullFeedRecords) {
+	if !status.Loaded || !status.MetadataVerified || status.DatabaseSHA256 != m.Status().DatabaseSHA256 ||
+		status.RecordCount != m.Status().RecordCount || status.DatabaseUpdated == nil || status.Limited != (status.RecordCount < fullFeedRecords) {
 		t.Fatal("installed feed did not survive restart")
 	}
 	t.Logf("records=%d limited=%v export=%s", status.RecordCount, status.Limited, status.DatabaseUpdated.Format("2006-01-02 15:04"))
 	checkSDK(t, fresh.database.Load(), []string{"13.196.249.206", "62.210.142.161", "192.0.2.254", "2001:db8::1"})
+	if status.Limited {
+		cfg.AllowLimitedFeed = false
+		cfg.DatabasePath = filepath.Join(t.TempDir(), "server.db")
+		server, err := NewManager(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = server.Update(t.Context()); err == nil || !strings.Contains(err.Error(), "低于完整库验收基线") || server.Status().Loaded {
+			t.Fatalf("unexpected result for undersized archive with Server settings: %v", err)
+		}
+		t.Log("Server rejected the limited archive on first install")
+	}
+}
+
+// Exercise the actual Server threshold without a licensed data dump.
+func TestSyntheticFullFeedDowngrade(t *testing.T) {
+	const password = "synthetic"
+	archive := filepath.Join(t.TempDir(), "offline.zip")
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, archive) }))
+	defer srv.Close()
+	cfg := Config{Enabled: true, DatabasePath: filepath.Join(t.TempDir(), "intel.db"), DownloadURL: srv.URL, HTTPClient: srv.Client(), ArchivePassword: password}
+	m, err := NewManager(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := make(map[string]Result, fullFeedRecords)
+	for i := 0; i < fullFeedRecords-2; i++ {
+		items[md5Hex(fmt.Sprintf("synthetic-index-%d", i))] = Result{Level: 1}
+	}
+	items[md5Hex("192.0.2.10")] = Result{Level: 2}
+	items[md5Hex("2001:db8::42")] = Result{Level: 3}
+	update := func() error {
+		data := testDatabaseBytes(t, databaseHeader{StreamMode: true}, items)
+		if err := os.WriteFile(archive, encryptedTestZIP(t, password, data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return m.Update(t.Context())
+	}
+	if err := update(); err != nil {
+		t.Fatal(err)
+	}
+	before := m.Status()
+	if before.Limited || !before.MetadataVerified || before.RecordCount != fullFeedRecords {
+		t.Fatalf("unexpected full data status: %+v", before)
+	}
+	delete(items, md5Hex("2001:db8::42"))
+	if err := update(); err == nil || !strings.Contains(err.Error(), "低于完整库验收基线") {
+		t.Fatalf("unexpected downgrade result: %v", err)
+	}
+	restarted, err := NewManager(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, manager := range []*Manager{m, restarted} {
+		status := manager.Status()
+		if !status.Loaded || !status.MetadataVerified || status.DatabaseSHA256 != before.DatabaseSHA256 || status.RecordCount != before.RecordCount {
+			t.Fatalf("lost complete feed: %+v", status)
+		}
+		for _, ip := range []string{"192.0.2.10", "2001:db8::42"} {
+			if _, ok := manager.Lookup(ip); !ok {
+				t.Fatalf("lost IP %s", ip)
+			}
+		}
+	}
+	t.Logf("preserved %d synthetic rows after rejecting %d, including cold restart", before.RecordCount, len(items))
 }
 
 func TestSyntheticSDKHits(t *testing.T) {

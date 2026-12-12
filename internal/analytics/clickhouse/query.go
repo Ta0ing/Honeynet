@@ -15,8 +15,9 @@ const (
 )
 
 type queryBuilder struct {
-	conditions []string
-	arguments  []any
+	conditions  []string
+	arguments   []any
+	interaction bool
 }
 
 func (b *queryBuilder) add(condition string, arguments ...any) {
@@ -59,6 +60,13 @@ func eventConditions(filter analytics.EventFilter) (queryBuilder, error) {
 	}
 	if filter.PotID != "" {
 		builder.add("pot_id = ?", filter.PotID)
+	}
+	if filter.SessionID != "" {
+		if filter.Cursor != nil || filter.CursorMode {
+			return queryBuilder{}, fmt.Errorf("interaction steps do not support a time cursor")
+		}
+		builder.interaction = true
+		builder.add("session_id = ?", filter.SessionID)
 	}
 	if filter.DecoyID != "" {
 		builder.add("decoy_id = ?", filter.DecoyID)
@@ -156,7 +164,7 @@ func (r *Repository) List(ctx context.Context, filter analytics.EventFilter) (an
 		hasMore = uint64(max(filter.Offset, 0)+len(items)) < total
 	}
 	page := analytics.EventPage{Items: items, Total: total, TotalKnown: totalKnown, HasMore: hasMore}
-	if hasMore && len(items) > 0 {
+	if hasMore && len(items) > 0 && !builder.interaction {
 		last := items[len(items)-1]
 		page.NextCursor = &analytics.Cursor{EventTime: last.EventTime, EventID: last.EventID}
 	}
@@ -164,7 +172,11 @@ func (r *Repository) List(ctx context.Context, filter analytics.EventFilter) (an
 }
 
 func buildEventListQuery(table string, builder queryBuilder, limit, offset int, cursorMode, skipTotal bool) (string, []any, int) {
-	base := "SELECT " + eventColumns + " FROM " + table + " FINAL" + builder.where() + " ORDER BY event_time DESC,event_id DESC LIMIT ?"
+	order := "event_time DESC,event_id DESC"
+	if builder.interaction {
+		order = "JSONExtractUInt(payload, 'step') DESC, " + order
+	}
+	base := "SELECT " + eventColumns + " FROM " + table + " FINAL" + builder.where() + " ORDER BY " + order + " LIMIT ?"
 	arguments := append([]any(nil), builder.arguments...)
 	if cursorMode || skipTotal {
 		fetchLimit := limit + 1

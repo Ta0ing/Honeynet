@@ -155,6 +155,7 @@ type piRun struct {
 	objective string
 	expires   time.Time
 	totals    operationsTotals
+	web       piWebCoverage
 	observed  time.Time
 	scope     string
 	proposed  map[string]bool
@@ -264,7 +265,7 @@ func (p *piBriefings) snapshot(c *gin.Context) {
 	}
 	records := make([]gin.H, 0, len(topics))
 	for _, topic := range topics {
-		records = append(records, gin.H{"topic": topic, "metrics": run.totals.metrics(topic)})
+		records = append(records, gin.H{"topic": topic, "metrics": run.evidenceMetrics(topic)})
 	}
 	report := run.report(topics)
 	id := uuid.NewString()
@@ -316,7 +317,7 @@ func (p *piBriefings) plan(c *gin.Context) {
 }
 
 func (p *piBriefings) capture(c *gin.Context, run *piRun, topics []string) bool {
-	s, err := p.api.briefingSnapshot(c.Request.Context(), slices.Contains(topics, "coverage"))
+	s, err := p.api.readSnapshot(c.Request.Context(), slices.Contains(topics, "coverage"), &run.web)
 	if err != nil {
 		fail(c, 503, "POSTURE_UNAVAILABLE", "未能读取巡检数据，请稍后再试")
 		return false
@@ -410,7 +411,7 @@ func (p *piBriefings) evidence(c *gin.Context) {
 		fail(c, 403, "PI_TOPIC_DISABLED", "该主题不在本次计划内")
 		return
 	}
-	ok(c, gin.H{"topic": topic, "receipt": run.receipts[topic], "metrics": run.totals.metrics(topic)})
+	ok(c, gin.H{"topic": topic, "receipt": run.receipts[topic], "metrics": run.evidenceMetrics(topic)})
 }
 
 func (p *piBriefings) summary(c *gin.Context) {

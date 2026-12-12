@@ -78,4 +78,4 @@ if [ "${WITH_CLICKHOUSE:-0}" = 1 ]; then
     /fixture/schema -test.run '^TestValidateSchemaIntegration$' -test.timeout 30s -test.v
 fi
 docker exec --user 65534:65534 -e MYSQL_PASSWORD -e HONEYPOT_TEST_CLICKHOUSE_DSN -e WITH_SUSTAINED "$container" \
-  /fixture/verify -test.run "${UPGRADE_TEST_RUN:-^TestLinuxAgentUpgrade$}" -test.parallel=3 -test.timeout 5m -test.v
+  /fixture/verify -test.run "${UPGRADE_TEST_RUN:-^Test(LinuxAgentUpgrade|InteractionBackends)$}" -test.parallel=3 -test.timeout 5m -test.v

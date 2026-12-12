@@ -264,10 +264,18 @@ try {
   assert.equal(await button('开始研判').count(), 0);
   const inventory = value => ({ label: '授权业务 IP（去重）', value, focus: 'addresses' });
   metrics.coverage = [{ label: '运行已核实节点', value: 1 }, { label: '仅本机监听实例', value: 5 },
-    { label: '通配监听实例', value: 1 }, inventory(0)];
+    { label: '通配监听实例', value: 1 }, inventory(0), { label: '运行已核实 Web 蜜罐', value: 6 },
+    { label: 'AI 探测防护已配置', value: 3 }, { label: '动态业务交互已配置', value: 2 },
+    { label: 'AI 探测防护已生效', value: 3 }, { label: '动态业务交互已生效', value: 1 },
+    { label: 'AI 探测防护待核实', value: 0 }, { label: '动态业务交互待核实', value: 1 }];
   mode = 'noInventory';
   await drawer.getByText('运行核查', { exact: true }).click();
   await drawer.getByText(/暂无授权清单，业务 IP 覆盖未核实/).waitFor();
+  await drawer.getByText(/AI 防御默认关闭.*模型是否参与响应/).waitFor();
+  for (const metric of metrics.coverage.slice(-7)) {
+    const row = drawer.locator('dl > div').filter({ hasText: metric.label });
+    assert.equal(await row.locator('dd').textContent(), String(metric.value));
+  }
   assert.equal(await drawer.locator('.pi-recommendations').count(), 0);
   await inspect('pi-no-inventory');
   await drawer.getByRole('button', { name: '加入跟进' }).click();

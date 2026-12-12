@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Alert, Button, Card, Descriptions, Empty, Input, Message, Pagination, Space, Spin, Tag, Typography } from '@arco-design/web-react';
-import { IconRefresh, IconSearch } from '@arco-design/web-react/icon';
+import { Alert, Button, Empty, Input, Message, Pagination, Space, Spin, Tag, Typography } from '@arco-design/web-react';
+import { IconLocation, IconRefresh, IconSafe, IconSearch } from '@arco-design/web-react/icon';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, errorMessage, formatTime } from '../api';
@@ -9,15 +9,56 @@ import SourceActivity from '../components/SourceActivity';
 import { useAuth } from '../store';
 import './intel.css';
 
+type GeoStatus = {
+  loaded: boolean; build_time?: string; language?: string; ipv4: boolean; ipv6: boolean;
+  city: boolean; node_count?: number; database_sha256?: string;
+};
 type DatabaseStatus = {
   enabled: boolean; loaded: boolean; updating: boolean; download_ready: boolean; source: string;
   record_count: number; limited?: boolean; ipv4_ipv6: boolean; lookup_mode?: string; database_updated_at?: string;
   installed_at?: string; last_successful_at?: string; next_update_at?: string; last_error?: string;
+  database_sha256?: string; metadata_verified?: boolean; geoip?: GeoStatus;
 };
 type Lookup = { ip: string; matched: boolean; tags: string[] };
 type Indicator = {
   id: string; type: string; value: string; confidence: number; source: string; first_seen: string; last_seen: string;
 };
+
+function DatabaseDigest({ digest, verified }: { digest?: string; verified?: boolean }) {
+  if (!digest || !/^[a-f0-9]{64}$/i.test(digest)) return <p className="intel-db-note">未提供文件摘要</p>;
+  return <details className="intel-db-digest">
+    <summary>SHA-256{verified === undefined ? ' 文件摘要' : verified ? ' · 与安装记录一致' : ' · 未核对安装记录'}</summary>
+    <Typography.Text className="intel-db-value" copyable={{ text: digest }}><span>{digest}</span></Typography.Text>
+    <p className="intel-db-note">{verified
+      ? '当前库文件与安装时的摘要一致。此项检查不验证发布者签名或数据覆盖。'
+      : '可与可信来源提供的 SHA-256 核对，确认当前加载的文件版本。'}</p>
+  </details>;
+}
+
+function GeoDatabase({ geo }: { geo?: GeoStatus }) {
+  const families = [geo?.ipv4 && 'IPv4', geo?.ipv6 && 'IPv6'].filter(Boolean).join(' + ');
+  const age = Math.floor((Date.now() - Date.parse(geo?.build_time || '')) / 86_400_000);
+  return <section className="intel-db-source" aria-label="IPIP 城市定位">
+    <header>
+      <h3><IconLocation />IPIP 城市定位</h3>
+      <Tag color={geo?.loaded ? 'arcoblue' : 'gray'}>{!geo ? '状态未知' : geo.loaded ? '已加载' : '未加载'}</Tag>
+    </header>
+    {!geo?.loaded ? <p className="intel-db-note">{geo
+      ? '服务器未加载 IPIP 库，无法通过该库补全事件来源位置。'
+      : '服务器未返回定位库状态。'}</p> : <>
+      <p className="intel-db-note">用于补全事件来源位置。定位精度取决于库版本和区域覆盖。</p>
+      <dl>
+        <div><dt>索引节点</dt><dd>{geo.node_count?.toLocaleString('zh-CN') ?? '—'}</dd></div>
+        <div><dt>构建时间</dt><dd>{formatTime(geo.build_time)}</dd></div>
+        <div><dt>地址支持</dt><dd>{families || '—'}</dd></div>
+        <div><dt>城市字段</dt><dd>{geo.city ? '包含' : '不包含'}</dd></div>
+        <div><dt>查询语言</dt><dd>{geo.language || '—'}</dd></div>
+        <div><dt>构建距今</dt><dd>{!Number.isFinite(age) ? '—' : age < 0 ? '晚于本机时间' : `${age.toLocaleString('zh-CN')} 天`}</dd></div>
+      </dl>
+      <DatabaseDigest digest={geo.database_sha256} />
+    </>}
+  </section>;
+}
 
 function OfflineIntel({ initialIP }: { initialIP: string }) {
   const [address, setAddress] = useState(initialIP);
@@ -30,7 +71,7 @@ function OfflineIntel({ initialIP }: { initialIP: string }) {
     retry: false,
   });
   const search = useMutation({
-    mutationFn: (ip: string) => api.get<unknown, Lookup>('/intel/database/query', { params: { ip } }),
+    mutationFn: ({ ip }: { ip: string; version?: string }) => api.get<unknown, Lookup>('/intel/database/query', { params: { ip } }),
     onError: (error) => Message.error(errorMessage(error)),
   });
   const update = useMutation({
@@ -43,53 +84,63 @@ function OfflineIntel({ initialIP }: { initialIP: string }) {
     onError: (error) => { Message.error(errorMessage(error)); void database.refetch(); },
   });
   const status = database.isSuccess ? database.data : undefined;
-  const statusColor = status?.loaded && !status.limited ? 'green' : status?.enabled ? 'orange' : 'gray';
-  const statusText = status?.limited ? '数据量有限' : status?.loaded ? '数据库已就绪' : status?.enabled ? '等待首次更新' : '未启用';
+  const limited = status?.loaded && (status.limited || status.record_count < 100_000);
+  const statusColor = status?.loaded && !limited && !status.last_error ? 'green' : status?.enabled ? 'orange' : 'gray';
+  const statusText = limited ? '数据量有限' : status?.loaded ? (status.last_error ? '当前库可查询' : '数据库已就绪')
+    : status?.enabled ? '等待首次更新' : '未启用';
   const canSearch = status?.loaded && address.trim() && !search.isPending && !update.isPending;
-  const lookup = status?.loaded && search.variables === address.trim() && search.data;
-  return <div className="intel-database">
-    <Card title="IP 情报查询">
+  const version = status?.database_sha256 || status?.database_updated_at;
+  const lookup = status?.loaded && search.variables?.ip === address.trim() && search.variables.version === version && search.data;
+  return <section className="table-panel intel-database" aria-label="离线情报数据库">
+    <div className="intel-db-tools">
+      <h2>IP 情报查询</h2>
       <form className="intel-search" onSubmit={(event) => {
         event.preventDefault();
-        if (canSearch) search.mutate(address.trim());
+        if (canSearch) search.mutate({ ip: address.trim(), version });
       }}>
         <Input value={address} onChange={setAddress} aria-label="情报 IP" allowClear placeholder="输入 IPv4 或 IPv6 地址" />
         <Button type="primary" htmlType="submit" icon={<IconSearch />} disabled={!canSearch} loading={search.isPending}>查询</Button>
       </form>
-      {lookup && <div className="intel-lookup" role="status">
-        <Space wrap>
-          <Typography.Text code copyable>{lookup.ip}</Typography.Text>
-          <Tag color={lookup.matched ? 'red' : 'gray'}>{lookup.matched ? '命中情报' : '未命中'}</Tag>
-        </Space>
-        {lookup.matched && <Space wrap>{(lookup.tags || []).map((tag) => <Tag key={tag}
-          color={tag.includes('高危') ? 'red' : tag.includes('中危') ? 'orange' : 'arcoblue'}>{tag}</Tag>)}</Space>}
-      </div>}
-    </Card>
-    <Card title="离线情报数据库" extra={<Button type="text" size="small" icon={<IconRefresh />}
-      loading={database.isFetching} onClick={() => database.refetch()}>刷新</Button>}>
-      {database.isError ? <Alert type="warning" content="无法读取数据库状态，请稍后刷新。" /> :
-        !status ? <Spin /> : <>
-          <div className="intel-db-status">
+      <Button type="text" icon={<IconRefresh />} loading={database.isFetching}
+        disabled={update.isPending} onClick={() => database.refetch()}>刷新</Button>
+    </div>
+    {lookup && <div className="intel-lookup" role="status">
+      <Typography.Text className="intel-db-value" copyable={{ text: lookup.ip }}><span>{lookup.ip}</span></Typography.Text>
+      <Tag color={lookup.matched ? 'red' : 'gray'}>{lookup.matched ? '命中情报' : '未命中'}</Tag>
+      {lookup.matched ? <Space wrap>{(lookup.tags || []).map((tag) => <Tag key={tag}
+        color={tag.includes('高危') ? 'red' : tag.includes('中危') ? 'orange' : 'arcoblue'}>{tag}</Tag>)}</Space>
+        : <span>请结合事件证据判断风险。</span>}
+    </div>}
+    {database.isError ? <Alert type="warning" content="无法读取数据库状态，请稍后刷新。" /> :
+      !status ? <div className="intel-loading"><Spin /></div> : <div className="intel-db-sources">
+        <section className="intel-db-source" aria-label="长亭威胁情报">
+          <header>
+            <h3><IconSafe />长亭威胁情报</h3>
             <Tag color={statusColor}>{statusText}</Tag>
             {user?.role === 'admin' && status.enabled && <Button size="small"
               disabled={!status.download_ready || status.updating || search.isPending}
               loading={update.isPending || status.updating} onClick={() => update.mutate()}>立即更新</Button>}
-          </div>
-          {status.last_error && <Alert type="warning" showIcon content={status.last_error} />}
-          {status.limited && <Alert type="warning" content="记录数低于完整库验收基线（10 万条），请核对数据来源。未命中不代表安全。" />}
-          <Descriptions column={{ xs: 1, sm: 2 }} layout="vertical" data={[
-            { label: '数据来源', value: status.source || '免费社区威胁情报库' },
-            { label: '地址支持', value: status.ipv4_ipv6 ? 'IPv4 + IPv6' : 'IPv4' },
-            { label: '情报记录', value: status.record_count?.toLocaleString('zh-CN') ?? '—' },
-            { label: '查询模式', value: status.lookup_mode || '—' },
-            { label: '数据导出时间', value: formatTime(status.database_updated_at) },
-            { label: '最近更新成功', value: formatTime(status.last_successful_at || status.installed_at) },
-            { label: '下次自动更新', value: formatTime(status.next_update_at) },
-            { label: '更新状态', value: status.updating || update.isPending ? '正在下载并验证' : '空闲' },
-          ]} />
-        </>}
-    </Card>
-  </div>;
+          </header>
+          <p className="intel-db-note">{status.enabled
+            ? `${status.source || '免费社区威胁情报库'} · ${status.ipv4_ipv6 ? 'IPv4 + IPv6' : 'IPv4'}`
+            : '服务器未启用威胁情报库，暂时无法查询 IP 风险。'}</p>
+          {status.last_error && <Alert type="warning" content={status.last_error} />}
+          {limited && <Alert type="warning" content="当前库少于 10 万条，覆盖有限。未命中不代表安全。" />}
+          {status.enabled && <dl>
+            {status.loaded && <>
+              <div><dt>情报记录</dt><dd>{status.record_count?.toLocaleString('zh-CN') ?? '—'}</dd></div>
+              <div><dt>数据导出时间</dt><dd>{formatTime(status.database_updated_at)}</dd></div>
+              <div><dt>查询模式</dt><dd>{status.lookup_mode || '—'}</dd></div>
+              <div><dt>最近更新成功</dt><dd>{formatTime(status.last_successful_at || status.installed_at)}</dd></div>
+            </>}
+            <div><dt>更新状态</dt><dd>{status.updating || update.isPending ? '正在下载并验证' : status.download_ready ? '空闲' : '未配置下载'}</dd></div>
+            <div><dt>下次自动更新</dt><dd>{formatTime(status.next_update_at)}</dd></div>
+          </dl>}
+          {status.loaded && <DatabaseDigest digest={status.database_sha256} verified={!!status.metadata_verified} />}
+        </section>
+        <GeoDatabase geo={status.geoip} />
+      </div>}
+  </section>;
 }
 
 function Indicators() {

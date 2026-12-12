@@ -149,7 +149,11 @@ func (r *Repository) CountAlertWindow(ctx context.Context, filter analytics.Aler
 	if err := analytics.ValidateRange(filter.From, filter.To); err != nil {
 		return 0, err
 	}
-	builder := rangeConditions(filter.From, filter.To)
+	builder := queryBuilder{}
+	builder.eventTimeRange(filter.From, filter.To)
+	if len(filter.ExcludeEventIDs) > 0 {
+		builder.add("NOT has(?, event_id)", filter.ExcludeEventIDs)
+	}
 	if filter.Service != "" {
 		builder.add("service = ?", filter.Service)
 	}

@@ -297,7 +297,8 @@ if [ "$ENABLE_BUILTIN" -eq 1 ]; then
     exit 1
   fi
 fi
-if [ -z "$IPIP_DB" ] && [ -f "$PACKAGE_ROOT/geoip/ipip.ipdb" ]; then
+# A packaged sample must never replace the operator's installed database.
+if [ -z "$IPIP_DB" ] && [ ! -e "$INSTALLED_IPIP_DB" ] && [ -f "$PACKAGE_ROOT/geoip/ipip.ipdb" ]; then
   IPIP_DB=$PACKAGE_ROOT/geoip/ipip.ipdb
 fi
 if [ -n "$IPIP_DB" ] && [ ! -f "$IPIP_DB" ]; then
@@ -315,7 +316,7 @@ check_runtime_paths() {
     fi
   done
 }
-check_runtime_paths "$PREFIX" "$PREFIX/bin" "$PREFIX/web" "$PREFIX/web/dist" \
+check_runtime_paths "$INSTALLED_IPIP_DB" "$PREFIX" "$PREFIX/bin" "$PREFIX/web" "$PREFIX/web/dist" \
   "$PREFIX/rules" "$PREFIX/rules/builtin" "$PREFIX/downloads" "$PREFIX/scripts"
 if [ "$ENABLE_BUILTIN" -eq 1 ]; then
   check_runtime_paths "$PREFIX/agent" "$PREFIX/agent/bin" "$PREFIX/agent/libexec" \

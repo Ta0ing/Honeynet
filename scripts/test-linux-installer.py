@@ -176,10 +176,15 @@ def exercise(root):
     assert "stop " not in commands.read_text() and not list(prefix.glob(".honeynet-assets.*"))
     assert (prefix / template).read_text() == "" and (prefix / download).read_text() == "old"
     invalid.rmdir()
-    run(unit="builtin-agent", fail=True, error="restoring the previous")
+    installed_ipip = root / "var/lib/honeynet/ipip.ipdb"
+    write(installed_ipip, "customer")
+    write(package / "geoip/ipip.ipdb", "sample")
+    run("--ipip-db", str(package / "geoip/ipip.ipdb"), unit="builtin-agent", fail=True, error="restoring the previous")
+    assert installed_ipip.read_text() == "customer"
     assert (prefix / template).read_text() == "" and (prefix / download).read_text() == "old"
     assert not list(prefix.glob(".honeynet-assets.*"))
     run("--no-start", unit="builtin-agent")
+    assert installed_ipip.read_text() == "customer"
     assert (config / "server.yaml").read_text() == seeded and "start " not in commands.read_text()
     assert (prefix / template).read_text() == (prefix / download).read_text() == "updated"
     assert (prefix / download).stat().st_mode & 0o777 == 0o644
@@ -189,6 +194,8 @@ def exercise(root):
     assert "enable --no-reload honeynet-server.service" in commands.read_text()
     assert "enable --no-reload honeynet-agent.service" in commands.read_text()
     assert not list(prefix.glob(".honeynet-assets.*"))
+    run("--no-start", "--ipip-db", str(package / "geoip/ipip.ipdb"), unit="builtin-agent")
+    assert installed_ipip.read_text() == "sample"
     run("--server-only", unit="agent", fail=True, error="restoring the previous")
     assert "honeynet-agent.service" not in commands.read_text()
     assert (config / "server.yaml").read_text() == seeded and not recovery.exists()

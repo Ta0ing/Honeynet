@@ -212,6 +212,7 @@ func containsCursorControl(value string) bool {
 type EventFilter struct {
 	NodeID        string
 	PotID         string
+	SessionID     string
 	DecoyID       string
 	Service       string
 	EventType     string
@@ -320,6 +321,7 @@ type AlertWindowFilter struct {
 	Service          string
 	SourceIP         string
 	NodeID           string
+	ExcludeEventIDs  []string // Later, already stored events at the same timestamp in this batch.
 }
 
 type Writer interface {

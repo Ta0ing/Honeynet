@@ -1,10 +1,12 @@
 package threatintel
 
 import (
+	"bufio"
 	"container/list"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/md5" // #nosec G501 -- required by the documented database lookup format, not used for security.
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -52,6 +54,7 @@ type Database struct {
 	items       map[string]Result
 	header      databaseHeader
 	path        string
+	sha256      string
 	loadedAt    time.Time
 	cacheMu     sync.Mutex
 	cacheList   *list.List
@@ -87,9 +90,11 @@ func Load(path string) (*Database, error) {
 	if err != nil {
 		return nil, fmt.Errorf("initialize intelligence database GCM: %w", err)
 	}
+	hash := sha256.New()
+	reader := bufio.NewReaderSize(io.TeeReader(file, hash), 64<<10)
 	readRecord := func() ([]byte, error) {
 		var lengthBytes [4]byte
-		if _, err := io.ReadFull(file, lengthBytes[:]); err != nil {
+		if _, err := io.ReadFull(reader, lengthBytes[:]); err != nil {
 			return nil, err
 		}
 		length := binary.BigEndian.Uint32(lengthBytes[:])
@@ -97,7 +102,7 @@ func Load(path string) (*Database, error) {
 			return nil, fmt.Errorf("invalid encrypted record length %d", length)
 		}
 		encrypted := make([]byte, int(length))
-		if _, err := io.ReadFull(file, encrypted); err != nil {
+		if _, err := io.ReadFull(reader, encrypted); err != nil {
 			return nil, fmt.Errorf("read encrypted record: %w", err)
 		}
 		plain, err := gcm.Open(nil, encrypted[:gcm.NonceSize()], encrypted[gcm.NonceSize():], nil)
@@ -123,7 +128,9 @@ func Load(path string) (*Database, error) {
 	items := make(map[string]Result, 150_000)
 	for {
 		record, err := readRecord()
-		if errors.Is(err, io.EOF) {
+		// Only EOF before a new length prefix terminates the stream. EOF
+		// after a valid prefix means the encrypted payload was truncated.
+		if err == io.EOF {
 			break
 		}
 		if err != nil {
@@ -149,7 +156,7 @@ func Load(path string) (*Database, error) {
 	if len(items) == 0 {
 		return nil, errors.New("intelligence database contains no items")
 	}
-	return &Database{items: items, header: header, path: path, loadedAt: time.Now(), cacheList: list.New(), cacheByAddr: make(map[string]*list.Element), inflight: make(map[string]*lookupCall)}, nil
+	return &Database{items: items, header: header, path: path, sha256: hex.EncodeToString(hash.Sum(nil)), loadedAt: time.Now(), cacheList: list.New(), cacheByAddr: make(map[string]*list.Element), inflight: make(map[string]*lookupCall)}, nil
 }
 
 func (d *Database) Lookup(address string) (Result, bool) {

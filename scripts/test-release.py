@@ -45,7 +45,9 @@ def check_package(work, kind, platform, arch):
     required = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
     if kind != "agent":
         required += ["web/dist/index.html", "configs/server.example.yaml", "scripts/install-server" + ext,
-                     "docs/reviews/2026-12-12-production-ops.md", "docs/reviews/2026-12-12-backup.md"]
+                     "docs/reviews/2026-12-12-production-ops.md", "docs/reviews/2026-12-12-backup.md",
+                     "docs/reviews/2026-12-12-honeynet.md", "docs/reviews/2026-12-12-offsite.md",
+                     "docs/reviews/2026-12-12-ai-interaction.md", "docs/reviews/2026-12-12-soar-integration.md"]
         binaries["bin/honeynet-server" + exe] = (platform, arch)
         if not windows:
             required += ["scripts/lib/network.sh", "deploy/systemd/honeynet-server.service",
@@ -55,6 +57,7 @@ def check_package(work, kind, platform, arch):
                          "scripts/uninstall-clickhouse.sh", "migrations/clickhouse/002_event_rollups.sql"]
     if kind == "server" and not windows:
         required += ["scripts/check-first-boot.py", "scripts/backup-honeynet.sh", "scripts/verify-backup.sh",
+                     "scripts/export-backup.sh", "scripts/offsite.py", "scripts/offsite-drill.sh",
                      "deploy/systemd/honeynet-backup.service", "deploy/systemd/honeynet-backup.timer"]
     if kind == "server-only":
         required.append("SERVER_ONLY")

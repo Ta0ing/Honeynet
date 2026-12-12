@@ -425,6 +425,9 @@ func potServiceSchema(code string) datatypes.JSON {
 	if IsWebPotService(code) {
 		properties["ai_defense"] = map[string]any{"type": "boolean", "default": false, "title": "AI 相关探测防护"}
 	}
+	if code == "http" || code == "https" {
+		properties["ai_interaction"] = map[string]any{"type": "boolean", "default": false, "title": "动态业务交互"}
+	}
 	schema, _ := json.Marshal(map[string]any{"type": "object", "properties": properties})
 	return schema
 }

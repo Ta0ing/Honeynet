@@ -64,6 +64,9 @@ type nodePosture struct {
 	Delivery        *protocol.DeliveryStatus `json:"delivery"`
 	ForecastExpired bool                     `json:"queue_forecast_expired,omitempty"`
 	Forecast        *queueForecast           `json:"queue_forecast,omitempty"`
+
+	// Pi coverage only, never in the public posture.
+	webDefense, webInteraction bool
 }
 
 type potCounts struct {
@@ -76,19 +79,23 @@ func (a *API) operationsSnapshot(ctx context.Context) (operationsSnapshot, error
 }
 
 func (a *API) briefingSnapshot(ctx context.Context, includeAddresses bool) (operationsSnapshot, error) {
+	return a.readSnapshot(ctx, includeAddresses, nil)
+}
+
+func (a *API) readSnapshot(ctx context.Context, includeAddresses bool, web *piWebCoverage) (operationsSnapshot, error) {
 	var s operationsSnapshot
 	err := a.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
-		s, err = a.readOperations(tx)
+		s, err = a.readOperations(tx, includeAddresses && web != nil)
 		if err == nil && includeAddresses {
-			s.addresses, err = readAddressCoverage(tx, s.nodes)
+			s.addresses, err = readAddressCoverage(tx, s.nodes, web)
 		}
 		return err
 	})
 	return s, err
 }
 
-func (a *API) readOperations(tx *gorm.DB) (operationsSnapshot, error) {
+func (a *API) readOperations(tx *gorm.DB, includeWeb bool) (operationsSnapshot, error) {
 	var s operationsSnapshot
 	var nodes []store.Node
 	var pots []potCounts
@@ -98,8 +105,12 @@ func (a *API) readOperations(tx *gorm.DB) (operationsSnapshot, error) {
 	}
 	observed := time.Now()
 	s.ObservedAt = observed.UTC()
-	if err := tx.Select("id", "name", "status", "health_observation", "queued_events", "pot_revision", "pot_applied_revision",
-		"pot_sync_status", "detection_rule_status", "detection_rule_digest").Where("status <> ?", "revoked").Find(&nodes).Error; err != nil {
+	fields := []string{"id", "name", "status", "health_observation", "queued_events", "pot_revision", "pot_applied_revision",
+		"pot_sync_status", "detection_rule_status", "detection_rule_digest"}
+	if includeWeb {
+		fields = append(fields, "capabilities")
+	}
+	if err := tx.Select(fields).Where("status <> ?", "revoked").Find(&nodes).Error; err != nil {
 		return s, err
 	}
 	if err := tx.Model(&store.PotInstance{}).Select(`node_id, COUNT(*) AS instances,
@@ -162,6 +173,10 @@ func (a *API) readOperations(tx *gorm.DB) (operationsSnapshot, error) {
 		case p.Desired > 0 && p.Mismatched == 0 && (v.Health.State == "healthy" || v.Health.State == "degraded"):
 			s.Coverage.Confirmed++
 			item.Coverage = "confirmed"
+			if includeWeb {
+				_, item.webDefense = nodeSupportsCapability(node, protocol.AIDefenseCapability)
+				_, item.webInteraction = nodeSupportsCapability(node, protocol.AIInteractionCapability)
+			}
 		default:
 			s.Coverage.Unverified++
 			item.Coverage = "unverified"

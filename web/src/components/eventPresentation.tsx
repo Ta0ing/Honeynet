@@ -21,8 +21,23 @@ export function payloadOf(row: any) {
   } catch { return {}; }
 }
 
+const stages = new Map([['overview', '业务概览'], ['details', '处理详情'], ['history', '历史记录']]);
+const reasons = new Map([
+  ['unconfigured', '未配置模型'], ['invalid_config', '模型配置无效'], ['busy', '模型繁忙'], ['budget', '已达调用上限'],
+  ['timeout', '模型超时'], ['unavailable', '模型不可用'], ['canceled', '请求取消'], ['invalid_response', '输出校验失败'],
+]);
+
+export function interactionSummary(step: { action?: string; hits?: number; retry_after_seconds?: number; turn?: number; stage?: string; page?: number; source?: string; reason?: string }) {
+  if (step.action === 'rate_limit') return `实例限流 · 剩余 ${Number(step.retry_after_seconds) || 0} 秒`;
+  if (step.action === 'observe') return `探测信号 · 第 ${Number(step.hits) || 0} 次`;
+  const page = step.stage === 'history' ? ` · 第 ${Number(step.page) || 1} 页` : '';
+  const reason = step.source === 'fallback' ? ' · ' + (reasons.get(step.reason || '') || '本地模拟') : '';
+  return `第 ${Number(step.turn) || 1} 轮 · ${stages.get(step.stage || '') || '业务页'}${page}${reason}`;
+}
+
 export function requestSummary(row: any) {
   const payload = payloadOf(row);
+  if (row.event_type === 'web.ai_interaction' || row.event_type === 'web.ai_defense') return interactionSummary(payload);
   if (payload.method) return `${payload.method} ${payload.path || '/'}`;
   return String(payload.command || payload.protocol || eventTypeLabel(row.event_type));
 }

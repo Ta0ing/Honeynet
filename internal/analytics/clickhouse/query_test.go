@@ -123,6 +123,26 @@ func TestBuildEventListQueryKeepsBoundedLegacyOffsetMode(t *testing.T) {
 	}
 }
 
+func TestInteractionListUsesStepOrderBeforeLimit(t *testing.T) {
+	conn := &eventListConn{}
+	repo := &Repository{conn: conn, database: "default", table: "security_events"}
+	filter := analytics.EventFilter{
+		SessionID: strings.Repeat("e3", 16), ExactSourceIP: "192.0.2.10", SkipTotal: true, Limit: 64,
+	}
+	if _, err := repo.List(t.Context(), filter); err != nil {
+		t.Fatal(err)
+	}
+	if conn.queryRowCalls != 0 || !strings.Contains(conn.query, "session_id = ? AND src_ip = ?") ||
+		!strings.HasSuffix(conn.query, "ORDER BY JSONExtractUInt(payload, 'step') DESC, event_time DESC,event_id DESC LIMIT ?") ||
+		len(conn.arguments) != 3 || conn.arguments[0] != filter.SessionID || conn.arguments[1] != filter.ExactSourceIP || conn.arguments[2] != uint64(65) {
+		t.Fatalf("unexpected step query %q with %#v", conn.query, conn.arguments)
+	}
+	filter.CursorMode = true
+	if _, err := repo.List(t.Context(), filter); err == nil {
+		t.Fatal("step order cannot be combined with a time cursor")
+	}
+}
+
 func TestRepositoryListCursorModeSkipsCountAndOffset(t *testing.T) {
 	conn := &eventListConn{}
 	repository := &Repository{conn: conn, database: "default", table: "security_events"}

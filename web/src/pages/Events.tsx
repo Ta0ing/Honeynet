@@ -14,7 +14,7 @@ import { buildServiceNameMap, eventTypeLabel, formatHostPort, preferredNodeAddre
 
 const EVENT_TOTAL_REFRESH_INTERVAL_MS = 60_000;
 const riskOptions = [...RISK_LEVELS.map((value) => ({ value, label: riskMeta(value).label })), { value: 'unrated', label: '未评级' }];
-const eventTypes = ['web.credential', 'web.request', 'web.ai_defense', 'port.scan', 'ssh.credential', 'decoy.file', 'decoy.network'];
+const eventTypes = ['web.credential', 'web.request', 'web.ai_interaction', 'web.ai_defense', 'port.scan', 'ssh.credential', 'decoy.file', 'decoy.network'];
 
 function normalizedTime(value: string) {
   const date = new Date(value.replace(' ', 'T'));

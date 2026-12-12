@@ -105,7 +105,8 @@ def validate(node, pots, pipeline, snapshot, version, baseline=None):
                 and (pot["desired_status"] == "running" or
                      (baseline is not None and pot["desired_status"] == "stopped"))
                 and (baseline is not None or pot["config"].get("bind") == "127.0.0.1")
-                and pot["config"].get("ai_defense", False) is False, "unexpected listener or AI state")
+                and pot["config"].get("ai_defense", False) is False
+                and pot["config"].get("ai_interaction", False) is False, "unexpected listener or AI state")
     require(snapshot["nodes"] == snapshot["coverage"]["confirmed"] == 1
             and snapshot["delivery"]["unknown"] == snapshot["delivery"]["attention"] == 0,
             "unverified coverage or delivery")

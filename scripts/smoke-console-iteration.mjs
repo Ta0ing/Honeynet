@@ -19,7 +19,7 @@ try {
  let failed = false;
  const writes = [], reads = [];
  const node = { id: 'node-1', name: '办公网节点', ip: '192.0.2.12', status: 'online', os: 'linux', arch: 'arm64', version: '2.0.0',
-  capabilities: ['pot.http', 'web.ai_defense', 'control.pot_receipt'], pot_revision: 8, pot_applied_revision: 7, pot_sync_status: 'pending' };
+  capabilities: ['pot.http', 'web.ai_defense', 'web.ai_interaction', 'control.pot_receipt'], pot_revision: 8, pot_applied_revision: 7, pot_sync_status: 'pending' };
  const legacy = { ...node, id: 'node-2', ip: '192.0.2.13', name: '旧版节点', capabilities: ['pot.http'], pot_applied_revision: 0, version: '1.0.0' };
  // Skew the server clock on purpose. A client comparing expiry to its local
  // wall time would suppress fresh evidence or keep stale rows green.
@@ -211,10 +211,21 @@ try {
  const modal = page.locator('.arco-modal');
  const defense = modal.locator('.arco-form-item').filter({ hasText: 'AI 防御' }).getByRole('switch');
  assert.equal(await defense.getAttribute('aria-checked'), 'false');
+ const interactive = modal.locator('.arco-form-item').filter({ hasText: '动态业务交互' }).getByRole('switch');
+ assert.equal(await interactive.count(), 0);
  await defense.click();
+ assert.equal(await interactive.getAttribute('aria-checked'), 'false');
+ await interactive.click();
+ await defense.click();
+ assert.equal(await interactive.count(), 0);
+ await defense.click();
+ assert.equal(await interactive.getAttribute('aria-checked'), 'false');
+ await interactive.click();
+ await page.screenshot({ path: `${out}/interaction-settings.png` });
  await modal.getByRole('button', { name: '保存并重载', exact: true }).click();
  await page.waitForTimeout(300);
  assert.equal(writes.at(-1)?.body.config.ai_defense, true);
+ assert.equal(writes.at(-1)?.body.config.ai_interaction, true);
  assert.equal(writes.at(-1)?.body.config.custom_banner, 'preserve-me');
  await page.getByRole('button', { name: '创建蜜罐', exact: true }).click();
  assert.equal(await modal.getByRole('switch').count(), 0);
@@ -228,6 +239,7 @@ try {
  await page.waitForTimeout(300);
  assert.equal(writes.at(-1)?.path, '/pots');
  assert.equal(writes.at(-1)?.body.config.ai_defense, false);
+ assert.equal(writes.at(-1)?.body.config.ai_interaction, false);
  await dashboard();
  await page.getByRole('button', { name: '切换主题', exact: true }).click();
  await page.waitForTimeout(200);

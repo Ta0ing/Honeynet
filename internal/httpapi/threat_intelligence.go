@@ -9,15 +9,23 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/honeynet/honeynet/internal/geoip"
 	"github.com/honeynet/honeynet/internal/threatintel"
 )
 
 func (a *API) threatIntelStatus(c *gin.Context) {
-	if a.threatIntel == nil {
-		ok(c, threatintel.Status{Enabled: false, Source: "免费社区威胁情报库", IPv4IPv6: true})
-		return
+	status := threatintel.Status{Source: "免费社区威胁情报库", IPv4IPv6: true}
+	if a.threatIntel != nil {
+		status = a.threatIntel.Status()
 	}
-	ok(c, a.threatIntel.Status())
+	var location geoip.Status
+	if db, ok := a.geoIP.(interface{ Status() geoip.Status }); ok {
+		location = db.Status()
+	}
+	ok(c, struct {
+		threatintel.Status
+		GeoIP geoip.Status `json:"geoip"`
+	}{status, location})
 }
 
 func (a *API) queryThreatIntel(c *gin.Context) {
@@ -57,5 +65,5 @@ func (a *API) updateThreatIntel(c *gin.Context) {
 		fail(c, http.StatusBadGateway, "INTELLIGENCE_UPDATE_FAILED", "威胁情报数据库更新失败，请查看状态详情")
 		return
 	}
-	ok(c, a.threatIntel.Status())
+	a.threatIntelStatus(c)
 }

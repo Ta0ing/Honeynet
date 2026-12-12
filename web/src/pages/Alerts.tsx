@@ -33,8 +33,9 @@ function isFocus(value: string | null) {
   return value === 'urgent' || value === 'aging';
 }
 
-function queueParams(filter: string, page?: number) {
+function queueParams(filter: string, page?: number, relatedEvent?: string) {
   const params = new URLSearchParams();
+  if (relatedEvent) params.set('related_event', relatedEvent);
   if (filter) params.set('status', isFocus(filter) ? 'new' : filter);
   if (isFocus(filter)) params.set('focus', filter);
   if (page) params.set('page', String(page));
@@ -63,6 +64,7 @@ export default function Alerts() {
 function AlertQueue({ serviceNames }: { serviceNames: Map<string, string> }) {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
+  const relatedEvent = searchParams.get('related_event') || undefined;
   const requestedStatus = searchParams.get('status');
   const status = requestedStatus === 'new' || requestedStatus === 'acked' ? requestedStatus : '';
   const requestedFocus = searchParams.get('focus');
@@ -72,13 +74,13 @@ function AlertQueue({ serviceNames }: { serviceNames: Map<string, string> }) {
   const canAck = role === 'admin' || role === 'operator';
   const page = Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1);
   const [expanded, setExpanded] = useState<string>();
-  useEffect(() => setExpanded(undefined), [filter, page]);
+  useEffect(() => setExpanded(undefined), [filter, page, relatedEvent]);
   const narrow = useNarrowEventList();
   const openEvidence = useOpenEvidence();
   const query = useQuery({
-    queryKey: ['alerts', status, focus, page],
+    queryKey: ['alerts', status, focus, page, relatedEvent],
     queryFn: ({ signal }) => api.get<unknown, { total: number; items: AlertRow[] }>('/alerts', {
-      params: { page_size: pageSize, page, status, focus }, signal,
+      params: { page_size: pageSize, page, status, focus, related_event: relatedEvent }, signal,
     }),
     // A pending alert can reach one hour without a new WebSocket event.
     refetchInterval: focus === 'aging' ? 30_000 : false,
@@ -95,8 +97,8 @@ function AlertQueue({ serviceNames }: { serviceNames: Map<string, string> }) {
     // Realtime alerts may move the last page while a shared event is open.
     if (!query.isSuccess || searchParams.has('event_id')) return;
     const lastPage = Math.max(1, Math.ceil(total / pageSize));
-    if (page > lastPage) setSearchParams(queueParams(filter, lastPage), { replace: true });
-  }, [query.isSuccess, total, page, filter, focus, searchParams, setSearchParams]);
+    if (page > lastPage) setSearchParams(queueParams(filter, lastPage, relatedEvent), { replace: true });
+  }, [query.isSuccess, total, page, filter, focus, relatedEvent, searchParams, setSearchParams]);
   const ack = useMutation({
     mutationFn: (id: string) => api.put(`/alerts/${encodeURIComponent(id)}/ack`),
     onError: (error) => Message.error(errorMessage(error)),
@@ -124,7 +126,7 @@ function AlertQueue({ serviceNames }: { serviceNames: Map<string, string> }) {
     {row.description && <Typography.Text type="secondary">{row.description}</Typography.Text>}
   </div>;
   const openIncidents = (id?: string) => {
-    const next = queueParams(filter, page > 1 ? page : undefined);
+    const next = queueParams(filter, page > 1 ? page : undefined, relatedEvent);
     if (id) next.set('relate', id);
     else next.set('incidents', '1');
     setSearchParams(next);
@@ -147,7 +149,7 @@ function AlertQueue({ serviceNames }: { serviceNames: Map<string, string> }) {
   ];
   const pagination = {
     pageSize, current: page, total, simple: narrow,
-    onChange: (next: number) => setSearchParams(queueParams(filter, next)),
+    onChange: (next: number) => setSearchParams(queueParams(filter, next, relatedEvent)),
   };
   const empty = query.isError ? '告警暂不可用' : '暂无告警';
   return <>
@@ -155,9 +157,11 @@ function AlertQueue({ serviceNames }: { serviceNames: Map<string, string> }) {
       <div className="incident-controls">
         <Button icon={<IconFolder />} onClick={() => openIncidents()}>事件档案</Button>
         <Select aria-label="告警状态" allowClear={false} style={{ width: 200 }} value={filter}
-          onChange={(value) => setSearchParams(queueParams(value))} options={statusOptions} />
+          onChange={(value) => setSearchParams(queueParams(value, undefined, relatedEvent))} options={statusOptions} />
       </div>
     } />
+    {relatedEvent && <Alert style={{ marginBottom: 16 }} content="仅显示此交互步骤触发的告警"
+      action={<Button size="mini" type="text" onClick={() => setSearchParams(queueParams(''))}>查看全部告警</Button>} />}
     {query.isError && <Alert type="warning" content="告警查询暂不可用，请稍后重试。" style={{ marginBottom: 16 }} />}
     <div className="table-panel alert-queue">
       {narrow ? <Spin block loading={query.isLoading}>

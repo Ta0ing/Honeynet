@@ -50,7 +50,7 @@ func TestAIDefensePotAPI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	api := &API{db: db, agents: NewAgentGateway(db, nil)}
+	api := &API{db: db, hub: NewHub(), agents: NewAgentGateway(db, nil)}
 	router := gin.New()
 	router.GET("/pots", api.listPots)
 	router.GET("/pots/:id", api.getPot)
@@ -118,6 +118,28 @@ func TestAIDefensePotAPI(t *testing.T) {
 	if config := potProtocolTarget(pot).Config; config["ai_defense"] != true || config["bind"] != "::1" {
 		t.Fatalf("unexpected Agent config: %v", config)
 	}
+	const interaction = `{"config":{"bind":"::1","title":"Portal","ai_defense":true,"ai_interaction":true}}`
+	send("PUT", path, interaction, 409)
+	if err := db.Model(&node).Update("capabilities", normalizeCapabilities([]string{"pot.http", "web.ai_defense", "web.ai_interaction"})).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{
+		`{"ai_interaction":true}`, `{"ai_defense":false,"ai_interaction":true}`,
+		`{"ai_defense":true,"ai_interaction":"true"}`, `{"ai_interaction":null}`,
+		`{"ai_interaction_url":"ignored"}`, `{"decoy_model_key":"ignored"}`,
+	} {
+		send("PUT", path, `{"config":`+bad+`}`, 400)
+	}
+	send("PUT", path, interaction, 200)
+	send("POST", path+"/start", "", 200)
+	if err := db.First(&pot).Error; err != nil || potProtocolTarget(pot).Config["ai_interaction"] != true {
+		t.Fatalf("dynamic interaction did not reach the node target: %v", err)
+	}
+	if err := db.Model(&node).Update("capabilities", normalizeCapabilities([]string{"pot.http", "web.ai_defense"})).Error; err != nil {
+		t.Fatal(err)
+	}
+	send("POST", path+"/start", "", 409)
+	send("PUT", path, enable, 200)
 	if err := db.Model(&node).Update("capabilities", normalizeCapabilities([]string{"pot.http"})).Error; err != nil {
 		t.Fatal(err)
 	}

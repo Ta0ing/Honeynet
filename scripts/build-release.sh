@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-VERSION=${1:-0.26.1-dev}
+VERSION=${1:-0.27.0-dev}
 TARGET_OS=${2:-linux}
 TARGET_ARCH=${3:-amd64}
 PACKAGE_MODE=${4:-full}
@@ -79,7 +79,7 @@ if [ "$TARGET_OS" = linux ]; then
   cp "$ROOT/scripts/install-server.sh" "$STAGE/scripts/"
   cp "$ROOT/scripts/check-migration.sh" "$STAGE/scripts/"
   if [ "$PACKAGE_MODE" = full ]; then
-    for script in check-first-boot.py backup-honeynet.sh verify-backup.sh; do
+    for script in check-first-boot.py backup-honeynet.sh verify-backup.sh export-backup.sh offsite.py offsite-drill.sh; do
       cp "$ROOT/scripts/$script" "$STAGE/scripts/"
       chmod 0755 "$STAGE/scripts/$script"
     done

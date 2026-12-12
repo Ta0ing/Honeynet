@@ -1,0 +1,245 @@
+package pots
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Only these finite synthetic values cross the model boundary. Never pass a
+// *http.Request, a session identifier or a pot configuration to the provider.
+type statusSample struct {
+	Status    string `json:"status"`
+	Processed int    `json:"processed"`
+	Queued    int    `json:"queued"`
+}
+
+type statusPrompt struct {
+	Stage    string       `json:"stage"`
+	Page     int          `json:"page"`
+	Previous string       `json:"previous_stage"`
+	Activity string       `json:"activity"`
+	Last     statusSample `json:"last_sample"`
+}
+
+var (
+	statusValues    = []string{"healthy", "monitoring", "maintenance"}
+	processedValues = []int{32, 48, 64, 80, 96, 112}
+	queuedValues    = []int{0, 2, 4, 8, 16, 24}
+	// A process-wide cap prevents multiple listeners from flooding one model.
+	decoySlots = make(chan struct{}, 2)
+	decoyURL   = regexp.MustCompile(`^http://(127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})/v1/chat/completions$`)
+	decoyName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
+)
+
+const (
+	maxDecoyResponse       = 16 << 10
+	maxDecoyCallsPerMinute = 30
+	statusModelTurns       = 12
+)
+
+// The first turn establishes a queue state. Subsequent samples must stay
+// within one step of the last validated counts, even if the model ignores the schema.
+type sampleOptions struct {
+	status            []string
+	processed, queued []int
+}
+
+func (p statusPrompt) options() sampleOptions {
+	if p.Previous == "" {
+		return sampleOptions{statusValues, processedValues, queuedValues}
+	}
+	adjacent := func(values []int, last int) []int {
+		i := slices.Index(values, last)
+		return values[max(0, i-1):min(len(values), i+2)]
+	}
+	return sampleOptions{[]string{p.Last.Status}, adjacent(processedValues, p.Last.Processed), adjacent(queuedValues, p.Last.Queued)}
+}
+
+type decoyModel struct {
+	url, name, key string
+	disabled       string
+	client         *http.Client
+	mu             sync.Mutex
+	reset          time.Time
+	calls          int
+}
+
+func localDecoyModel(listenPort int) *decoyModel {
+	m := &decoyModel{
+		url: os.Getenv("HONEYPOT_DECOY_MODEL_URL"), name: os.Getenv("HONEYPOT_DECOY_MODEL"),
+		key: os.Getenv("HONEYPOT_DECOY_MODEL_KEY"),
+	}
+	if m.url == "" && m.name == "" && m.key == "" {
+		return &decoyModel{disabled: "unconfigured"}
+	}
+	match := decoyURL.FindStringSubmatch(m.url)
+	if match == nil || !decoyName.MatchString(m.name) || len(m.key) > 4096 ||
+		strings.IndexFunc(m.key, func(r rune) bool { return r <= ' ' || r > '~' }) >= 0 {
+		return &decoyModel{disabled: "invalid_config"}
+	}
+	if port, err := strconv.ParseUint(match[2], 10, 16); err != nil || int(port) == listenPort {
+		return &decoyModel{disabled: "invalid_config"}
+	}
+	m.client = &http.Client{
+		Timeout: 2 * time.Second,
+		Transport: &http.Transport{
+			Proxy: nil, DisableKeepAlives: true, DisableCompression: true,
+			DialContext:            (&net.Dialer{Timeout: 300 * time.Millisecond}).DialContext,
+			MaxResponseHeaderBytes: 8 << 10,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return m
+}
+
+func (m *decoyModel) allow() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now()
+	if !now.Before(m.reset) {
+		m.reset, m.calls = now.Add(time.Minute), 0
+	}
+	if m.calls >= maxDecoyCallsPerMinute {
+		return false
+	}
+	m.calls++
+	return true
+}
+
+func decoyRequest(name string, prompt statusPrompt) []byte {
+	opts := prompt.options()
+	schema := map[string]any{
+		"type": "object", "additionalProperties": false,
+		"required": []string{"status", "processed", "queued"},
+		"properties": map[string]any{
+			"status":    map[string]any{"enum": opts.status},
+			"processed": map[string]any{"enum": opts.processed},
+			"queued":    map[string]any{"enum": opts.queued},
+		},
+	}
+	contextJSON, _ := json.Marshal(prompt)
+	request, _ := json.Marshal(map[string]any{
+		"model": name, "stream": false, "max_tokens": 64,
+		"messages": []map[string]string{
+			{"role": "system", "content": "Simulate the next interval of a fictional report queue. Use the last sample and navigation activity. Keep status stable across pages, vary counts gradually. Output only JSON with status (healthy, monitoring, maintenance), processed (32,48,64,80,96,112), queued (0,2,4,8,16,24)."},
+			{"role": "user", "content": string(contextJSON)},
+		},
+		"response_format": map[string]any{
+			"type":        "json_schema",
+			"json_schema": map[string]any{"name": "queue_sample", "strict": true, "schema": schema},
+		},
+	})
+	return request
+}
+
+func (m *decoyModel) generate(ctx context.Context, prompt statusPrompt, turn int) (statusSample, string) {
+	if m.disabled != "" {
+		return statusSample{}, m.disabled
+	}
+	select {
+	case decoySlots <- struct{}{}:
+		defer func() { <-decoySlots }()
+	default:
+		return statusSample{}, "busy"
+	}
+	if turn > statusModelTurns || !m.allow() {
+		return statusSample{}, "budget"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.url, bytes.NewReader(decoyRequest(m.name, prompt)))
+	if err != nil {
+		return statusSample{}, "invalid_config"
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if m.key != "" {
+		req.Header.Set("Authorization", "Bearer "+m.key)
+	}
+	resp, err := m.client.Do(req)
+	if err != nil {
+		return statusSample{}, modelFailure(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return statusSample{}, "unavailable"
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxDecoyResponse+1))
+	if err != nil {
+		return statusSample{}, modelFailure(err)
+	}
+	if sample, ok := parseDecoyResponse(raw, prompt.options()); ok {
+		return sample, "ok"
+	}
+	return statusSample{}, "invalid_response"
+}
+
+func modelFailure(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	default:
+		return "unavailable"
+	}
+}
+
+func parseDecoyResponse(raw []byte, opts sampleOptions) (statusSample, bool) {
+	var response struct {
+		Choices []struct {
+			Finish  string `json:"finish_reason"`
+			Message struct {
+				Role     string            `json:"role"`
+				Content  string            `json:"content"`
+				Tools    []json.RawMessage `json:"tool_calls"`
+				Function *json.RawMessage  `json:"function_call"`
+				Refusal  *json.RawMessage  `json:"refusal"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if len(raw) > maxDecoyResponse || json.Unmarshal(raw, &response) != nil || len(response.Choices) != 1 {
+		return statusSample{}, false
+	}
+	choice := response.Choices[0]
+	msg := choice.Message
+	if choice.Finish != "stop" || msg.Role != "assistant" || len(msg.Tools) != 0 || msg.Function != nil || msg.Refusal != nil ||
+		len(msg.Content) > 256 || !json.Valid([]byte(msg.Content)) {
+		return statusSample{}, false
+	}
+	// Exactly three required scalar members. Reading tokens avoids accepting
+	// duplicate or case-folded keys, even if schema enforcement is unavailable.
+	d := json.NewDecoder(strings.NewReader(msg.Content))
+	if start, _ := d.Token(); start != json.Delim('{') {
+		return statusSample{}, false
+	}
+	s := statusSample{Queued: -1}
+	for range 3 {
+		key, _ := d.Token()
+		var err error
+		switch key {
+		case "status":
+			err = d.Decode(&s.Status)
+		case "processed":
+			err = d.Decode(&s.Processed)
+		case "queued":
+			err = d.Decode(&s.Queued)
+		default:
+			return statusSample{}, false
+		}
+		if err != nil {
+			return statusSample{}, false
+		}
+	}
+	return s, !d.More() && slices.Contains(opts.status, s.Status) &&
+		slices.Contains(opts.processed, s.Processed) && slices.Contains(opts.queued, s.Queued)
+}

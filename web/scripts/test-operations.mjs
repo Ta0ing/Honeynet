@@ -14,12 +14,14 @@ async function run(bin, args, extra = {}) {
 
 await run('go', ['test', '-count=1', '-tags', 'operations_integration', './internal/httpapi', '-run', '^TestOperationsBrowser$'], { GIN_MODE: 'release' });
 
+await run(process.execPath, ['web/scripts/smoke-intel.mjs'], { CONSOLE_SCREENSHOTS: join(output, 'fixtures', 'intel') });
+
 // Run isolated browser fixtures against the very same production bundle.
 // Do not inherit the development API proxy.
 const server = await preview({ configFile: false, preview: { host: '127.0.0.1', port: 0, strictPort: true } });
 try {
   const base = 'http://127.0.0.1:' + server.httpServer.address().port;
-  for (const name of ['console-iteration', 'alert-evidence', 'alert-context', 'event-insights', 'source-activity', 'screen', 'node-focus', 'node-assets', 'pi-briefing', 'followups', 'incidents', 'coverage-scopes', 'asset-markers', 'soar']) {
+  for (const name of ['console-iteration', 'interaction', 'alert-evidence', 'alert-context', 'event-insights', 'source-activity', 'screen', 'node-focus', 'node-assets', 'pi-briefing', 'followups', 'incidents', 'coverage-scopes', 'asset-markers', 'soar']) {
     console.log('Testing ' + name);
     await run(process.execPath, ['scripts/smoke-' + name + '.mjs'], {
       CONSOLE_URL: base,

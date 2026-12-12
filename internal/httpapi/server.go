@@ -18,6 +18,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -241,6 +242,7 @@ func (api *API) consoleRouter() *gin.Engine {
 	authed.DELETE("/decoys/:id", requireRoles("admin", "operator"), api.deleteDecoy)
 	authed.GET("/events", api.listEvents)
 	authed.GET("/events/:id", api.getEvent)
+	authed.GET("/events/:id/interaction", api.getInteraction)
 	authed.GET("/credential-resources", api.listCredentialResources)
 	authed.GET("/alerts", api.listAlerts)
 	authed.GET("/alerts/:id/context", api.alertContext)
@@ -1244,7 +1246,7 @@ func (a *API) potAction(status string) gin.HandlerFunc {
 			if !requireNodeServiceCapability(c, node, item.ServiceCode) {
 				return
 			}
-			if potProtocolTarget(item).Config["ai_defense"] == true && !a.requireAIDefense(c, node, item.ServiceCode) {
+			if !a.checkWebFeatures(c, node, item.ServiceCode, potProtocolTarget(item).Config) {
 				return
 			}
 		}
@@ -1469,24 +1471,8 @@ func (a *API) getEvent(c *gin.Context) {
 		fail(c, http.StatusForbidden, "SENSITIVE_EVENT_FORBIDDEN", "当前账号无权查看事件敏感原文")
 		return
 	}
-	var item store.AttackEvent
-	if a.analytics != nil {
-		event, err := a.analytics.Get(c.Request.Context(), c.Param("id"))
-		if err != nil {
-			if errors.Is(err, analytics.ErrNotFound) {
-				fail(c, 404, "EVENT_NOT_FOUND", "事件不存在")
-			} else {
-				fail(c, 503, "ANALYTICS_UNAVAILABLE", "安全事件分析服务暂不可用")
-			}
-			return
-		}
-		item = analytics.ToAttackEvent(event)
-	} else if err := a.db.WithContext(c.Request.Context()).First(&item, "event_id = ?", c.Param("id")).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			fail(c, 404, "EVENT_NOT_FOUND", "事件不存在")
-		} else {
-			fail(c, 503, "EVENT_QUERY_FAILED", "安全事件查询暂不可用")
-		}
+	item, found := a.eventByID(c)
+	if !found {
 		return
 	}
 	normalizeEventDetections(&item)
@@ -1506,6 +1492,9 @@ func (a *API) getEvent(c *gin.Context) {
 func (a *API) listAlerts(c *gin.Context) {
 	p, s := page(c)
 	q := a.db.WithContext(c.Request.Context()).Model(&store.Alert{})
+	if eventID := c.Query("related_event"); eventID != "" {
+		q = q.Where("event_id = ?", eventID)
+	}
 	status, focus := c.Query("status"), c.Query("focus")
 	if status != "" {
 		q = q.Where("status = ?", status)
@@ -2482,11 +2471,13 @@ func (a *API) ingestEvents(c *gin.Context) {
 		in.Tags, _ = json.Marshal(eventTags)
 		location, asn := a.eventLocation(in.Src.IP, in.Geo, in.ASN)
 		item := store.AttackEvent{EventID: in.EventID, NodeID: node.ID, PotID: in.PotID, DecoyID: in.DecoyID, Service: in.Service, EventType: in.EventType, Timestamp: eventTime, SrcIP: in.Src.IP, SrcPort: in.Src.Port, DstIP: in.Dst.IP, DstPort: in.Dst.Port, Geo: location, ASN: asn, RawPacket: in.RawPacket, Payload: datatypes.JSON(in.Payload), Tags: datatypes.JSON(in.Tags), Detections: datatypes.JSON(detectionData), AgentRuleRevision: in.RuleRevision, ServerRuleRevision: serverRuleRevision, CreatedAt: receivedAt}
+		_, item.SessionID = projectInteraction(item)
 		accepted = append(accepted, item)
 	}
 	type pendingEvent struct {
-		event       store.AttackEvent
-		needsInsert bool
+		event           store.AttackEvent
+		needsInsert     bool
+		laterAtSameTime []string
 	}
 	pending := make([]pendingEvent, 0, len(accepted))
 	for _, submitted := range accepted {
@@ -2550,6 +2541,23 @@ func (a *API) ingestEvents(c *gin.Context) {
 		}
 		pending = append(pending, pendingEvent{event: item, needsInsert: a.analytics != nil && !canonicalFound})
 	}
+	// Use the canonical event clock, preserving upload order for ties. SQL
+	// stores the entire batch above. ClickHouse can already contain pending
+	// events on a retry. Neither should count later observations at the same
+	// instant toward an earlier threshold. Share each bounded suffix of IDs.
+	sort.SliceStable(pending, func(i, j int) bool {
+		return pending[i].event.Timestamp.Before(pending[j].event.Timestamp)
+	})
+	for i := len(pending) - 2; i >= 0; i-- {
+		next := &pending[i+1]
+		if pending[i].event.Timestamp.Equal(next.event.Timestamp) {
+			ids := next.laterAtSameTime
+			if !next.needsInsert {
+				ids = append(ids, next.event.EventID)
+			}
+			pending[i].laterAtSameTime = ids
+		}
+	}
 	for _, pendingItem := range pending {
 		item := pendingItem.event
 		if a.analytics != nil && pendingItem.needsInsert {
@@ -2563,7 +2571,7 @@ func (a *API) ingestEvents(c *gin.Context) {
 				continue
 			}
 		}
-		alerts, relatedEvents, processErr := a.processEventBusinessEffects(c.Request.Context(), item)
+		alerts, relatedEvents, processErr := a.processEventBusinessEffects(c.Request.Context(), item, pendingItem.laterAtSameTime...)
 		if processErr != nil {
 			receiptUpdate := a.db.Model(&store.EventReceipt{}).Where("event_id = ? AND node_id = ? AND processed_at IS NULL", item.EventID, node.ID).Update("last_error", truncateEventProcessingError(processErr.Error()))
 			if receiptUpdate.Error != nil || receiptUpdate.RowsAffected != 1 {
@@ -2665,7 +2673,7 @@ func recordDecoyHit(tx *gorm.DB, decoyID, nodeID string, hitAt time.Time) error 
 	return nil
 }
 
-func (a *API) matchNetworkDecoys(ctx context.Context, tx *gorm.DB, source store.AttackEvent) ([]store.AttackEvent, []store.Alert, error) {
+func (a *API) matchNetworkDecoys(ctx context.Context, tx *gorm.DB, source store.AttackEvent, laterAtSameTime []string) ([]store.AttackEvent, []store.Alert, error) {
 	if strings.HasPrefix(source.EventType, "decoy.") || len(source.Payload) == 0 {
 		return nil, nil, nil
 	}
@@ -2754,7 +2762,7 @@ func (a *API) matchNetworkDecoys(ctx context.Context, tx *gorm.DB, source store.
 		if err := recordDecoyHit(tx, decoy.ID, source.NodeID, source.Timestamp); err != nil {
 			return nil, nil, err
 		}
-		alerts, err := a.createAlertAndIOC(ctx, tx, matchedEvent)
+		alerts, err := a.createAlertAndIOC(ctx, tx, matchedEvent, laterAtSameTime)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -2791,7 +2799,7 @@ func truncateEventProcessingError(message string) string {
 	return message
 }
 
-func (a *API) processEventBusinessEffects(ctx context.Context, event store.AttackEvent) ([]store.Alert, []store.AttackEvent, error) {
+func (a *API) processEventBusinessEffects(ctx context.Context, event store.AttackEvent, laterAtSameTime ...string) ([]store.Alert, []store.AttackEvent, error) {
 	createdAlerts := []store.Alert{}
 	relatedEvents := []store.AttackEvent{}
 	err := a.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -2800,12 +2808,12 @@ func (a *API) processEventBusinessEffects(ctx context.Context, event store.Attac
 				return err
 			}
 		}
-		alerts, err := a.createAlertAndIOC(ctx, tx, event)
+		alerts, err := a.createAlertAndIOC(ctx, tx, event, laterAtSameTime)
 		if err != nil {
 			return err
 		}
 		createdAlerts = append(createdAlerts, alerts...)
-		related, relatedAlerts, err := a.matchNetworkDecoys(ctx, tx, event)
+		related, relatedAlerts, err := a.matchNetworkDecoys(ctx, tx, event, laterAtSameTime)
 		if err != nil {
 			return err
 		}
@@ -2827,12 +2835,12 @@ func (a *API) processEventBusinessEffects(ctx context.Context, event store.Attac
 	return createdAlerts, relatedEvents, nil
 }
 
-func (a *API) createAlertAndIOC(ctx context.Context, tx *gorm.DB, event store.AttackEvent) ([]store.Alert, error) {
+func (a *API) createAlertAndIOC(ctx context.Context, tx *gorm.DB, event store.AttackEvent, laterAtSameTime []string) ([]store.Alert, error) {
 	alerts, err := a.createDetectionAlerts(tx, event)
 	if err != nil {
 		return nil, err
 	}
-	thresholdAlerts, err := a.evaluateAlertRules(ctx, tx, event)
+	thresholdAlerts, err := a.evaluateAlertRules(ctx, tx, event, laterAtSameTime...)
 	if err != nil {
 		return nil, err
 	}
@@ -2847,7 +2855,7 @@ func (a *API) createAlertAndIOC(ctx context.Context, tx *gorm.DB, event store.At
 	return alerts, nil
 }
 
-func (a *API) evaluateAlertRules(ctx context.Context, tx *gorm.DB, event store.AttackEvent) ([]store.Alert, error) {
+func (a *API) evaluateAlertRules(ctx context.Context, tx *gorm.DB, event store.AttackEvent, laterAtSameTime ...string) ([]store.Alert, error) {
 	var rules []store.AlertRule
 	if err := tx.Where("enabled = ?", true).Order("created_at ASC").Find(&rules).Error; err != nil {
 		return nil, err
@@ -2874,6 +2882,7 @@ func (a *API) evaluateAlertRules(ctx context.Context, tx *gorm.DB, event store.A
 			value, err := a.analytics.CountAlertWindow(ctx, analytics.AlertWindowFilter{
 				From: event.Timestamp.Add(-time.Duration(window) * time.Minute), To: event.Timestamp,
 				EventTypePattern: rule.EventType, Service: event.Service, SourceIP: event.SrcIP, NodeID: event.NodeID,
+				ExcludeEventIDs: laterAtSameTime,
 			})
 			if err != nil {
 				return nil, err
@@ -2881,7 +2890,15 @@ func (a *API) evaluateAlertRules(ctx context.Context, tx *gorm.DB, event store.A
 			count = int64(value)
 		} else {
 			query := tx.Model(&store.AttackEvent{}).
-				Where("ts >= ? AND ts <= ? AND event_type LIKE ? AND service = ?", event.Timestamp.Add(-time.Duration(window)*time.Minute), event.Timestamp, wildcardSQL(rule.EventType), event.Service)
+				Where("ts >= ? AND ts <= ? AND service = ?", event.Timestamp.Add(-time.Duration(window)*time.Minute), event.Timestamp, event.Service)
+			if strings.Contains(rule.EventType, "*") {
+				query = query.Where("event_type LIKE ? ESCAPE '!'", wildcardSQL(rule.EventType))
+			} else {
+				query = query.Where("event_type = ?", rule.EventType)
+			}
+			if len(laterAtSameTime) > 0 {
+				query = query.Where("event_id NOT IN ?", laterAtSameTime)
+			}
 			if event.SrcIP != "" {
 				query = query.Where("src_ip = ?", event.SrcIP)
 			} else {
@@ -2938,7 +2955,7 @@ func (a *API) evaluateAlertRules(ctx context.Context, tx *gorm.DB, event store.A
 }
 
 func wildcardSQL(pattern string) string {
-	replacer := strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_", "*", "%")
+	replacer := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_", "*", "%")
 	return replacer.Replace(pattern)
 }
 func (a *API) agentHeartbeat(c *gin.Context) {

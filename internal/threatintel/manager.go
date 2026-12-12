@@ -37,6 +37,9 @@ type Config struct {
 	ArchivePassword string
 	UpdateInterval  time.Duration
 	HTTPClient      *http.Client
+	// AllowLimitedFeed is for isolated compatibility checks. The Server
+	// never enables it and it cannot downgrade an existing full feed.
+	AllowLimitedFeed bool
 }
 
 type Status struct {
@@ -46,6 +49,8 @@ type Status struct {
 	Source           string     `json:"source"`
 	Limited          bool       `json:"limited,omitempty"`
 	RecordCount      int        `json:"record_count"`
+	DatabaseSHA256   string     `json:"database_sha256,omitempty"`
+	MetadataVerified bool       `json:"metadata_verified"`
 	IPv4IPv6         bool       `json:"ipv4_ipv6"`
 	LookupMode       string     `json:"lookup_mode,omitempty"`
 	DatabaseUpdated  *time.Time `json:"database_updated_at,omitempty"`
@@ -61,6 +66,7 @@ type metadata struct {
 	SourceUpdatedAt time.Time `json:"source_updated_at"`
 	InstalledAt     time.Time `json:"installed_at"`
 	ArchiveSHA256   string    `json:"archive_sha256"`
+	DatabaseSHA256  string    `json:"database_sha256,omitempty"`
 }
 
 type Manager struct {
@@ -87,9 +93,21 @@ func NewManager(cfg Config) (*Manager, error) {
 			return nil, errors.New("threat intelligence download URL must be an HTTPS URL without user information")
 		}
 	}
-	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = &http.Client{Timeout: 5 * time.Minute, CheckRedirect: secureRedirect}
+	client := http.Client{Timeout: 5 * time.Minute}
+	if cfg.HTTPClient != nil {
+		client = *cfg.HTTPClient
 	}
+	customRedirect := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := secureRedirect(req, via); err != nil {
+			return err
+		}
+		if customRedirect != nil {
+			return customRedirect(req, via)
+		}
+		return nil
+	}
+	cfg.HTTPClient = &client
 	manager := &Manager{cfg: cfg, status: Status{Enabled: cfg.Enabled, Source: "免费社区威胁情报库", IPv4IPv6: true, DownloadReady: strings.TrimSpace(cfg.DownloadURL) != "" && cfg.ArchivePassword != ""}}
 	if !cfg.Enabled {
 		return manager, nil
@@ -98,9 +116,12 @@ func NewManager(cfg Config) (*Manager, error) {
 		database, loadErr := Load(cfg.DatabasePath)
 		if loadErr != nil {
 			manager.status.LastError = "离线情报库无法加载，请核对文件格式与完整性"
+		} else if meta, err := loadMetadata(cfg.DatabasePath); err != nil {
+			manager.status.LastError = "无法核对离线情报库元数据，请检查文件格式和权限"
+		} else if meta.DatabaseSHA256 != "" && meta.DatabaseSHA256 != database.sha256 {
+			manager.status.LastError = "离线情报库与安装时的 SHA-256 不一致，请核对数据库与元数据"
 		} else {
-			manager.installInMemory(database)
-			manager.loadMetadata()
+			manager.installInMemory(database, meta)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		manager.status.LastError = "无法读取离线情报库，请检查文件权限"
@@ -113,28 +134,34 @@ func (m *Manager) Start(ctx context.Context) {
 		return
 	}
 	m.statusMu.Lock()
-	if !m.status.DownloadReady && m.status.LastError == "" {
-		m.status.LastError = "自动更新尚未配置完整；需要 HTTPS 下载地址和受保护的解压密码环境变量"
+	if !m.status.DownloadReady {
+		if m.status.LastError == "" {
+			m.status.LastError = "自动更新尚未配置完整；需要 HTTPS 下载地址和受保护的解压密码环境变量"
+		}
+		m.statusMu.Unlock()
+		return
 	}
+	m.status.NextUpdateAt = timePointer(time.Now().Add(m.cfg.UpdateInterval))
 	m.statusMu.Unlock()
 	go func() {
-		if m.database.Load() == nil && m.canDownload() {
+		ticker := time.NewTicker(m.cfg.UpdateInterval)
+		defer ticker.Stop()
+		if m.database.Load() == nil {
 			updateCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 			_ = m.Update(updateCtx)
 			cancel()
 		}
-		ticker := time.NewTicker(m.cfg.UpdateInterval)
-		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
-				if m.canDownload() {
-					updateCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-					_ = m.Update(updateCtx)
-					cancel()
-				}
+			case tick := <-ticker.C:
+				m.statusMu.Lock()
+				m.status.NextUpdateAt = timePointer(tick.Add(m.cfg.UpdateInterval))
+				m.statusMu.Unlock()
+				updateCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+				_ = m.Update(updateCtx)
+				cancel()
 			}
 		}
 	}()
@@ -168,15 +195,17 @@ func (m *Manager) Update(ctx context.Context) error {
 	m.status.LastError = ""
 	m.statusMu.Unlock()
 	err := m.update(ctx)
+	// The status is available to console users. Keep local paths, including
+	// temporary filenames and the configured installation directory, private.
+	var pathErr *os.PathError
+	var linkErr *os.LinkError
+	if errors.As(err, &pathErr) || errors.As(err, &linkErr) {
+		err = errors.New("无法读写离线情报库，请检查文件权限和可用空间")
+	}
 	m.statusMu.Lock()
 	m.status.Updating = false
 	if err != nil {
 		m.status.LastError = err.Error()
-	} else {
-		success := time.Now()
-		next := success.Add(m.cfg.UpdateInterval)
-		m.status.LastSuccessfulAt = &success
-		m.status.NextUpdateAt = &next
 	}
 	m.statusMu.Unlock()
 	return err
@@ -240,28 +269,34 @@ func (m *Manager) update(ctx context.Context) error {
 	}
 	// A valid encrypted archive may still be a sample or an old export.
 	// Never let it silently erase most of the last known-good coverage.
-	previous := m.Status()
-	if previous.Loaded && database.Count()*2 < previous.RecordCount {
-		return fmt.Errorf("候选情报库从 %d 条降至 %d 条，降幅超过一半，已保留原库", previous.RecordCount, database.Count())
-	}
-	if previous.DatabaseUpdated != nil && !exportedAt.IsZero() && exportedAt.Before(*previous.DatabaseUpdated) {
-		return errors.New("候选情报库的导出时间早于当前版本，已保留原库")
+	if err := validateCandidate(m.Status(), database.Count(), exportedAt, m.cfg.AllowLimitedFeed); err != nil {
+		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := replaceFile(candidatePath, m.cfg.DatabasePath); err != nil {
+	meta := metadata{SourceUpdatedAt: exportedAt, InstalledAt: time.Now(), ArchiveSHA256: hex.EncodeToString(hash.Sum(nil)), DatabaseSHA256: database.sha256}
+	if err := replaceFile(candidatePath, m.cfg.DatabasePath, meta); err != nil {
 		return err
 	}
 	database.path = m.cfg.DatabasePath
-	m.installInMemory(database)
-	installedAt := time.Now()
-	meta := metadata{SourceUpdatedAt: exportedAt, InstalledAt: installedAt, ArchiveSHA256: hex.EncodeToString(hash.Sum(nil))}
-	_ = writeMetadata(m.cfg.DatabasePath+".meta.json", meta)
-	m.statusMu.Lock()
-	m.status.DatabaseUpdated = timePointer(exportedAt)
-	m.status.InstalledAt = &installedAt
-	m.statusMu.Unlock()
+	m.installInMemory(database, meta)
+	return nil
+}
+
+func validateCandidate(previous Status, count int, exportedAt time.Time, allowLimited bool) error {
+	if previous.Loaded && count*2 < previous.RecordCount {
+		return fmt.Errorf("候选情报库从 %d 条降至 %d 条，降幅超过一半，已保留原库", previous.RecordCount, count)
+	}
+	if exportedAt.IsZero() || exportedAt.After(time.Now().Add(24*time.Hour)) {
+		return errors.New("候选情报库缺少有效的导出时间，未安装")
+	}
+	if previous.DatabaseUpdated != nil && exportedAt.Before(*previous.DatabaseUpdated) {
+		return errors.New("候选情报库的导出时间早于当前版本，已保留原库")
+	}
+	if count < fullFeedRecords && (!allowLimited || previous.RecordCount >= fullFeedRecords) {
+		return fmt.Errorf("候选情报库只有 %d 条，低于完整库验收基线 %d 条，未安装", count, fullFeedRecords)
+	}
 	return nil
 }
 
@@ -286,7 +321,7 @@ func (m *Manager) download(ctx context.Context, destination io.Writer) error {
 	limited := io.LimitReader(response.Body, maxArchiveBytes+1)
 	written, err := io.Copy(destination, limited)
 	if err != nil {
-		return fmt.Errorf("download intelligence database: %w", err)
+		return errors.New("下载情报库中断，请检查网络与可用空间")
 	}
 	if written == 0 || written > maxArchiveBytes {
 		return errors.New("download intelligence database: invalid archive size")
@@ -294,36 +329,37 @@ func (m *Manager) download(ctx context.Context, destination io.Writer) error {
 	return nil
 }
 
-func (m *Manager) installInMemory(database *Database) {
-	m.database.Store(database)
+func (m *Manager) installInMemory(database *Database, meta metadata) {
 	m.statusMu.Lock()
+	m.database.Store(database)
 	m.status.Loaded = true
 	m.status.RecordCount = database.Count()
+	m.status.DatabaseSHA256 = database.sha256
+	m.status.MetadataVerified = meta.DatabaseSHA256 != ""
 	m.status.Limited = database.Count() < fullFeedRecords
 	if database.SlowMode() {
 		m.status.LookupMode = "兼容查询"
 	} else {
 		m.status.LookupMode = "快速查询"
 	}
-	loaded := database.LoadedAt()
-	m.status.InstalledAt = &loaded
+	m.status.DatabaseUpdated = timePointer(meta.SourceUpdatedAt)
+	m.status.InstalledAt = timePointer(meta.InstalledAt)
+	m.status.LastSuccessfulAt = timePointer(meta.InstalledAt)
 	m.status.LastError = ""
 	m.statusMu.Unlock()
 }
 
-func (m *Manager) loadMetadata() {
-	data, err := os.ReadFile(m.cfg.DatabasePath + ".meta.json")
+func loadMetadata(path string) (metadata, error) {
+	data, err := os.ReadFile(path + ".meta.json")
+	if errors.Is(err, os.ErrNotExist) {
+		return metadata{}, nil // Operator-provided offline database.
+	}
 	if err != nil {
-		return
+		return metadata{}, err
 	}
 	var meta metadata
-	if json.Unmarshal(data, &meta) != nil {
-		return
-	}
-	m.statusMu.Lock()
-	m.status.DatabaseUpdated = timePointer(meta.SourceUpdatedAt)
-	m.status.InstalledAt = timePointer(meta.InstalledAt)
-	m.statusMu.Unlock()
+	err = json.Unmarshal(data, &meta)
+	return meta, err
 }
 
 func (m *Manager) canDownload() bool {
@@ -331,6 +367,8 @@ func (m *Manager) canDownload() bool {
 }
 
 func secureRedirect(request *http.Request, via []*http.Request) error {
+	// A share identifier or signed query may be part of the previous URL.
+	request.Header.Del("Referer")
 	if len(via) >= 10 {
 		return errors.New("too many redirects")
 	}
@@ -351,11 +389,13 @@ func secureRedirect(request *http.Request, via []*http.Request) error {
 	return nil
 }
 
-func replaceFile(candidate, destination string) error {
+func replaceFile(candidate, destination string, meta metadata) error {
 	backup := destination + ".previous"
-	_ = os.Remove(backup)
 	hadPrevious := false
-	if _, err := os.Stat(destination); err == nil {
+	if info, err := os.Lstat(destination); err == nil {
+		if !info.Mode().IsRegular() {
+			return errors.New("离线情报库目标不是常规文件")
+		}
 		if err := os.Rename(destination, backup); err != nil {
 			return fmt.Errorf("backup current intelligence database: %w", err)
 		}
@@ -365,9 +405,23 @@ func replaceFile(candidate, destination string) error {
 	}
 	if err := os.Rename(candidate, destination); err != nil {
 		if hadPrevious {
-			_ = os.Rename(backup, destination)
+			if restoreErr := os.Rename(backup, destination); restoreErr != nil {
+				return errors.New("情报库激活失败，恢复原库失败，请检查备份")
+			}
 		}
 		return fmt.Errorf("activate intelligence database: %w", err)
+	}
+	if err := writeMetadata(destination+".meta.json", meta); err != nil {
+		// Do not publish the new in-memory view when its version evidence
+		// cannot be saved. The previous metadata is still in place.
+		if hadPrevious {
+			if restoreErr := os.Rename(backup, destination); restoreErr != nil {
+				return errors.New("情报库元数据写入失败，恢复原库失败，请检查备份")
+			}
+		} else if removeErr := os.Remove(destination); removeErr != nil {
+			return errors.New("情报库元数据与新库回滚失败，请检查文件权限")
+		}
+		return fmt.Errorf("write intelligence database metadata: %w", err)
 	}
 	return nil
 }
@@ -429,11 +483,17 @@ func extractDatabaseArchive(archivePath, password string, destination io.Writer)
 			}
 			databaseFile = file
 		case strings.EqualFold(name, "readme.txt"):
+			if readmeFile != nil {
+				return time.Time{}, errors.New("intelligence database archive contains multiple metadata files")
+			}
 			readmeFile = file
 		}
 	}
 	if databaseFile == nil {
 		return time.Time{}, errors.New("intelligence database archive contains no database file")
+	}
+	if databaseFile.Flags&1 == 0 {
+		return time.Time{}, errors.New("intelligence database archive is not password protected")
 	}
 	if databaseFile.UncompressedSize64 == 0 || databaseFile.UncompressedSize64 > maxDatabaseBytes {
 		return time.Time{}, errors.New("intelligence database archive expands beyond the accepted size")

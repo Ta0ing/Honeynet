@@ -14,6 +14,9 @@ type listenerDoneKey struct{}
 // StartMonitored reports the lifetime of the serving loop. It never sends
 // probes to a pot, which would generate synthetic security events.
 func StartMonitored(ctx context.Context, service Service, target protocol.PotTarget, sink Sink) (<-chan struct{}, error) {
+	if err := validateAIInteraction(target); err != nil {
+		return nil, err
+	}
 	done := make(chan struct{})
 	err := service.Start(context.WithValue(ctx, listenerDoneKey{}, done), target, sink)
 	return done, err
