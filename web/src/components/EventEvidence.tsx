@@ -1,0 +1,263 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import axios from 'axios';
+import { Alert, Button, Drawer, Input, Message, Space, Spin, Tag, Typography } from '@arco-design/web-react';
+import { IconClose, IconDesktop, IconLink, IconRobot, IconSafe, IconSearch } from '@arco-design/web-react/icon';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { api, errorMessage, formatTime } from '../api';
+import { eventTypeLabel, formatHostPort, serviceName } from '../presentation';
+import { useAuth } from '../store';
+import {
+  detectionsOf, DetectionRisk, displayNodeAddress, displayNodeName, observedNodeAddress,
+  payloadOf, readableEvidenceValue, threatIntelOf, ThreatIntelTags,
+} from './eventPresentation';
+import './eventEvidence.css';
+
+function detectionSourceLabel(value: string) {
+  return value === 'builtin' ? '内置规则' : value === 'custom' ? '自定义规则' : '导入规则';
+}
+
+const fieldLabels: Record<string, string> = {
+  signals: '命中信号', action: '动作', hits: '窗口内命中', threshold: '限流阈值', window_seconds: '统计窗口（秒）',
+  method: '请求方法', path: '请求路径', host: 'Host', scheme: '协议', user_agent: 'User-Agent', headers: '请求头', body: '请求正文',
+  command: '命令', query: '查询语句', username: '用户名', password: '密码', protocol: '协议', mechanism: '认证方式', template_code: '蜜罐模板',
+  template_name: '模板名称', template_source: '模板来源', body_truncated: '正文是否截断', matched: '是否匹配页面', filename: '文件名', content: '内容', name: '名称',
+};
+
+function normalizedFields(row: any, serviceNames: Map<string, string>) {
+  const payload = payloadOf(row);
+  return Object.entries(payload).filter(([key]) => !['raw_request', 'body_base64'].includes(key)).map(([key, value]) => ({
+    key,
+    label: row.event_type === 'web.ai_defense' && key === 'action' ? '防御动作' : Object.hasOwn(fieldLabels, key) ? fieldLabels[key] : key,
+    value: key === 'template_code' || key === 'service'
+      ? serviceName(value, serviceNames)
+      : key === 'template_source' ? '内置 Web 模板资源' : key === 'action' && row.event_type === 'web.ai_defense' ? ({ observe: '已观察', rate_limit: '已限流' }[String(value)] || readableEvidenceValue(value)) : readableEvidenceValue(value),
+  }));
+}
+
+function eventTagLabel(value: string, serviceNames: Map<string, string>) {
+  const tag = String(value || '').trim();
+  const service = serviceNames.get(tag);
+  if (service) return service;
+  const normalized = tag.toLowerCase();
+  if (normalized === 'template' || normalized.endsWith('-template')) return 'Web 模板';
+  if (normalized === 'credential') return '凭据尝试';
+  if (normalized === 'detected') return '已命中检测';
+  if (normalized === 'server-reviewed') return 'Server 已复核';
+  return tag;
+}
+
+function packetOf(row: any) {
+  if (row?.raw_packet) return row.raw_packet;
+  const payload = payloadOf(row);
+  if (payload.raw_request) return readableEvidenceValue(payload.raw_request);
+  return '';
+}
+
+function Detail({ label, value }: { label: string; value: string }) {
+  return <div className="detail-row"><Typography.Text type="secondary">{label}</Typography.Text><Typography.Text copyable>{value || '—'}</Typography.Text></div>;
+}
+
+const validEventID = (id: string) => /^[a-zA-Z0-9][\w.:-]{0,127}$/.test(id);
+const noNodes = new Map<string, any>();
+
+type EvidenceContext = {
+  serviceNames: Map<string, string>;
+  nodes?: Map<string, any>;
+};
+
+export function useOpenEvidence() {
+  const [params, setParams] = useSearchParams();
+  return (eventID: string) => {
+    const next = new URLSearchParams(params);
+    next.delete('include_sensitive');
+    next.set('event_id', eventID);
+    setParams(next, { state: { openedEvidence: true, scrollY: window.scrollY } });
+  };
+}
+
+export function EventEvidenceDrawer(context: EvidenceContext) {
+  const [params, setParams] = useSearchParams();
+  const eventID = params.get('event_id');
+  const navigate = useNavigate();
+  const { state } = useLocation();
+  const user = useAuth((store) => store.user);
+  useLayoutEffect(() => {
+    if (eventID && state?.openedEvidence) window.scrollTo(0, state.scrollY);
+  }, [eventID, state]);
+
+  const close = () => {
+    if (state?.openedEvidence) {
+      navigate(-1);
+      return;
+    }
+    const next = new URLSearchParams(params);
+    next.delete('event_id');
+    next.delete('include_sensitive');
+    setParams(next, { replace: true });
+  };
+
+  return <Drawer
+    className="evidence-drawer" width={720} title="攻击事件详情" footer={null} visible={eventID !== null}
+    maskClosable focusLock autoFocus unmountOnExit onCancel={close}
+    closeIcon={<Button type="text" shape="circle" aria-label="关闭事件详情" icon={<IconClose />} />}
+  >
+    {eventID !== null && (validEventID(eventID)
+      ? <EventEvidence key={JSON.stringify([user?.id, user?.role, eventID])} {...context} eventID={eventID} />
+      : <Alert type="warning" title="无效的事件 ID" content="请核对链接或从列表重新打开事件。" />)}
+  </Drawer>;
+}
+
+function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceContext & { eventID: string }) {
+  const user = useAuth((store) => store.user);
+  const role = user?.role;
+  const canOperate = role === 'admin' || role === 'operator';
+  const navigate = useNavigate();
+  const endpoint = `/events/${encodeURIComponent(eventID)}`;
+  // Never render a list projection as the evidence. No URL parameters are
+  // forwarded, including on reload or when following a shared link.
+  const detail = useQuery<any>({
+    queryKey: ['event-detail', eventID, user?.id, role],
+    queryFn: ({ signal }) => api.get(endpoint, { signal }),
+    retry: false, staleTime: 0, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false,
+  });
+  const aiStatus = useQuery<any>({
+    queryKey: ['ai', 'status'], queryFn: () => api.get('/ai/status'), enabled: canOperate && detail.isSuccess,
+  });
+  const analyze = useMutation({
+    mutationFn: () => api.post(`${endpoint}/ai-analysis`),
+    onSuccess: () => Message.success('AI 分析已完成，可在 AI 分析模块查看结果'),
+    onError: (error) => Message.error(errorMessage(error)),
+  });
+  const [revealed, setRevealed] = useState<any>();
+  const [revealing, setRevealing] = useState(false);
+  const [manualLink, setManualLink] = useState('');
+  const revealRequest = useRef<AbortController>();
+  useEffect(() => () => revealRequest.current?.abort(), []);
+
+  // Sensitive responses live only in this mounted event. They never enter
+  // the list, React Query cache, navigation history or a copied link.
+  const reveal = async () => {
+    if (!canOperate || !detail.data?.evidence_redacted || revealRequest.current) return;
+    const controller = new AbortController();
+    revealRequest.current = controller;
+    setRevealing(true);
+    try {
+      const data = await api.get<unknown, any>(endpoint, { params: { include_sensitive: true }, signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (data?.event_id !== eventID || !data.sensitive_reveal_audited || !data.sensitive_visible || data.evidence_redacted) {
+        Message.error('无法核对事件或审计状态，未展示敏感原文。');
+        return;
+      }
+      setRevealed(data);
+    } catch (error) {
+      if (!controller.signal.aborted) Message.error(errorMessage(error));
+    } finally {
+      revealRequest.current = undefined;
+      if (!controller.signal.aborted) setRevealing(false);
+    }
+  };
+  const copyLink = async () => {
+    const url = new URL('/events', window.location.origin);
+    url.searchParams.set('event_id', eventID);
+    try {
+      await navigator.clipboard.writeText(url.href);
+      Message.success('已复制事件链接');
+    } catch {
+      setManualLink(url.href);
+    }
+  };
+  if (detail.isPending) return <div className="evidence-loading" role="status"><Spin /> 正在读取事件…</div>;
+  if (detail.isError || detail.data?.event_id !== eventID) {
+    const status = axios.isAxiosError(detail.error) ? detail.error.response?.status : undefined;
+    const title = !detail.isError ? '事件 ID 不一致，未展示证据' : status === 404 ? '未找到原始事件'
+      : status === 403 ? '当前账号无权查看此事件' : '事件查询暂不可用';
+    return <div className="evidence-error">
+      <Alert type="warning" title={title} content={status === 404 ? '事件可能已过保存期限，请核对事件 ID。' : undefined} />
+      <Detail label="事件 ID" value={eventID} />
+      {status !== 403 && <Button loading={detail.isFetching} onClick={() => void detail.refetch()}>重试</Button>}
+    </div>;
+  }
+
+  const event = revealed || detail.data;
+  const ts = Date.parse(event.ts);
+  const canInvestigate = event.src_ip?.trim() && Number.isFinite(ts) && !String(event.ts).startsWith('0001-');
+  const investigate = () => {
+    const radius = 15 * 60_000;
+    const params = new URLSearchParams({
+      src_ip: event.src_ip, src_ip_match: 'exact', view: 'raw',
+      from: new Date(ts - radius).toISOString(), to: new Date(ts + radius).toISOString(),
+    });
+    navigate(`/events?${params}`);
+    window.scrollTo(0, 0);
+  };
+  const displayAddress = displayNodeAddress(event, nodes);
+  const observedAddress = observedNodeAddress(event);
+  const hits = detectionsOf(event);
+  const packet = packetOf(event);
+  const fields = normalizedFields(event, serviceNames);
+  const body = payloadOf(event).body_base64;
+  const tags = Array.isArray(event.tags) ? [...new Set<string>(event.tags)] : [];
+  return <div className="event-detail">
+    <div className="evidence-heading">
+      <Typography.Title heading={5}>{eventTypeLabel(event.event_type)}</Typography.Title>
+      <Button type="text" icon={<IconLink />} onClick={copyLink}>复制事件链接</Button>
+    </div>
+    {manualLink && <Input readOnly aria-label="手动复制事件链接" value={manualLink} onFocus={(e) => e.target.select()} />}
+    <Detail label="事件时间" value={formatTime(event.ts)} />
+    <Detail label="来源" value={event.src_ip ? formatHostPort(event.src_ip, event.src_port) : '未记录'} />
+    <Detail label="被攻击节点" value={`${displayNodeName(event, nodes)} / ${formatHostPort(displayAddress, event.dst_port)}`} />
+    {observedAddress && observedAddress !== displayAddress && <Detail label="Agent 观测地址" value={formatHostPort(observedAddress, event.dst_port)} />}
+    <Detail label="蜜罐服务" value={event.service_name || serviceNames.get(event.service) || event.service || '未知服务'} />
+    <Detail label="事件 ID" value={eventID} />
+    {event.pot_id && <Detail label="实例 ID" value={event.pot_id} />}
+    {event.decoy_id && <Detail label="关联蜜饵" value={event.decoy_id} />}
+    {(canInvestigate || event.node_id || (canOperate && aiStatus.data?.enabled)) && <div className="evidence-investigate">
+      {canInvestigate && <Button icon={<IconSearch />} onClick={investigate}>同一来源 · 前后 15 分钟</Button>}
+      {event.node_id && <Button icon={<IconDesktop />} onClick={() => navigate(`/nodes?node_id=${encodeURIComponent(event.node_id)}`)}>查看节点</Button>}
+      {canOperate && aiStatus.data?.enabled && <Button icon={<IconRobot />} loading={analyze.isPending} onClick={() => analyze.mutate()}>AI 自动分析</Button>}
+    </div>}
+    {threatIntelOf(event) && <section className="detection-section">
+      <Typography.Title heading={6}>离线威胁情报</Typography.Title>
+      <ThreatIntelTags row={event} />
+      <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>标签由当前本地情报库提供，历史事件的标签可能随情报库更新。</Typography.Paragraph>
+    </section>}
+    {hits.length > 0 && <section className="detection-section">
+      <Typography.Title heading={6}>检测结论</Typography.Title>
+      {hits.map((hit, index) => <div className="detection-hit" key={`${hit.rule_key}-${index}`}>
+        <div><DetectionRisk hit={hit} /><Typography.Text bold>{hit.name}</Typography.Text></div>
+        {hit.description && <Typography.Paragraph>{hit.description}</Typography.Paragraph>}
+        <Space wrap>
+          <Tag>{detectionSourceLabel(hit.source)}</Tag>
+          <Tag color={hit.confirmed ? 'green' : hit.stage === 'agent' ? 'gold' : 'arcoblue'}>{hit.confirmed ? 'Agent + Server 双重确认' : hit.stage === 'agent' ? 'Agent 命中，Server 未确认' : 'Server 二次确认'}</Tag>
+          {hit.external_id && <Tag>{hit.external_id}</Tag>}
+        </Space>
+      </div>)}
+    </section>}
+    <div className="evidence-privacy">
+      {event.evidence_redacted ? <>
+        <span>凭据已脱敏，请求包和正文仅显示摘要。{canOperate && '查看原文会写入审计日志。'}</span>
+        {canOperate && <Button size="small" icon={<IconSafe />} loading={revealing} onClick={reveal}>查看敏感原文</Button>}
+      </> : event.sensitive_reveal_audited ? <>
+        <span>正在查看敏感原文，本次查看已记录 READ 审计。</span>
+        <Button size="small" onClick={() => setRevealed(undefined)}>隐藏原文</Button>
+      </> : <span>{event.sensitive_visible ? '服务端未启用脱敏，默认显示原文，不记录单次查看审计。' : '服务端未返回脱敏状态。'}</span>}
+    </div>
+    {packet ? <>
+      <Typography.Title heading={6}>{event.sensitive_visible ? '原始请求包' : '请求包安全摘要'}</Typography.Title>
+      <pre className="request-packet">{packet}</pre>
+    </> : <div className="packet-empty">此事件未保存原始请求包。</div>}
+    {fields.length > 0 && <>
+      <Typography.Title heading={6}>归一化字段</Typography.Title>
+      <div className="normalized-fields">{fields.map((field) => <div key={field.key}><span>{field.label}</span><pre>{field.value}</pre></div>)}</div>
+    </>}
+    {body && <>
+      <Typography.Title heading={6}>{event.sensitive_visible ? '二进制正文（Base64）' : '二进制正文安全摘要'}</Typography.Title>
+      <pre className="request-packet">{readableEvidenceValue(body)}</pre>
+    </>}
+    {!!tags.length && <>
+      <Typography.Title heading={6}>标签</Typography.Title>
+      <Space wrap>{tags.map((tag: string) => <Tag key={tag}>{eventTagLabel(tag, serviceNames)}</Tag>)}</Space>
+    </>}
+  </div>;
+}

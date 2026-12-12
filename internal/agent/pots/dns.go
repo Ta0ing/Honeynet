@@ -23,11 +23,7 @@ func (s *DNSService) Start(ctx context.Context, target protocol.PotTarget, sink 
 		return err
 	}
 	s.conn = conn
-	go func() {
-		<-ctx.Done()
-		_ = conn.Close()
-	}()
-	go s.serve(conn, sink)
+	go serveListener(ctx, conn, func() { s.serve(conn, sink) })
 	return nil
 }
 

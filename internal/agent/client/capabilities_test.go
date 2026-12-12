@@ -18,6 +18,8 @@ func TestAgentCapabilitiesIncludeImplementedPots(t *testing.T) {
 		"pot.zookeeper",
 		"decoy.file",
 		"network.ipv6",
+		"web.ai_defense",
+		"control.pot_receipt",
 	} {
 		if !set[capability] {
 			t.Fatalf("agentCapabilities() is missing %s", capability)

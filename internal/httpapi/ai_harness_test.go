@@ -152,6 +152,11 @@ func TestHarnessProposalRequiresApprovalThenSupportsRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pool.Close() })
 	if err := db.AutoMigrate(&store.DetectionRule{}, &store.DetectionRuleProposal{}, &store.AIHarnessRun{}, &store.Node{}); err != nil {
 		t.Fatal(err)
 	}

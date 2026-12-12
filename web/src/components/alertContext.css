@@ -1,0 +1,52 @@
+.alert-title {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: none;
+  text-align: left;
+  color: var(--text-1);
+  font-weight: 600;
+  cursor: pointer;
+}
+.alert-title svg { flex: none; font-size: 12px; color: var(--text-3); }
+.alert-title[aria-expanded="true"] svg { transform: rotate(90deg); }
+.alert-title[aria-expanded="true"], .alert-title:hover, .alert-title:focus-visible { color: rgb(var(--primary-6)); }
+.alert-title + .arco-typography { padding-inline-start: 19px; }
+
+/* Keep the details inside the panel while the table recalculates its sticky column. */
+.alert-queue { container-type: inline-size; }
+.alert-queue .arco-table-expand-fixed-row { max-width: 100cqi; }
+#alert-context { font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; color: var(--text-2); }
+.alert-context-content { display: grid; grid-template-columns: minmax(0, 28%) minmax(0, 1fr); gap: 24px; }
+.alert-context-content dl, .alert-deliveries ul { margin: 0; padding: 0; }
+.alert-context-content dd { margin: 4px 0 0; color: var(--text-1); }
+.alert-context-content dd .arco-tag { margin-right: 6px; }
+.alert-context-content dd + dt { margin-top: 12px; }
+.alert-deliveries { padding-inline-start: 24px; border-inline-start: 1px solid var(--border); }
+.alert-deliveries > div { margin-bottom: 4px; }
+.alert-deliveries li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 72px 74px minmax(210px, auto);
+  gap: 4px 12px;
+  justify-items: start;
+  align-items: center;
+  padding: 8px 0;
+}
+.alert-deliveries li + li { border-top: 1px solid var(--border); }
+.alert-channel { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; color: var(--text-1); }
+.alert-channel small { font-size: 12px; color: var(--text-2); }
+.alert-delivery-times { display: grid; font-variant-numeric: tabular-nums; }
+
+@container (max-width: 900px) {
+  .alert-deliveries li { grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 8px; }
+  .alert-delivery-times { grid-column: 1 / -1; display: flex; flex-wrap: wrap; column-gap: 16px; }
+}
+@media (max-width: 820px) {
+  .alert-title { padding-block: 6px; }
+  #alert-context { border-top: 1px solid var(--border); padding-top: 12px; }
+  .alert-context-content { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .alert-deliveries { border: 0; padding: 0; }
+}

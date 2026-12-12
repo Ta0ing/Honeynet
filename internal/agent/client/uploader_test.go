@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -47,8 +48,8 @@ func TestFlushMovesOnlyFatalRejectsToDeadLetter(t *testing.T) {
 	if err := eventQueue.Add(protocol.Event{EventID: retryID, EventType: "web.request", Payload: map[string]any{}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.flush(context.Background()); err != nil {
-		t.Fatal(err)
+	if err := client.flush(context.Background()); !errors.Is(err, errUploadPending) {
+		t.Fatalf("retryable rejection should schedule backoff, got %v", err)
 	}
 	remaining := eventQueue.Batch(10)
 	if len(remaining) != 1 || remaining[0].EventID != retryID {
@@ -85,9 +86,19 @@ func TestFlushRemainsCompatibleWithLegacyAckResponse(t *testing.T) {
 	}
 }
 
-func uploaderTestClient(t *testing.T, serverURL string) (*Client, *queue.Queue) {
+func uploaderTestClient(t *testing.T, serverURL string, pending ...protocol.Event) (*Client, *queue.Queue) {
 	t.Helper()
-	eventQueue, err := queue.Open(filepath.Join(t.TempDir(), "pending-events.json"))
+	path := filepath.Join(t.TempDir(), "pending-events.json")
+	if len(pending) > 0 {
+		data, err := json.Marshal(pending)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eventQueue, err := queue.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}

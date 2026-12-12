@@ -1,14 +1,18 @@
-import { useState } from 'react';
-import { Alert, Button, Empty, Form, Grid, Input, InputNumber, Message, Modal, Popconfirm, Select, Space, Switch, Table, Tabs, Tag, Tooltip, Typography } from '@arco-design/web-react';
-import { IconCopy, IconDelete, IconDownload, IconEdit, IconExperiment, IconPlus, IconRefresh, IconSafe, IconSettings } from '@arco-design/web-react/icon';
+import { useEffect, useState } from 'react';
+import { Alert, Button, Empty, Form, Grid, Input, InputNumber, Message, Modal, Pagination, Popconfirm, Select, Space, Switch, Table, Tabs, Tag, Tooltip, Typography } from '@arco-design/web-react';
+import { IconCopy, IconDelete, IconExperiment, IconPlus, IconRefresh, IconSafe } from '@arco-design/web-react/icon';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, errorMessage, formatTime } from '../api';
 import PageHeader from '../components/PageHeader';
+import NodeHealth, { observation, useObservationTime } from '../components/NodeHealth';
+import PotSync from '../components/PotSync';
 import { useAuth } from '../store';
+import './nodeFocus.css';
 
+const localEnrollmentHint = '节点网关地址仅限本机。接入其他服务器前，请先配置可达的内网网关地址。';
 const BUILTIN_NODE_ID = '00000000-0000-4000-8000-000000000001';
-const statusMap: Record<string, [string, string]> = { online: ['在线', 'green'], offline: ['离线', 'gray'], registering: ['待注册', 'arcoblue'], registered: ['已认证', 'cyan'], degraded: ['异常', 'orange'], revoked: ['已吊销', 'red'] };
+const statusMap: Record<string, [string, string]> = { online: ['在线', 'green'], offline: ['离线', 'gray'], stale: ['心跳过期', 'gray'], registering: ['待注册', 'arcoblue'], registered: ['已认证', 'cyan'], degraded: ['异常', 'orange'], revoked: ['已吊销', 'red'] };
 const senseStatusMap: Record<string, [string, string]> = { running: ['运行中', 'green'], disabled: ['未启用', 'gray'], pending: ['待同步', 'arcoblue'], error: ['运行错误', 'red'], unsupported: ['平台不支持', 'orange'] };
 const potStatusMap: Record<string, string> = { running: '在线', stopped: '离线', pending: '同步中', error: '异常', unsupported: '不支持' };
 const addressModeMap: Record<string, string> = { auto: '自动', public: '公网', private: '私网', custom: '自定义' };
@@ -73,6 +77,7 @@ function showInstaller(result: any) {
     title: '安装节点端',
     style: { width: 720 },
     content: <div>
+      {commands.local_enrollment && <Alert type="warning" content={localEnrollmentHint} />}
       <Typography.Paragraph type="secondary">节点端是独立 Go 二进制，由 systemd 或 Windows Service 原生运行，不依赖 Docker。注册令牌仅本次显示，30 分钟内有效；注册后事件、心跳与控制通道全部使用 TLS 1.3 双向证书认证。</Typography.Paragraph>
       <Tabs defaultActiveTab={defaultTab}>
         <Tabs.TabPane key="linux" title="Linux">
@@ -88,6 +93,50 @@ function showInstaller(result: any) {
   });
 }
 
+// Query only expanded nodes. The first global page of pots is not a
+// reliable inventory for a node reached via a direct link.
+function NodeDetails({ node, observedNow }: { node: any; observedNow: number }) {
+  const role = useAuth((store) => store.user?.role);
+  const navigate = useNavigate();
+  const [page, setPage] = useState(1);
+  const pageSize = 12;
+  const pots = useQuery<any>({
+    queryKey: ['pots', 'node-expand', node.id, page],
+    queryFn: ({ signal }) => api.get('/pots', { params: { node_id: node.id, page, page_size: pageSize }, signal }),
+  });
+  const instances = (pots.data?.items || []).filter((pot: any) => pot.node_id === node.id);
+  const total = pots.data?.total ?? instances.length;
+  useEffect(() => {
+    if (pots.isSuccess) setPage((current) => Math.min(current, Math.max(1, Math.ceil(total / pageSize))));
+  }, [pots.isSuccess, total]);
+  const { lastKnown } = observation(node, observedNow);
+  const count = pots.isError ? '服务数量未知' : pots.isLoading ? '正在读取服务…' : `${total} 个蜜罐服务`;
+  return <div className="node-expand-panel">
+    <div className="node-expand-head">
+      <div className="entity-cell">
+        <Typography.Text bold>{node.name} · {count}</Typography.Text>
+        <PotSync node={node} expanded />
+      </div>
+      {(role === 'operator' || role === 'admin') && <Button type="primary" size="small" icon={<IconPlus />} onClick={() => navigate(`/pots?node_id=${encodeURIComponent(node.id)}`)}>添加蜜罐服务</Button>}
+    </div>
+    <NodeHealth node={node} now={observedNow} expanded />
+    {pots.isError ? <Alert type="warning" content="蜜罐服务查询暂不可用。" action={<Button size="small" onClick={() => void pots.refetch()}>重试</Button>} /> :
+      pots.isLoading ? null : instances.length ? <div className="node-pot-grid">{instances.map((pot: any) => (
+      <div className="node-pot-card" key={pot.id}>
+        <div className="node-pot-icon"><IconExperiment /></div>
+        <div>
+          <Typography.Text bold>{pot.name}</Typography.Text>
+          <span>{pot.service?.name || pot.service_code}</span>
+          <Typography.Text code>{pot.service?.protocol?.toUpperCase() || 'TCP'}/{pot.port}</Typography.Text>
+        </div>
+        {lastKnown ? <Tag color="gray">上次{actualPotStatus(pot.actual_status)}</Tag> :
+          <Tag color={pot.actual_status === 'running' ? 'green' : pot.actual_status === 'error' ? 'red' : 'gray'}>{actualPotStatus(pot.actual_status)}</Tag>}
+      </div>
+    ))}</div> : <Empty description={total ? '此页没有对应的蜜罐服务' : '该节点尚未部署蜜罐服务'} />}
+    {total > pageSize && <Pagination simple className="node-pot-pages" current={page} pageSize={pageSize} total={total} onChange={setPage} />}
+  </div>;
+}
+
 export default function Nodes() {
   const [visible, setVisible] = useState(false);
   const [senseVisible, setSenseVisible] = useState(false);
@@ -100,10 +149,40 @@ export default function Nodes() {
   const [addressForm] = Form.useForm();
   const [senseForm] = Form.useForm();
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const role = useAuth((s) => s.user?.role);
-  const query = useQuery<any>({ queryKey: ['nodes'], queryFn: () => api.get('/nodes?page_size=100') });
-  const pots = useQuery<any>({ queryKey: ['pots', 'node-expand'], queryFn: () => api.get('/pots?page_size=100') });
+  const [params, setParams] = useSearchParams();
+  const focusedID = params.get('node_id')?.trim() || '';
+  const pageSize = 20;
+  const page = focusedID ? 1 : Math.max(1, Number.parseInt(params.get('page') || '1', 10) || 1);
+  const query = useQuery<any>({
+    queryKey: ['nodes', 'list', focusedID, page],
+    queryFn: ({ signal }) => api.get('/nodes', {
+      params: focusedID ? { node_id: focusedID, page: 1, page_size: 1 } : { page, page_size: pageSize },
+      signal,
+    }),
+    refetchInterval: 60_000,
+    refetchOnMount: 'always',
+  });
+  const publicTLS = query.data?.public_tls;
+  const observedNow = useObservationTime(query.data, query.dataUpdatedAt);
+  const items = query.data?.items || [];
+  const rows = focusedID ? items.filter((node: any) => node.id === focusedID) : items;
+  const total = query.data?.total ?? rows.length;
+  useEffect(() => {
+    if (focusedID) {
+      if (params.size > 1) setParams({ node_id: focusedID }, { replace: true });
+      return;
+    }
+    const last = Math.max(1, Math.ceil(total / pageSize));
+    if (query.isSuccess && page > last) setParams({ page: String(last) }, { replace: true });
+  }, [focusedID, params, setParams, query.isSuccess, total, page]);
+  useEffect(() => {
+    if (focusedID) window.scrollTo(0, 0);
+  }, [focusedID]);
+  const refresh = () => {
+    void query.refetch();
+    void queryClient.invalidateQueries({ queryKey: ['pots', 'node-expand'] });
+  };
   const create = useMutation({ mutationFn: (value: any) => api.post('/nodes', value), onSuccess: (result: any) => { setVisible(false); form.resetFields(); queryClient.invalidateQueries({ queryKey: ['nodes'] }); showInstaller(result); }, onError: (e) => Message.error(errorMessage(e)) });
   const remove = useMutation({ mutationFn: (id: string) => api.delete(`/nodes/${id}`), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['nodes'] }), onError: (e) => Message.error(errorMessage(e)) });
   const saveAddress = useMutation({
@@ -156,37 +235,86 @@ export default function Nodes() {
     }
   };
   const columns: any[] = [
-    { title: '节点名称', dataIndex: 'name', render: (v: string, r: any) => <div><Typography.Text bold>{v}</Typography.Text><br /><Typography.Text type="secondary">{r.group || '默认分组'}</Typography.Text></div> },
-    { title: '状态', dataIndex: 'status', render: (v: string) => <Tag color={(statusMap[v] || statusMap.offline)[1]}>{(statusMap[v] || [v])[0]}</Tag> },
-    { title: '节点地址', dataIndex: 'ip', width: 270, render: (v: string, r: any) => <div className="node-address-cell"><NodeAddress value={v} /><Tooltip content={`${addressModeMap[r.address_mode || 'auto'] || '自动'} · 公网 ${r.public_ip || '未识别'} · 私网 ${Array.isArray(r.private_ips) ? r.private_ips.length : 0} 个`}><Typography.Text className="node-address-meta" type="secondary" ellipsis>{addressModeMap[r.address_mode || 'auto'] || '自动'} · 公网 {r.public_ip || '未识别'} · 私网 {Array.isArray(r.private_ips) ? r.private_ips.length : 0} 个</Typography.Text></Tooltip></div> },
-    { title: '系统 / 架构', render: (_: any, r: any) => `${r.os || '—'} / ${r.arch || '—'}` },
-    { title: '版本', dataIndex: 'version', render: (v: string) => v || '—' },
-    { title: '扫描感知', render: (_: any, r: any) => <div><Tag color={(senseStatusMap[r.sense?.actual_status] || senseStatusMap.disabled)[1]}>{(senseStatusMap[r.sense?.actual_status] || senseStatusMap.disabled)[0]}</Tag>{r.sense?.detections > 0 && <Typography.Text type="secondary"> {r.sense.detections} 次</Typography.Text>}</div> },
-    { title: '节点证书', dataIndex: 'certificate_expires_at', width: 245, render: (v: string, r: any) => {
-      const certificate = certificateView(v, r.certificate_issued_at);
-      if (r.id === BUILTIN_NODE_ID && !v) return <div className="certificate-cell"><Tag color="arcoblue" icon={<IconSafe />}>等待签发</Tag><Typography.Text type="secondary">本机 Agent 首次注册后签发</Typography.Text></div>;
-      return <div className="certificate-cell"><Tag color={certificate.color} icon={<IconSafe />}>{certificate.label}</Tag><Typography.Text type="secondary">{certificate.detail}</Typography.Text></div>;
+    { title: '节点名称', width: 130, render: (_: unknown, node: any) => <div className="entity-cell">
+      <Typography.Text bold>{node.name}</Typography.Text>
+      <Typography.Text type="secondary">{node.group || '默认分组'}</Typography.Text>
+    </div> },
+    { title: '连接 / 业务健康', width: 166, render: (_: unknown, node: any) => {
+      const { connection } = observation(node, observedNow);
+      const [label, color] = statusMap[connection] || [connection || '未知', 'gray'];
+      return <div className="entity-cell node-summary">
+        <Space size={8}><Tag color={color}>{label}</Tag><NodeHealth node={node} now={observedNow} /></Space>
+        <small title="最近心跳">{formatTime(node.last_heartbeat_at)}</small>
+      </div>;
     } },
-    { title: '最后心跳', dataIndex: 'last_heartbeat_at', render: formatTime },
-    { title: '操作', width: 430, render: (_: any, r: any) => <Space wrap size={4}>
-      <Button type="text" icon={<IconEdit />} disabled={role === 'viewer'} onClick={() => openAddress(r)}>地址</Button>
-      <Button type="text" icon={<IconSettings />} disabled={role === 'viewer'} onClick={() => openSense(r)}>感知配置</Button>
-      {r.id === BUILTIN_NODE_ID ? <Tag color="arcoblue">本机原生 Agent</Tag> : <>
-        <Button type="text" icon={<IconDownload />} disabled={role === 'viewer'} onClick={() => issueInstaller(r.id)}>安装</Button>
-        <Button type="text" icon={<IconRefresh />} disabled={role === 'viewer'} onClick={() => rotate(r.id)}>重发令牌</Button>
-        {role === 'admin' && <Popconfirm title="确认删除此节点？" onOk={() => remove.mutate(r.id)}><Button type="text" status="danger" icon={<IconDelete />} /></Popconfirm>}
-      </>}
-    </Space> },
+    { title: '节点地址', width: 200, render: (_: unknown, node: any) => {
+      const mode = addressModeMap[node.address_mode] || '自动';
+      const addresses = `${mode} · 公网 ${node.public_ip || '未识别'} · 私网 ${node.private_ips?.length || 0} 个`;
+      return <div className="node-address-cell">
+        <NodeAddress value={node.ip} />
+        <Tooltip content={addresses}><Typography.Text className="node-address-meta" type="secondary" ellipsis>{addresses}</Typography.Text></Tooltip>
+      </div>;
+    } },
+    { title: 'Agent 版本', width: 124, render: (_: unknown, node: any) => <div className="entity-cell node-summary">
+      <span>{node.version || '—'}</span><small>{node.os || '—'} / {node.arch || '—'}</small>
+    </div> },
+    { title: '配置 / 上传', width: 142, render: (_: unknown, node: any) => {
+      const { pending, delivery, lastKnown, forecast } = observation(node, observedNow);
+      return <div className="entity-cell node-summary">
+        <PotSync node={node} lastKnown={lastKnown} />
+        {pending && pending > 0 ? <small className={delivery?.high ? 'node-queue-high' : undefined}>待上传 {pending.toLocaleString()} 条{forecast && <span aria-label="队列增长中" title="队列增长中，展开查看估算"> ↗</span>}</small> : null}
+      </div>;
+    } },
+    { title: '扫描感知', width: 96, render: (_: unknown, node: any) => {
+      const [label, color] = senseStatusMap[node.sense?.actual_status] || senseStatusMap.disabled;
+      return <div className="entity-cell node-summary"><Tag color={color}>{label}</Tag>
+        {node.sense?.detections > 0 && <small>{node.sense.detections} 次</small>}
+      </div>;
+    } },
+    { title: '节点证书', width: 116, render: (_: unknown, node: any) => {
+      const expires = node.certificate_expires_at;
+      const certificate = certificateView(expires, node.certificate_issued_at);
+      const builtin = node.id === BUILTIN_NODE_ID && !expires;
+      return <Tooltip content={builtin ? '本机 Agent 首次注册后签发' : certificate.detail}>
+        <div className="entity-cell node-summary" tabIndex={0}>
+          <Tag color={builtin ? 'arcoblue' : certificate.color} icon={builtin && <IconSafe />}>{builtin ? '等待签发' : certificate.label}</Tag>
+          {expires && <small>{formatTime(expires).split(' ')[0]}</small>}
+        </div>
+      </Tooltip>;
+    } },
+    { title: '操作', width: 168, render: (_: unknown, node: any) => <div className="entity-cell">
+      <Space size={2}>
+        <Button type="text" size="mini" disabled={role === 'viewer'} onClick={() => openAddress(node)}>地址</Button>
+        <Button type="text" size="mini" disabled={role === 'viewer'} onClick={() => openSense(node)}>感知配置</Button>
+      </Space>
+      {node.id === BUILTIN_NODE_ID ? <span><Tag color="arcoblue">本机原生 Agent</Tag></span> : <Space size={2}>
+        <Button type="text" size="mini" disabled={role === 'viewer'} onClick={() => issueInstaller(node.id)}>安装</Button>
+        <Button type="text" size="mini" disabled={role === 'viewer'} onClick={() => rotate(node.id)}>重发令牌</Button>
+        {role === 'admin' && <Popconfirm title="确认删除此节点？" onOk={() => remove.mutate(node.id)}>
+          <Button type="text" size="mini" status="danger" aria-label="删除节点" icon={<IconDelete />} />
+        </Popconfirm>}
+      </Space>}
+    </div> },
   ];
-  const expandedRow = (node: any) => {
-    const instances = (pots.data?.items || []).filter((pot: any) => pot.node_id === node.id);
-    return <div className="node-expand-panel"><div className="node-expand-head"><div><Typography.Text bold>{node.name} · 蜜罐服务</Typography.Text><Typography.Text type="secondary"> 已部署 {instances.length} 个</Typography.Text></div>{role !== 'viewer' && <Button type="primary" size="small" icon={<IconPlus />} onClick={() => navigate(`/pots?node_id=${node.id}`)}>添加蜜罐服务</Button>}</div>{instances.length ? <div className="node-pot-grid">{instances.map((pot: any) => <div className="node-pot-card" key={pot.id}><div className="node-pot-icon"><IconExperiment /></div><div><Typography.Text bold>{pot.name}</Typography.Text><span>{pot.service?.name || pot.service_code}</span><Typography.Text code>{pot.service?.protocol?.toUpperCase() || 'TCP'}/{pot.port}</Typography.Text></div><Tag color={pot.actual_status === 'running' ? 'green' : pot.actual_status === 'error' ? 'red' : 'gray'}>{actualPotStatus(pot.actual_status)}</Tag></div>)}</div> : <Empty description="该节点尚未部署蜜罐服务" />}</div>;
-  };
   return <>
-    <PageHeader title="节点管理" description="管理节点安装、在线状态、全端口扫描感知及节点下的蜜罐服务" extra={<Space wrap><Button icon={<IconRefresh />} onClick={() => { query.refetch(); pots.refetch(); }}>刷新</Button>{role !== 'viewer' && <Button type="primary" icon={<IconPlus />} onClick={() => setVisible(true)}>增加节点</Button>}</Space>} />
-    <Alert type="info" showIcon content="新签发的节点双向认证证书默认有效期为 400 天；到期前 Agent 会自动续期，剩余 45 天以内在列表中标记为“即将过期”。" style={{ marginBottom: 12 }} />
-    <div className="table-panel"><Table rowKey="id" loading={query.isLoading} data={query.data?.items || []} columns={columns} pagination={{ pageSize: 20 }} expandedRowRender={expandedRow} expandProps={{ expandRowByClick: true }} scroll={{ x: 1520 }} /></div>
+    <PageHeader title="节点管理" description="展开节点查看健康状态、事件上传和蜜罐服务" extra={<Space wrap><Button icon={<IconRefresh />} onClick={refresh} loading={query.isFetching}>刷新</Button>{role !== 'viewer' && <Button type="primary" icon={<IconPlus />} onClick={() => setVisible(true)}>增加节点</Button>}</Space>} />
+    {publicTLS && publicTLS.state !== 'ready' && <Alert type="warning" showIcon style={{ marginBottom: 12 }}
+      content={publicTLS.trusted ? `公网证书将于 ${formatTime(publicTLS.expires_at)} 到期，请检查续期日志。` : '公网证书尚未就绪。当前使用内部证书，请核对签发状态。'} />}
+    {focusedID ? <div className="node-focus-bar">
+      <span>当前节点 ID <code>{focusedID}</code></span>
+      <Button onClick={() => setParams({})}>查看全部节点</Button>
+    </div> : <Alert type={query.data?.local_enrollment ? 'warning' : 'info'} showIcon content={query.data?.local_enrollment ? localEnrollmentHint : '节点证书默认有效期为 400 天，Agent 会自动续期。剩余 45 天时，列表会显示“即将过期”。'} style={{ marginBottom: 12 }} />}
+    <div className="table-panel node-directory">
+      {query.isError ? <Alert type="warning" content="节点查询暂不可用，请稍后刷新。" /> :
+        focusedID && query.isSuccess && !rows.length ? <Empty description="未找到对应节点，请核对节点 ID。" /> :
+        <Table key={JSON.stringify([focusedID, page])} rowKey="id" loading={query.isLoading} data={rows} columns={columns}
+          pagination={focusedID ? false : { pageSize, current: page, total, onChange: (next) => setParams(next === 1 ? {} : { page: String(next) }) }}
+          defaultExpandedRowKeys={focusedID ? [focusedID] : []}
+          expandedRowRender={(node) => <NodeDetails node={node} observedNow={observedNow} />}
+          expandProps={{ expandRowByClick: true }} scroll={{ x: 1184 }} />}
+    </div>
     <Modal title="新建蜜罐节点" visible={visible} onCancel={() => setVisible(false)} onOk={() => form.validate().then(create.mutate)} confirmLoading={create.isPending}>
+      {query.data?.local_enrollment && <Alert type="warning" content={localEnrollmentHint} style={{ marginBottom: 12 }} />}
       <Form form={form} layout="vertical">
         <Form.Item label="节点名称" field="name" rules={[{ required: true }]}><Input placeholder="例如：上海办公网-01" /></Form.Item>
         <Form.Item label="节点分组" field="group"><Input placeholder="默认分组" /></Form.Item>

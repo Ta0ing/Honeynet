@@ -20,7 +20,9 @@ import (
 
 func (a *API) aiStatus(c *gin.Context) {
 	status := a.ai.Status()
+	pi := a.piProvider().Status()
 	ok(c, gin.H{
+		"pi_enabled": pi.Enabled, "pi_configured": pi.Configured, "pi_local_only": a.piLocal != nil,
 		"enabled": status.Enabled, "configured": status.Configured, "has_api_key": status.HasAPIKey,
 		"provider": status.Provider, "base_url": status.BaseURL, "model": status.Model,
 		"timeout_seconds": status.TimeoutSeconds, "send_raw_packet": status.SendRawPacket,

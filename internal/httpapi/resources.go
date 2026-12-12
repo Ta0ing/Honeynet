@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/honeynet/honeynet/internal/store"
 	"github.com/honeynet/honeynet/internal/webtemplate"
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
 )
 
 func validateTemplate(content string) error {
@@ -28,20 +30,34 @@ func (a *API) listPotTemplates(c *gin.Context) {
 	ok(c, pageResult(items, total, p, s))
 }
 
-func (a *API) createPotTemplate(c *gin.Context) {
-	var req struct {
-		Name string `json:"name"`
-		YAML string `json:"yaml"`
-	}
+type potTemplateRequest struct {
+	Name string `json:"name"`
+	YAML string `json:"yaml"`
+}
+
+func bindPotTemplate(c *gin.Context) (potTemplateRequest, bool) {
+	var req potTemplateRequest
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
 	if c.ShouldBindJSON(&req) != nil {
 		fail(c, 400, "INVALID_TEMPLATE", "模板请求格式无效")
-		return
+		return req, false
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	templateErr := validateTemplate(req.YAML)
+	if errors.Is(templateErr, webtemplate.ErrReservedEventType) {
+		fail(c, 400, "INVALID_TEMPLATE", "web.ai_defense 是系统防御事件，请为 capture.event_type 选择其他名称")
+		return req, false
+	}
 	if req.Name == "" || len(req.Name) > 128 || templateErr != nil {
 		fail(c, 400, "INVALID_TEMPLATE", "模板必须包含 name、有效 listen.port 及至少一个 pages 路由")
+		return req, false
+	}
+	return req, true
+}
+
+func (a *API) createPotTemplate(c *gin.Context) {
+	req, valid := bindPotTemplate(c)
+	if !valid {
 		return
 	}
 	item := store.PotTemplate{Base: store.NewBase(), Name: req.Name, YAML: req.YAML, Version: 1, CreatedBy: currentUser(c).ID}
@@ -53,55 +69,78 @@ func (a *API) createPotTemplate(c *gin.Context) {
 }
 
 func (a *API) updatePotTemplate(c *gin.Context) {
+	req, valid := bindPotTemplate(c)
+	if !valid {
+		return
+	}
+	id := c.Param("id")
 	var item store.PotTemplate
-	if a.db.First(&item, "id = ?", c.Param("id")).Error != nil {
-		fail(c, 404, "TEMPLATE_NOT_FOUND", "模板不存在")
+	var nodeIDs []string
+	err := a.db.Transaction(func(tx *gorm.DB) error {
+		update := tx.Model(&store.PotTemplate{}).Where("id = ?", id).
+			Updates(map[string]any{"name": req.Name, "yaml": req.YAML, "version": gorm.Expr("version + 1")})
+		if update.Error != nil {
+			return update.Error
+		}
+		if update.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		if err := tx.Model(&store.PotInstance{}).Where("template_id = ?", id).
+			Distinct().Order("node_id").Pluck("node_id", &nodeIDs).Error; err != nil {
+			return err
+		}
+		for _, nodeID := range nodeIDs {
+			if err := store.AdvancePotRevision(tx, nodeID); err != nil {
+				return err
+			}
+		}
+		if err := tx.Model(&store.PotInstance{}).Where("template_id = ?", id).
+			Updates(map[string]any{"actual_status": "pending", "last_error": ""}).Error; err != nil {
+			return err
+		}
+		return tx.First(&item, "id = ?", id).Error
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			fail(c, 404, "TEMPLATE_NOT_FOUND", "模板不存在")
+		case errors.Is(err, gorm.ErrDuplicatedKey), strings.Contains(err.Error(), "Duplicate entry"), strings.Contains(err.Error(), "UNIQUE constraint"):
+			fail(c, 409, "TEMPLATE_EXISTS", "模板名称已存在")
+		default:
+			fail(c, 500, "UPDATE_FAILED", "更新蜜罐模板失败")
+		}
 		return
 	}
-	var req struct {
-		Name string `json:"name"`
-		YAML string `json:"yaml"`
+	for _, nodeID := range nodeIDs {
+		_ = a.agents.SendPotApply(nodeID)
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
-	if c.ShouldBindJSON(&req) != nil {
-		fail(c, 400, "INVALID_TEMPLATE", "模板请求格式无效")
-		return
-	}
-	req.Name = strings.TrimSpace(req.Name)
-	if req.Name == "" || len(req.Name) > 128 || validateTemplate(req.YAML) != nil {
-		fail(c, 400, "INVALID_TEMPLATE", "模板格式无效")
-		return
-	}
-	if err := a.db.Model(&item).Updates(map[string]any{"name": req.Name, "yaml": req.YAML, "version": item.Version + 1}).Error; err != nil {
-		fail(c, 409, "TEMPLATE_EXISTS", "模板名称已存在")
-		return
-	}
-	a.db.First(&item, "id = ?", item.ID)
-	a.reloadTemplatePots(item.ID)
 	ok(c, item)
 }
 
 func (a *API) deletePotTemplate(c *gin.Context) {
-	var count int64
-	a.db.Model(&store.PotInstance{}).Where("template_id = ?", c.Param("id")).Count(&count)
-	if count > 0 {
+	id := c.Param("id")
+	err := a.db.Transaction(func(tx *gorm.DB) error {
+		if err := lockPotTemplate(tx, id); err != nil {
+			return err
+		}
+		var count int64
+		if err := tx.Model(&store.PotInstance{}).Where("template_id = ?", id).Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return errTemplateInUse
+		}
+		return tx.Delete(&store.PotTemplate{}, "id = ?", id).Error
+	})
+	switch {
+	case errors.Is(err, errTemplateInUse):
 		fail(c, http.StatusConflict, "TEMPLATE_IN_USE", "模板仍被蜜罐实例引用，请先删除相关实例")
-		return
-	}
-	result := a.db.Delete(&store.PotTemplate{}, "id = ?", c.Param("id"))
-	if result.RowsAffected == 0 {
+	case errors.Is(err, gorm.ErrRecordNotFound):
 		fail(c, 404, "TEMPLATE_NOT_FOUND", "模板不存在")
-		return
-	}
-	okEmpty(c)
-}
-
-func (a *API) reloadTemplatePots(templateID string) {
-	a.db.Model(&store.PotInstance{}).Where("template_id = ?", templateID).Update("actual_status", "pending")
-	var nodeIDs []string
-	a.db.Model(&store.PotInstance{}).Where("template_id = ?", templateID).Distinct().Pluck("node_id", &nodeIDs)
-	for _, nodeID := range nodeIDs {
-		_ = a.agents.SendPotApply(nodeID)
+	case err != nil:
+		fail(c, 500, "DELETE_FAILED", "删除蜜罐模板失败")
+	default:
+		okEmpty(c)
 	}
 }
 
@@ -127,14 +166,16 @@ func normalizeDecoyConfig(kind string, raw json.RawMessage) (datatypes.JSON, err
 
 func (a *API) listDecoys(c *gin.Context) {
 	p, s := page(c)
-	q := a.db.Model(&store.Decoy{})
+	q := a.db.WithContext(c.Request.Context()).Model(&store.Decoy{})
 	if nodeID := c.Query("node_id"); nodeID != "" {
 		q = q.Where("node_id = ?", nodeID)
 	}
-	var total int64
-	q.Count(&total)
 	var items []store.Decoy
-	q.Preload("Node").Order("created_at DESC").Offset((p - 1) * s).Limit(s).Find(&items)
+	total, err := loadAssetPage(q.Preload("Node"), &items, p, s)
+	if err != nil {
+		fail(c, 503, "ASSET_UNAVAILABLE", "蜜饵列表暂不可用")
+		return
+	}
 	ok(c, pageResult(items, total, p, s))
 }
 func (a *API) createDecoy(c *gin.Context) {

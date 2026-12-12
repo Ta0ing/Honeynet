@@ -37,16 +37,20 @@ import (
 )
 
 type Client struct {
-	cfg          *config.Config
-	version      string
-	clientMu     sync.RWMutex
-	http         *http.Client
-	tls          *tls.Config
-	queue        *queue.Queue
-	runtime      *agentruntime.Runtime
-	decoys       *decoy.Manager
-	sense        *sense.Manager
-	updater      *agentupdate.Manager
+	cfg      *config.Config
+	version  string
+	clientMu sync.RWMutex
+	http     *http.Client
+	tls      *tls.Config
+	queue    *queue.Queue
+	upload   uploadController
+	runtime  *agentruntime.Runtime
+	potMu    sync.Mutex
+	decoys   *decoy.Manager
+	sense    *sense.Manager
+	updater  *agentupdate.Manager
+	// Owned by the serial control reader. Heartbeat senders see a per-session copy.
+	pendingCheck *versionCheck
 	rulesMu      sync.RWMutex
 	matcher      *detection.Matcher
 	ruleRevision int64
@@ -67,8 +71,15 @@ type wsEnvelope struct {
 	Payload json.RawMessage `json:"payload"`
 }
 type wsSession struct {
-	conn *websocket.Conn
-	mu   sync.Mutex
+	readiness       upgradeReadiness
+	heartbeatID     string
+	heartbeatReport *agentupdate.Report
+	heartbeatNow    chan struct{}
+	conn            *websocket.Conn
+	mu              sync.Mutex
+	// Bound to this connection, protected by Client.potMu.
+	potRevision int64
+	potRefID    string
 }
 
 const (
@@ -77,15 +88,17 @@ const (
 )
 
 func New(cfg *config.Config, version string) (*Client, error) {
-	q, err := queue.Open(filepath.Join(cfg.StateDir, "pending-events.json"))
-	if err != nil {
-		return nil, err
-	}
-	client := &Client{cfg: cfg, version: version, queue: q, serverSilenceTimeout: agentServerSilence}
+	client := &Client{cfg: cfg, version: version, serverSilenceTimeout: agentServerSilence}
 	client.updater = &agentupdate.Manager{StateDir: cfg.StateDir, CurrentVersion: version, PublicKey: cfg.UpdatePublicKey, DownloadBaseURL: cfg.AgentURL, ServiceName: "HoneynetAgent"}
 	if err := client.updater.CheckStartup(); err != nil {
 		return nil, err
 	}
+	q, err := queue.Open(filepath.Join(cfg.StateDir, "pending-events.json"))
+	if err != nil {
+		_ = client.updater.ObserveHealth(agentupdate.Health{}, time.Time{}, fmt.Errorf("open local event queue: %w", err))
+		return nil, err
+	}
+	client.queue = q
 	if cfg.HasCertificate() {
 		if err := client.configureMTLS(); err != nil {
 			return nil, fmt.Errorf("load node certificate: %w", err)
@@ -199,6 +212,8 @@ func (c *Client) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case err := <-healthErrors:
+			return err
 		case <-time.After(delay + jitter):
 		}
 		if delay < time.Minute {
@@ -495,7 +510,8 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	established := true
-	session := &wsSession{conn: conn}
+	session := &wsSession{conn: conn, heartbeatNow: make(chan struct{}, 1)}
+	session.resumeCheck(c.pendingCheck)
 	defer conn.Close()
 	silenceTimeout := c.serverSilenceTimeout
 	if silenceTimeout <= 0 {
@@ -537,12 +553,23 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 			return established, err
 		}
 		switch envelope.Type {
+		case "heartbeat.ack":
+			if c.acceptHeartbeat(session, envelope.Payload) {
+				c.observeUpgrade(session)
+			}
 		case "hello.ack":
 			var hello struct {
+				NodeID          string `json:"node_id"`
 				UpdatePublicKey string `json:"update_public_key"`
 				UpdateKeyID     string `json:"update_key_id"`
 			}
-			if json.Unmarshal(envelope.Payload, &hello) == nil && hello.UpdatePublicKey != "" && (hello.UpdatePublicKey != c.cfg.UpdatePublicKey || hello.UpdateKeyID != c.cfg.UpdateKeyID) {
+			if json.Unmarshal(envelope.Payload, &hello) != nil || hello.NodeID != c.cfg.NodeID {
+				return established, errors.New("invalid control handshake acknowledgement")
+			}
+			session.readiness.mu.Lock()
+			session.readiness.connected = true
+			session.readiness.mu.Unlock()
+			if hello.UpdatePublicKey != "" && (hello.UpdatePublicKey != c.cfg.UpdatePublicKey || hello.UpdateKeyID != c.cfg.UpdateKeyID) {
 				c.cfg.UpdatePublicKey = hello.UpdatePublicKey
 				c.cfg.UpdateKeyID = hello.UpdateKeyID
 				c.updater.PublicKey = hello.UpdatePublicKey
@@ -550,31 +577,27 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 					log.Printf("save Agent update trust: %v", err)
 				}
 			}
-			if err := c.updater.ConfirmHealthy(); err != nil {
-				log.Printf("confirm Agent update health: %v", err)
-			}
 			if state := c.updater.Status(); state != nil && (state.Status == "rolled_back" || state.Status == "rollback_failed") {
 				errorText := state.LastError
 				if errorText == "" {
 					errorText = "Agent reverted to the previous version"
 				}
-				if err := session.write("result", map[string]any{"operation": "upgrade", "task_id": state.TaskID, "rollout_id": state.RolloutID, "status": state.Status, "success": false, "error": errorText}); err != nil {
+				if err := session.write("result", map[string]any{"operation": "upgrade", "task_id": state.TaskID, "rollout_id": state.RolloutID, "attempt": state.Attempt, "version": c.version, "status": state.Status, "success": false, "error": errorText}); err != nil {
+					return established, err
+				}
+			}
+		case protocol.ObservationCommand:
+			if uuid.Validate(envelope.ID) == nil {
+				if err := session.write(protocol.ObservationReply, c.observation(session, envelope.ID)); err != nil {
 					return established, err
 				}
 			}
 		case "cmd.pot.apply":
-			var payload struct {
-				Pots []protocol.PotTarget `json:"pots"`
+			if err := c.applyPotCommand(ctx, session, envelope); err != nil {
+				return established, err
 			}
-			if json.Unmarshal(envelope.Payload, &payload) != nil {
-				continue
-			}
-			for _, result := range c.runtime.Apply(ctx, payload.Pots) {
-				value := map[string]any{"ref_id": envelope.ID, "pot_id": result.PotID, "status": result.Status, "success": result.Success, "error": result.Error}
-				if err := session.write("result", value); err != nil {
-					return established, err
-				}
-			}
+			// Publish initial readiness and changes without waiting a full interval.
+			session.requestHeartbeat()
 		case "cmd.decoy.apply":
 			var payload struct {
 				Decoys []protocol.DecoyTarget `json:"decoys"`
@@ -615,43 +638,36 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 				return established, writeErr
 			}
 		case "cmd.rules.apply":
-			var payload struct {
-				Revision int64            `json:"revision"`
-				Rules    []detection.Rule `json:"rules"`
+			if err := c.applyRules(session, envelope); err != nil {
+				return established, err
 			}
-			if err := json.Unmarshal(envelope.Payload, &payload); err != nil {
-				continue
-			}
-			matcher, err := detection.Compile(payload.Rules)
-			if err == nil {
-				c.rulesMu.Lock()
-				c.matcher = matcher
-				c.ruleRevision = payload.Revision
-				c.rulesMu.Unlock()
-			}
-			result := map[string]any{"ref_id": envelope.ID, "operation": "rules", "success": err == nil, "revision": payload.Revision, "rule_count": len(payload.Rules)}
-			if err != nil {
-				result["error"] = err.Error()
-			}
-			if writeErr := session.write("result", result); writeErr != nil {
-				return established, writeErr
+			// Initial synchronization already sends a heartbeat after the pot
+			// snapshot. Later rule changes need their own fresh observation.
+			c.potMu.Lock()
+			haveSnapshot := session.potRefID != ""
+			c.potMu.Unlock()
+			if haveSnapshot {
+				session.requestHeartbeat()
 			}
 		case "cmd.agent.upgrade":
 			var command agentupdate.Command
 			if err := json.Unmarshal(envelope.Payload, &command); err != nil {
 				continue
 			}
-			err := c.updater.Install(ctx, c.httpClient(), command)
-			success := errors.Is(err, agentupdate.ErrRestartRequired)
-			result := map[string]any{"operation": "upgrade", "task_id": command.TaskID, "rollout_id": command.RolloutID, "success": success}
+			err := c.beginUpgrade(ctx, session, command)
+			restart := errors.Is(err, agentupdate.ErrRestartRequired)
+			success := err == nil || restart
+			result := map[string]any{"operation": "upgrade", "task_id": command.TaskID, "rollout_id": command.RolloutID, "attempt": command.Attempt, "version": c.version, "success": success}
 			if err != nil && !success {
 				result["error"] = err.Error()
 			}
-			if writeErr := session.write("result", result); writeErr != nil {
-				return established, writeErr
-			}
-			if success {
+			writeErr := session.write("result", result)
+			if restart {
+				// The executable has already changed, even if the result was lost.
 				return established, agentupdate.ErrRestartRequired
+			}
+			if writeErr != nil {
+				return established, writeErr
 			}
 		case "cmd.revoke":
 			return established, errors.New("node credential revoked")
@@ -659,36 +675,89 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 	}
 }
 
+// Explicit observations use a separate frame so they cannot consume or
+// replace the normal heartbeat ACK that advances an upgrade.
+func (c *Client) observation(s *wsSession, ref string) map[string]any {
+	pending, delivery := c.deliveryStatus()
+	ruleRevision, ruleCount := c.detectionRuleStatus()
+	c.potMu.Lock()
+	defer c.potMu.Unlock()
+	healthy, _ := c.readinessReport(s, false)
+	return map[string]any{
+		"observation_ref": ref, "healthy": healthy, "queued_events": pending, "delivery": delivery,
+		"pot_revision": s.potRevision, "pot_ref_id": s.potRefID, "pots": c.runtime.Statuses(),
+		"rule_revision": ruleRevision, "rule_count": ruleCount,
+	}
+}
+
+func (s *wsSession) requestHeartbeat() {
+	select {
+	case s.heartbeatNow <- struct{}{}:
+	default:
+	}
+}
+
 func (c *Client) heartbeats(done <-chan struct{}, session *wsSession, errs chan<- error) {
 	ticker := time.NewTicker(agentHeartbeatInterval)
 	defer ticker.Stop()
-	send := func() error {
+	// Coalesce short bursts locally. Neither new events nor individual ACKs
+	// should turn into a stream of control messages during an outage.
+	changes := time.NewTicker(2 * time.Second)
+	defer changes.Stop()
+	var previous protocol.DeliveryStatus
+	send := func(changesOnly bool) error {
+		pending, delivery := c.deliveryStatus()
+		if changesOnly && !deliveryChanged(previous, delivery) {
+			return nil
+		}
+		previous = delivery
 		addresses := localIPs()
 		ruleRevision, ruleCount := c.detectionRuleStatus()
-		return session.write("heartbeat", map[string]any{"version": c.version, "ip": firstLocalIP(addresses), "ips": addresses, "os": runtime.GOOS, "arch": runtime.GOARCH, "capabilities": agentCapabilities(c.cfg.TemplateRoot), "healthy": true, "pots": c.runtime.Statuses(), "decoys": c.decoys.Statuses(), "sense": c.sense.Status(), "queued_events": c.queue.Len(), "rule_revision": ruleRevision, "rule_count": ruleCount, "upgrade": c.updater.Status()})
+		c.potMu.Lock()
+		healthy, upgrade := c.checkReadiness(session)
+		revision, ref, statuses := session.potRevision, session.potRefID, c.runtime.Statuses()
+		c.potMu.Unlock()
+		return session.writeMessage("heartbeat", map[string]any{
+			"version": c.version, "ip": firstLocalIP(addresses), "ips": addresses,
+			"os": runtime.GOOS, "arch": runtime.GOARCH, "capabilities": agentCapabilities(c.cfg.TemplateRoot),
+			"healthy": healthy, "upgrade": upgrade, "queued_events": pending, "delivery": delivery,
+			"pot_revision": revision, "pot_ref_id": ref, "pots": statuses,
+			"decoys": c.decoys.Statuses(), "sense": c.sense.Status(),
+			"rule_revision": ruleRevision, "rule_count": ruleCount,
+		}, upgrade)
 	}
-	if err := send(); err != nil {
-		_ = session.conn.Close()
-		select {
-		case errs <- err:
-		default:
+	for changesOnly := false; ; {
+		if err := send(changesOnly); err != nil {
+			_ = session.conn.Close()
+			select {
+			case errs <- err:
+			default:
+			}
+			return
 		}
-		return
-	}
-	for {
+		changesOnly = false
 		select {
 		case <-done:
 			return
+		case <-session.heartbeatNow:
 		case <-ticker.C:
-			if err := send(); err != nil {
-				_ = session.conn.Close()
-				select {
-				case errs <- err:
-				default:
-				}
-				return
-			}
+		case <-changes.C:
+			changesOnly = true
 		}
+	}
+}
+
+func deliveryChanged(before, after protocol.DeliveryStatus) bool {
+	return before.High != after.High || before.WriteFailed != after.WriteFailed ||
+		(before.Failures >= protocol.UploadFailureThreshold) != (after.Failures >= protocol.UploadFailureThreshold) ||
+		before.QueuedBytes > 0 && after.QueuedBytes == 0
+}
+
+func (c *Client) deliveryStatus() (int, protocol.DeliveryStatus) {
+	queue, upload := c.queue.Stats(), c.upload.snapshot()
+	return queue.Pending, protocol.DeliveryStatus{
+		QueuedBytes: queue.Bytes, High: queue.High, Rejected: queue.Rejected, WriteFailed: queue.WriteFailed,
+		Rate: upload.Rate, AckMS: upload.AckMS, Failures: upload.Failures, RetryAfterMS: upload.RetryAfterMS,
 	}
 }
 
@@ -703,17 +772,21 @@ func agentCapabilities(templateRoots ...string) []string {
 	if len(templateRoots) > 0 {
 		codes = pots.SupportedCodesAt(templateRoots[0])
 	}
-	capabilities := make([]string, 0, len(codes)+5)
+	capabilities := make([]string, 0, len(codes)+8)
 	for _, code := range codes {
 		capabilities = append(capabilities, "pot."+code)
 	}
-	capabilities = append(capabilities, "decoy.file", "decoy.credential", "decoy.network.passive", "network.ipv6")
+	capabilities = append(capabilities, "decoy.file", "decoy.credential", "decoy.network.passive", "network.ipv6", protocol.AIDefenseCapability, protocol.PotReceiptCapability, protocol.ObservationCapability)
 	if runtime.GOOS == "linux" {
 		capabilities = append(capabilities, "sense.passive")
 	}
 	return capabilities
 }
 func (s *wsSession) write(messageType string, payload any) error {
+	return s.writeMessage(messageType, payload, nil)
+}
+
+func (s *wsSession) writeMessage(messageType string, payload any, report *agentupdate.Report) error {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -721,6 +794,9 @@ func (s *wsSession) write(messageType string, payload any) error {
 	envelope := wsEnvelope{ID: uuid.NewString(), Type: messageType, TS: time.Now().Unix(), Payload: data}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if messageType == "heartbeat" {
+		s.heartbeatID, s.heartbeatReport = envelope.ID, report
+	}
 	_ = s.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	return s.conn.WriteJSON(envelope)
 }

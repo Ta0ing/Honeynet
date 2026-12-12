@@ -216,8 +216,10 @@ type EventFilter struct {
 	Service       string
 	EventType     string
 	EventClass    string
+	RiskLevel     string
 	SourceIP      string
 	ExactSourceIP string
+	ExactTargetIP string
 	From          time.Time
 	To            time.Time
 	Cursor        *Cursor
@@ -244,10 +246,14 @@ type DayCount struct {
 }
 
 type AttackerCount struct {
-	SourceIP string    `json:"src_ip"`
-	Geo      string    `json:"geo"`
-	Count    uint64    `json:"count"`
-	LastSeen time.Time `json:"last_seen"`
+	SourceIP     string    `json:"src_ip"`
+	Geo          string    `json:"geo"`
+	Count        uint64    `json:"count"`
+	FirstSeen    time.Time `json:"first_seen"`
+	LastSeen     time.Time `json:"last_seen"`
+	NodeCount    uint64    `json:"node_count"`
+	ServiceCount uint64    `json:"service_count"`
+	PotCount     uint64    `json:"pot_count"`
 }
 
 type DashboardStats struct {
@@ -327,7 +333,7 @@ type Query interface {
 	List(context.Context, EventFilter) (EventPage, error)
 	Dashboard(context.Context, time.Time, time.Time) (DashboardStats, error)
 	Trends(context.Context, time.Time, time.Time) ([]DayCount, error)
-	TopAttackers(context.Context, time.Time, time.Time, int) ([]AttackerCount, error)
+	TopAttackers(context.Context, time.Time, time.Time, string) ([]AttackerCount, error)
 	CountByNodes(context.Context, []string) (map[string]uint64, error)
 	ListCredentials(context.Context, CredentialFilter) (CredentialPage, error)
 	AttackerEvidence(context.Context, string, time.Time, time.Time, int) (AttackerEvidence, error)

@@ -1,0 +1,82 @@
+.event-insights {
+  --ei-service: #557fd0;
+  --ei-behavior: #289b99;
+  --ei-unrated: #d6dde7;
+  --ei-link: #165dff;
+  container-type: inline-size;
+  box-shadow: none;
+}
+:root[data-theme="dark"] .event-insights {
+  --ei-service: #80a5eb;
+  --ei-behavior: #42c1bb;
+  --ei-unrated: #43566e;
+  --ei-critical: #f290ad;
+  --ei-link: #8db3ff;
+}
+.event-insights .arco-card-body { padding: 20px; }
+.event-insights .ei-loading { display: grid; min-height: 190px; place-items: center; color: var(--text-2); }
+.event-insights a { color: inherit; text-decoration: none; border-radius: 4px; }
+.event-insights a:hover, .event-insights a:focus-visible { color: var(--ei-link); background: var(--panel-muted); }
+.event-insights a:focus-visible { outline: 2px solid var(--ei-link); outline-offset: 2px; }
+.event-insights .ei-all { display: inline-flex; align-items: center; gap: 6px; color: var(--ei-link); font-size: 13px; }
+.event-insights .ei-columns { display: grid; grid-template-columns: 1fr 1fr 1.12fr; color: var(--text-1); font-size: 13px; font-variant-numeric: tabular-nums; }
+.event-insights section { min-width: 0; }
+.event-insights section + section { padding-left: 24px; border-left: 1px solid var(--border-soft); }
+.event-insights h3, .event-insights .ei-switch { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; font-size: 14px; line-height: 28px; font-weight: 600; }
+.event-insights h3 small, .event-insights .ei-switch small, .event-insights .ei-label small { color: var(--text-2); font-size: 12px; font-weight: 400; }
+.event-insights .ei-switch { gap: clamp(8px, 1.3cqw, 16px); }
+.event-insights .ei-switch button { cursor: pointer; padding: 0; color: var(--text-2); font-weight: 400; background: transparent; border: 0; white-space: nowrap; }
+.event-insights .ei-switch button[aria-pressed="true"] { color: var(--text-1); font-weight: 600; box-shadow: inset 0 -2px var(--ei-service); }
+.event-insights .ei-switch button:hover, .event-insights .ei-switch button:focus-visible { color: var(--ei-link); }
+.event-insights .ei-switch button:focus-visible { outline: 2px solid var(--ei-link); outline-offset: 2px; }
+.event-insights .ei-switch small { margin-left: auto; white-space: nowrap; }
+.event-insights strong { font-weight: 600; }
+.event-insights .ei-ranking { padding-right: 24px; }
+.event-insights .ei-ranking p { color: var(--text-2); }
+.event-insights .ei-ranking a { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 5px 9px; padding: 6px 4px; line-height: 18px; }
+.event-insights .ei-rank { grid-row: span 2; font-size: 12px; color: var(--text-2); }
+.event-insights .ei-label { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.event-insights .ei-label small { max-width: 52%; overflow-wrap: anywhere; flex-shrink: 0; }
+.event-insights .ei-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.event-insights .ei-dst_ip .ei-name { white-space: normal; text-wrap: balance; overflow-wrap: anywhere; }
+.event-insights .ei-track { display: block; height: 4px; grid-column: 2 / -1; border-radius: 2px; background: var(--border-soft); }
+.event-insights .ei-track i { display: block; height: 100%; background: var(--ei-service); border-radius: inherit; }
+.event-insights .ei-event_type .ei-track i { background: var(--ei-behavior); }
+.event-insights .ei-risk-body { display: flex; gap: 18px; align-items: center; min-height: 195px; }
+.event-insights .ei-ring { position: relative; flex: 0 1 132px; min-width: 100px; aspect-ratio: 1; display: grid; place-items: center; }
+.event-insights .ei-ring svg { position: absolute; inset: 0; width: 100%; }
+.event-insights .ei-ring circle:hover { opacity: .78; }
+.event-insights .ei-ring > a { position: relative; width: 72%; height: 72%; border-radius: 50%; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 3px; color: var(--text-2); font-size: 12px; }
+.event-insights .ei-ring strong { font-size: clamp(13px, 1.4cqw, 17px); color: var(--text-1); }
+.event-insights .ei-legend { flex: 1 0 auto; }
+.event-insights .ei-legend > * { display: grid; grid-template-columns: 8px 1fr auto 46px; gap: 6px; align-items: center; min-height: 32px; padding: 0 3px; }
+.event-insights .ei-legend > span { color: var(--text-2); }
+.event-insights .ei-legend i { width: 8px; height: 8px; border-radius: 50%; }
+.event-insights .ei-legend small { text-align: right; color: var(--text-2); font-size: 12px; }
+.event-insights footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin-top: 14px; font-size: 12px; line-height: 1.6; color: var(--text-2); }
+@container (max-width: 980px) {
+  .event-insights .ei-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .event-insights .ei-event_type { padding-right: 0; }
+  .event-insights .ei-risks { grid-column: 1 / -1; margin-top: 14px; padding: 14px 0 0; border: 0; border-top: 1px solid var(--border-soft); }
+  .event-insights .ei-risk-body { gap: 28px; min-height: 0; }
+  .event-insights .ei-ring { flex-basis: 114px; }
+  .event-insights .ei-legend { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 22px; }
+  .event-insights .ei-legend > * { min-height: 38px; }
+}
+@container (max-width: 560px) {
+  .event-insights .arco-card-body { padding: 14px; }
+  .event-insights .ei-columns { grid-template-columns: minmax(0, 1fr); }
+  .event-insights .ei-ranking { padding-right: 0; }
+  .event-insights .ei-ranking a { min-height: 42px; }
+  .event-insights .ei-switch { gap: 14px; }
+  .event-insights .ei-switch button { min-height: 36px; }
+  .event-insights section + section { margin-top: 12px; padding: 14px 0 0; border: 0; border-top: 1px solid var(--border-soft); }
+  .event-insights .ei-risk-body { gap: 14px; }
+  .event-insights .ei-legend { display: block; }
+  .event-insights .ei-legend > * { min-height: 36px; }
+}
+@container (max-width: 304px) {
+  .event-insights .ei-ring { display: none; }
+  .event-insights .arco-card-header { padding-inline: 12px; }
+  .event-insights .arco-card-header-title { font-size: 14px; }
+}

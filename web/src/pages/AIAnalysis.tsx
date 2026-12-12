@@ -4,6 +4,7 @@ import { IconCheckCircle, IconExperiment, IconRefresh, IconRobot, IconSettings, 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorMessage, formatTime } from '../api';
 import PageHeader from '../components/PageHeader';
+import PiBriefing from '../components/PiBriefing';
 import { useAuth } from '../store';
 
 const labels: Record<string, string> = { summary: '结论摘要', confidence: '置信度', attack_type: '攻击类型', severity: '风险级别', ttps: 'TTP', iocs: 'IOC', attacker_profile: '攻击者画像', recommended_actions: '处置建议', evidence_basis: '证据依据', content: '模型输出' };
@@ -130,7 +131,7 @@ export default function AIAnalysis() {
   const runTrace = objectOf(selectedRun?.trace);
 
   return <>
-    <PageHeader title="AI Agent" description="采用可审计 Harness 架构：目标、只读工具、证据轨迹、隐藏集评估、人工审批、发布与反馈回滚形成持续改进闭环" extra={<Space wrap>{role === 'admin' && <Button type="primary" icon={<IconSettings />} onClick={openConfig}>在线配置</Button>}<Button icon={<IconRefresh />} loading={analyses.isFetching || capabilities.isFetching || proposals.isFetching} onClick={() => { analyses.refetch(); capabilities.refetch(); runs.refetch(); proposals.refetch(); feedback.refetch(); }}>刷新</Button></Space>} />
+    <PageHeader title="AI Agent" description="采用可审计 Harness 架构：目标、只读工具、证据轨迹、隐藏集评估、人工审批、发布与反馈回滚形成持续改进闭环" extra={<Space wrap><PiBriefing onConfigure={openConfig} />{role === 'admin' && <Button type="primary" icon={<IconSettings />} onClick={openConfig}>在线配置</Button>}<Button icon={<IconRefresh />} loading={analyses.isFetching || capabilities.isFetching || proposals.isFetching} onClick={() => { analyses.refetch(); capabilities.refetch(); runs.refetch(); proposals.refetch(); feedback.refetch(); }}>刷新</Button></Space>} />
     {!status.data?.enabled && <Alert type="warning" content={role === 'admin' ? 'AI 模块当前未启用，可通过“在线配置”安全接入模型，保存后无需重启 Server。' : 'AI 模块当前未启用，请联系管理员完成模型配置。'} style={{ marginBottom: 14 }} />}
     {status.data?.enabled && !status.data?.configured && <Alert type="error" content="AI 模块已启用，但提供商配置不完整。" style={{ marginBottom: 14 }} />}
     <Card title="Harness Engineering 安全闭环" className="panel-card" extra={<Tag color="arcoblue">模型无线上写权限</Tag>}>

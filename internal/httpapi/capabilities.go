@@ -45,6 +45,10 @@ func validCapability(value string) bool {
 }
 
 func nodeSupportsService(node store.Node, serviceCode string) (known, supported bool) {
+	return nodeSupportsCapability(node, "pot."+strings.ToLower(strings.TrimSpace(serviceCode)))
+}
+
+func nodeSupportsCapability(node store.Node, wanted string) (known, supported bool) {
 	if len(node.Capabilities) == 0 {
 		return false, false
 	}
@@ -52,7 +56,6 @@ func nodeSupportsService(node store.Node, serviceCode string) (known, supported 
 	if json.Unmarshal(node.Capabilities, &values) != nil {
 		return false, false
 	}
-	wanted := "pot." + strings.ToLower(strings.TrimSpace(serviceCode))
 	for _, value := range values {
 		if value == wanted {
 			return true, true

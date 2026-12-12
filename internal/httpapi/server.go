@@ -25,11 +25,13 @@ import (
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/honeynet/honeynet/internal/agent/protocol"
 	"github.com/honeynet/honeynet/internal/agentupdate"
 	aimodule "github.com/honeynet/honeynet/internal/ai"
 	"github.com/honeynet/honeynet/internal/alerting"
 	"github.com/honeynet/honeynet/internal/analytics"
 	"github.com/honeynet/honeynet/internal/config"
+	"github.com/honeynet/honeynet/internal/consolecert"
 	"github.com/honeynet/honeynet/internal/decoyconfig"
 	"github.com/honeynet/honeynet/internal/detection"
 	"github.com/honeynet/honeynet/internal/geoip"
@@ -40,27 +42,30 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/logger"
 )
 
 type API struct {
-	cfg          config.Config
-	db           *gorm.DB
-	tokens       *TokenManager
-	hub          *Hub
-	agents       *AgentGateway
-	alerts       *alerting.Dispatcher
-	pki          *nodepki.Authority
-	updateSigner *agentupdate.Signer
-	upgrades     *UpgradeManager
-	geoIP        eventGeoResolver
-	threatIntel  *threatintel.Manager
-	detection    *detectionRuntime
-	ai           *aimodule.Runtime
-	aiSettings   *aimodule.SettingsStore
-	aiAgent      *aimodule.Agent
-	analytics    analytics.Store
-	analyticsCfg config.AnalyticsConfig
-	loginLimiter *loginAttemptLimiter
+	cfg           config.Config
+	db            *gorm.DB
+	tokens        *TokenManager
+	hub           *Hub
+	agents        *AgentGateway
+	alerts        *alerting.Dispatcher
+	pki           *nodepki.Authority
+	updateSigner  *agentupdate.Signer
+	upgrades      *UpgradeManager
+	geoIP         eventGeoResolver
+	threatIntel   *threatintel.Manager
+	detection     *detectionRuntime
+	ai            *aimodule.Runtime
+	piLocal       *aimodule.Runtime
+	aiSettings    *aimodule.SettingsStore
+	aiAgent       *aimodule.Agent
+	analytics     analytics.Store
+	analyticsCfg  config.AnalyticsConfig
+	loginLimiter  *loginAttemptLimiter
+	consoleStatus func() consolecert.Status
 }
 
 type eventGeoResolver interface {
@@ -85,10 +90,10 @@ func NewWithContext(ctx context.Context, cfg config.Config, db *gorm.DB) *gin.En
 }
 
 func NewRuntime(ctx context.Context, cfg config.Config, db *gorm.DB, authority *nodepki.Authority) Runtime {
-	return NewRuntimeWithAnalytics(ctx, cfg, db, authority, nil, config.DefaultAnalyticsConfig())
+	return NewRuntimeWithAnalytics(ctx, cfg, db, authority, nil, config.DefaultAnalyticsConfig(), nil)
 }
 
-func NewRuntimeWithAnalytics(ctx context.Context, cfg config.Config, db *gorm.DB, authority *nodepki.Authority, eventStore analytics.Store, analyticsCfg config.AnalyticsConfig) Runtime {
+func NewRuntimeWithAnalytics(ctx context.Context, cfg config.Config, db *gorm.DB, authority *nodepki.Authority, eventStore analytics.Store, analyticsCfg config.AnalyticsConfig, certificates *consolecert.Manager) Runtime {
 	dispatcher := alerting.NewDispatcher(db, cfg.PublicURL)
 	dispatcher.Start(ctx)
 	geoResolver, err := geoip.Open(cfg.IPIPDBPath, cfg.IPIPLanguage)
@@ -125,6 +130,12 @@ func NewRuntimeWithAnalytics(ctx context.Context, cfg config.Config, db *gorm.DB
 		eventGeoIP = geoResolver
 	}
 	api := &API{cfg: cfg, db: db, tokens: NewTokenManager(cfg.JWTSecret, cfg.JWTExpires).WithUserStore(db), hub: NewHub(), alerts: dispatcher, pki: authority, updateSigner: signer, geoIP: eventGeoIP, threatIntel: threatIntelManager, detection: &detectionRuntime{}, ai: aiRuntime, aiSettings: aiSettings, analytics: eventStore, analyticsCfg: analyticsCfg, loginLimiter: newLoginAttemptLimiter()}
+	if certificates != nil {
+		api.consoleStatus = certificates.Status
+	}
+	if api.piLocal, err = localBriefingProvider(cfg); err != nil {
+		log.Printf("local Pi model disabled: %v", err)
+	}
 	api.aiAgent, err = api.newAIAgent()
 	if err != nil {
 		panic(fmt.Sprintf("initialize AI Agent runtime: %v", err))
@@ -148,6 +159,7 @@ func NewRuntimeWithAnalytics(ctx context.Context, cfg config.Config, db *gorm.DB
 		log.Printf("IPIP geolocation enabled: %s (build %s, languages %s)", geoResolver.Path(), geoResolver.BuildTime().Format(time.RFC3339), strings.Join(geoResolver.Languages(), ","))
 		go api.backfillEventGeo(ctx)
 	}
+	go api.monitorFollowups(ctx)
 	return Runtime{Console: api.consoleRouter(), Agent: api.agentRouter()}
 }
 
@@ -182,8 +194,15 @@ func (api *API) consoleRouter() *gin.Engine {
 	authed.GET("/auth/profile", api.profile)
 	authed.POST("/auth/logout", api.logout)
 	authed.GET("/dashboard/summary", api.dashboardSummary)
+	authed.GET("/dashboard/insights", api.dashboardInsights)
+	authed.GET("/dashboard/recent-events", api.dashboardRecentEvents)
+	api.operationsRoutes(authed)
+	api.coverageScopeRoutes(authed)
+	api.incidentRoutes(authed)
+	api.assetMarkerRoutes(authed)
 	authed.GET("/dashboard/trends", api.dashboardTrends)
-	authed.GET("/dashboard/top-attackers", api.dashboardTopAttackers)
+	authed.GET("/dashboard/top-attackers", api.dashboardTopSources)
+	authed.GET("/intel/sources", api.sourceActivity)
 	authed.GET("/analytics/status", api.analyticsStatus)
 	authed.GET("/platform/settings", requireRoles("admin"), api.platformOEM)
 	authed.PUT("/platform/settings", requireRoles("admin"), limitRequestBody(32<<10), api.updatePlatformOEM)
@@ -224,6 +243,7 @@ func (api *API) consoleRouter() *gin.Engine {
 	authed.GET("/events/:id", api.getEvent)
 	authed.GET("/credential-resources", api.listCredentialResources)
 	authed.GET("/alerts", api.listAlerts)
+	authed.GET("/alerts/:id/context", api.alertContext)
 	authed.PUT("/alerts/:id/ack", requireRoles("admin", "operator"), api.ackAlert)
 	authed.GET("/alert-rules", api.listAlertRules)
 	authed.POST("/alert-rules", requireRoles("admin"), api.createAlertRule)
@@ -362,7 +382,11 @@ func (a *API) health(c *gin.Context) {
 		fail(c, 503, "ANALYTICS_UNAVAILABLE", "安全分析引擎连接或数据结构异常")
 		return
 	}
-	ok(c, gin.H{"status": "ok", "time": time.Now(), "version": a.cfg.Version, "ipv6_capable": true, "mysql": gin.H{"healthy": true, "role": "business"}, "analytics": analyticsStatus})
+	result := gin.H{"status": "ok", "time": time.Now(), "version": a.cfg.Version, "ipv6_capable": true, "mysql": gin.H{"healthy": true, "role": "business"}, "analytics": analyticsStatus}
+	if a.consoleStatus != nil {
+		result["public_tls"] = a.consoleStatus()
+	}
+	ok(c, result)
 }
 
 func (a *API) currentAnalyticsStatus(ctx context.Context) gin.H {
@@ -667,9 +691,25 @@ func (a *API) issueNodeToken(node *store.Node) (string, error) {
 	return token, nil
 }
 
+// A failed lookup must not turn a focused inspection into an empty inventory.
+func loadAssetPage[T any](q *gorm.DB, items *[]T, p, size int) (int64, error) {
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return 0, err
+	}
+	if int64(p-1) > total/int64(size) {
+		*items = []T{}
+		return total, nil
+	}
+	return total, q.Order("created_at DESC, id DESC").Offset((p - 1) * size).Limit(size).Find(items).Error
+}
+
 func (a *API) listNodes(c *gin.Context) {
 	p, s := page(c)
-	q := a.db.Model(&store.Node{})
+	q := a.db.WithContext(c.Request.Context()).Model(&store.Node{})
+	if id := c.Query("node_id"); id != "" {
+		q = q.Where("id = ?", id)
+	}
 	if status := c.Query("status"); status != "" {
 		q = q.Where("status = ?", status)
 	}
@@ -677,11 +717,24 @@ func (a *API) listNodes(c *gin.Context) {
 		like := store.LikePattern(keyword)
 		q = q.Where("name LIKE ? OR ip LIKE ?", like, like)
 	}
-	var total int64
-	q.Count(&total)
 	var items []store.Node
-	q.Preload("Sense").Order("created_at DESC").Offset((p - 1) * s).Limit(s).Find(&items)
-	ok(c, pageResult(items, total, p, s))
+	total, err := loadAssetPage(q.Preload("Sense"), &items, p, s)
+	if err != nil {
+		fail(c, 503, "ASSET_UNAVAILABLE", "节点列表暂不可用")
+		return
+	}
+	now := time.Now()
+	nodes := make([]nodeView, len(items))
+	for i, item := range items {
+		nodes[i] = a.agents.nodeView(item, now)
+	}
+	result := pageResult(nodes, total, p, s)
+	result["server_time"] = now
+	result["local_enrollment"] = a.cfg.LocalEnrollment()
+	if a.consoleStatus != nil {
+		result["public_tls"] = a.consoleStatus()
+	}
+	ok(c, result)
 }
 func (a *API) getNode(c *gin.Context) {
 	var item store.Node
@@ -698,7 +751,8 @@ func (a *API) getNode(c *gin.Context) {
 	} else {
 		a.db.Model(&store.AttackEvent{}).Where("node_id = ?", item.ID).Count(&eventCount)
 	}
-	ok(c, gin.H{"node": item, "pot_count": potCount, "event_count": eventCount})
+	now := time.Now()
+	ok(c, gin.H{"node": a.agents.nodeView(item, now), "server_time": now, "pot_count": potCount, "event_count": eventCount})
 }
 func (a *API) createNode(c *gin.Context) {
 	var req struct {
@@ -845,10 +899,14 @@ func (a *API) nodeInstall(c *gin.Context) {
 	}
 	ok(c, gin.H{"node": item, "registration_token": token, "agent_url": a.cfg.AgentPublicURL, "ca_sha256": a.pki.CAFingerprint(), "mtls": true, "install_commands": a.installCommands(item.ID, token), "expires_at": item.TokenExpiresAt})
 }
+func (a *API) needsConsoleCA() bool {
+	return a.cfg.TLSEnabled && !a.cfg.UsesExternalConsoleCertificate() && (a.consoleStatus == nil || !a.consoleStatus().Trusted)
+}
+
 func (a *API) installCommand(nodeID, token string) string {
 	arguments := fmt.Sprintf("--server %s --agent-url %s --ca-sha256 %s --node-id %s --token %s",
 		shellQuote(a.cfg.PublicURL), shellQuote(a.cfg.AgentPublicURL), shellQuote(a.pki.CAFingerprint()), shellQuote(nodeID), shellQuote(token))
-	if a.cfg.TLSEnabled && !a.cfg.UsesExternalConsoleCertificate() {
+	if a.needsConsoleCA() {
 		caBase64 := base64.StdEncoding.EncodeToString(a.pki.CACertificatePEM())
 		return fmt.Sprintf("umask 077; CA=$(mktemp /tmp/honeynet-console-ca.XXXXXX); INSTALLER=$(mktemp /tmp/honeynet-install.XXXXXX); cleanup(){ rm -f \"$CA\" \"$INSTALLER\"; }; trap cleanup EXIT HUP INT TERM; printf '%%s' %s | base64 -d >\"$CA\"; curl -fsSL --cacert \"$CA\" %s/download/install-agent.sh -o \"$INSTALLER\"; sudo sh \"$INSTALLER\" --console-ca \"$CA\" %s",
 			shellQuote(caBase64), shellQuote(a.cfg.PublicURL), arguments)
@@ -859,7 +917,7 @@ func (a *API) installCommand(nodeID, token string) string {
 func (a *API) installCommands(nodeID, token string) gin.H {
 	windowsCommand := fmt.Sprintf("$script=Join-Path $env:TEMP ('honeynet-install-'+[Guid]::NewGuid().ToString('N')+'.ps1'); try { Invoke-WebRequest -UseBasicParsing %s -OutFile $script; . $script; Install-HoneynetAgent -Server %s -AgentURL %s -CASHA256 %s -NodeID %s -Token %s } finally { Remove-Item -Force -ErrorAction SilentlyContinue $script }",
 		powerShellQuote(a.cfg.PublicURL+"/download/install-agent.ps1"), powerShellQuote(a.cfg.PublicURL), powerShellQuote(a.cfg.AgentPublicURL), powerShellQuote(a.pki.CAFingerprint()), powerShellQuote(nodeID), powerShellQuote(token))
-	if a.cfg.TLSEnabled && !a.cfg.UsesExternalConsoleCertificate() {
+	if a.needsConsoleCA() {
 		caBase64 := base64.StdEncoding.EncodeToString(a.pki.CACertificateDER())
 		windowsCommand = fmt.Sprintf("$caPath=Join-Path $env:TEMP ('honeynet-ca-'+[Guid]::NewGuid().ToString('N')+'.cer'); $script=Join-Path $env:TEMP ('honeynet-install-'+[Guid]::NewGuid().ToString('N')+'.ps1'); $imported=$false; try { [IO.File]::WriteAllBytes($caPath,[Convert]::FromBase64String(%s)); $ca=New-Object Security.Cryptography.X509Certificates.X509Certificate2($caPath); if (-not (Get-ChildItem Cert:\\CurrentUser\\Root | Where-Object Thumbprint -eq $ca.Thumbprint)) { Import-Certificate -FilePath $caPath -CertStoreLocation Cert:\\CurrentUser\\Root | Out-Null; $imported=$true }; Invoke-WebRequest -UseBasicParsing %s -OutFile $script; . $script; Install-HoneynetAgent -Server %s -AgentURL %s -CASHA256 %s -NodeID %s -Token %s } finally { if ($imported -and $ca) { Remove-Item -Force ('Cert:\\CurrentUser\\Root\\'+$ca.Thumbprint) }; Remove-Item -Force -ErrorAction SilentlyContinue $caPath,$script }",
 			powerShellQuote(caBase64), powerShellQuote(a.cfg.PublicURL+"/download/install-agent.ps1"), powerShellQuote(a.cfg.PublicURL), powerShellQuote(a.cfg.AgentPublicURL), powerShellQuote(a.pki.CAFingerprint()), powerShellQuote(nodeID), powerShellQuote(token))
@@ -869,6 +927,7 @@ func (a *API) installCommands(nodeID, token string) gin.H {
 		"windows":             windowsCommand,
 		"available":           true,
 		"console_tls_enabled": a.cfg.TLSEnabled,
+		"local_enrollment":    a.cfg.LocalEnrollment(),
 	}
 }
 
@@ -951,19 +1010,44 @@ func requireNodeServiceCapability(c *gin.Context, node store.Node, serviceCode s
 	return true
 }
 
+// Both the dashboard count and its drill-down must include a pending
+// revision even if the previous configuration reported the desired state.
+func (a *API) unsettledPots(q *gorm.DB) *gorm.DB {
+	return q.Where("desired_status <> actual_status OR actual_status IS NULL OR actual_status = '' OR node_id IN (?)",
+		a.db.Model(&store.Node{}).Select("id").Where("pot_sync_status <> ? OR pot_revision <> pot_applied_revision", "synced"))
+}
+
 func (a *API) listPots(c *gin.Context) {
 	p, s := page(c)
-	q := a.db.Model(&store.PotInstance{})
+	q := a.db.WithContext(c.Request.Context()).Model(&store.PotInstance{})
 	if id := c.Query("node_id"); id != "" {
 		q = q.Where("node_id = ?", id)
 	}
 	if status := c.Query("status"); status != "" {
 		q = q.Where("desired_status = ?", status)
 	}
-	var total int64
-	q.Count(&total)
+	switch status := c.Query("actual_status"); status {
+	case "running", "stopped", "pending", "error", "unsupported":
+		q = q.Where("actual_status = ?", status)
+	case "":
+	default:
+		fail(c, 400, "INVALID_ACTUAL_STATUS", "请选择有效的上报状态")
+		return
+	}
+	switch c.Query("unsettled") {
+	case "1":
+		q = a.unsettledPots(q)
+	case "", "0":
+	default:
+		fail(c, 400, "INVALID_UNSETTLED", "待核实筛选无效")
+		return
+	}
 	var items []store.PotInstance
-	q.Preload("Node").Preload("Service").Preload("Template").Order("created_at DESC").Offset((p - 1) * s).Limit(s).Find(&items)
+	total, err := loadAssetPage(q.Preload("Node").Preload("Service").Preload("Template"), &items, p, s)
+	if err != nil {
+		fail(c, 503, "ASSET_UNAVAILABLE", "蜜罐列表暂不可用")
+		return
+	}
 	ok(c, pageResult(items, total, p, s))
 }
 
@@ -1027,25 +1111,13 @@ func (a *API) createPot(c *gin.Context) {
 			fail(c, 400, "TEMPLATE_REQUIRED", "自定义 Web 蜜罐必须选择模板")
 			return
 		}
-		var template store.PotTemplate
-		if a.db.First(&template, "id = ?", req.TemplateID).Error != nil {
-			fail(c, 404, "TEMPLATE_NOT_FOUND", "模板不存在")
-			return
-		}
-		templateID = &template.ID
+		templateID = &req.TemplateID
 	} else if strings.TrimSpace(req.TemplateID) != "" {
 		fail(c, 400, "TEMPLATE_NOT_SUPPORTED", "只有自定义 Web 蜜罐可以绑定模板")
 		return
 	}
-	var exists int64
-	a.db.Model(&store.PotInstance{}).Where("node_id = ? AND port = ?", req.NodeID, req.Port).Count(&exists)
-	if exists > 0 {
-		fail(c, 409, "PORT_CONFLICT", "该节点端口已被其他蜜罐占用")
-		return
-	}
-	normalizedConfig, err := normalizePotConfig(req.Config)
-	if err != nil {
-		fail(c, 400, "INVALID_CONFIG", "蜜罐配置必须为有效对象，bind 只能填写 IPv4 或 IPv6 地址，且配置不能超过 32 KiB")
+	normalizedConfig, valid := a.checkedPotConfig(c, node, svc.Code, req.Config)
+	if !valid {
 		return
 	}
 	req.Config = normalizedConfig
@@ -1058,8 +1130,10 @@ func (a *API) createPot(c *gin.Context) {
 		return
 	}
 	item := store.PotInstance{Base: store.NewBase(), NodeID: req.NodeID, ServiceCode: req.ServiceCode, TemplateID: templateID, Name: req.Name, Port: req.Port, Config: datatypes.JSON(req.Config), DesiredStatus: desiredStatus, ActualStatus: "pending"}
-	if a.db.Create(&item).Error != nil {
-		fail(c, 500, "CREATE_FAILED", "创建蜜罐失败")
+	if err := a.changePot(&item, templateID, &req.Port, func(tx *gorm.DB) *gorm.DB {
+		return tx.Create(&item)
+	}); err != nil {
+		potChangeFailed(c, err, "CREATE_FAILED", "创建蜜罐失败")
 		return
 	}
 	a.db.Preload("Node").Preload("Service").Preload("Template").First(&item, "id = ?", item.ID)
@@ -1096,18 +1170,11 @@ func (a *API) updatePot(c *gin.Context) {
 			fail(c, 400, "INVALID_PORT", "蜜罐端口必须在 1-65535 范围内")
 			return
 		}
-		var count int64
-		a.db.Model(&store.PotInstance{}).Where("node_id = ? AND port = ? AND id <> ?", item.NodeID, *req.Port, item.ID).Count(&count)
-		if count > 0 {
-			fail(c, 409, "PORT_CONFLICT", "该节点端口已被其他蜜罐占用")
-			return
-		}
 		updates["port"] = *req.Port
 	}
 	if len(req.Config) > 0 {
-		normalizedConfig, err := normalizePotConfig(req.Config)
-		if err != nil {
-			fail(c, 400, "INVALID_CONFIG", "蜜罐配置必须为有效对象，bind 只能填写 IPv4 或 IPv6 地址，且配置不能超过 32 KiB")
+		normalizedConfig, valid := a.checkedPotConfig(c, store.Node{Base: store.Base{ID: item.NodeID}}, item.ServiceCode, req.Config)
+		if !valid {
 			return
 		}
 		updates["config"] = normalizedConfig
@@ -1122,17 +1189,16 @@ func (a *API) updatePot(c *gin.Context) {
 			fail(c, 400, "TEMPLATE_REQUIRED", "自定义 Web 蜜罐必须选择模板")
 			return
 		}
-		var template store.PotTemplate
-		if a.db.First(&template, "id = ?", templateID).Error != nil {
-			fail(c, 404, "TEMPLATE_NOT_FOUND", "模板不存在")
-			return
-		}
-		updates["template_id"] = template.ID
+		req.TemplateID = &templateID
+		updates["template_id"] = templateID
 	}
 	if len(updates) > 0 {
 		updates["actual_status"] = "pending"
-		if err := a.db.Model(&item).Updates(updates).Error; err != nil {
-			fail(c, 500, "UPDATE_FAILED", "更新蜜罐失败")
+		updates["last_error"] = ""
+		if err := a.changePot(&item, req.TemplateID, req.Port, func(tx *gorm.DB) *gorm.DB {
+			return tx.Model(&item).Updates(updates)
+		}); err != nil {
+			potChangeFailed(c, err, "UPDATE_FAILED", "更新蜜罐失败")
 			return
 		}
 		_ = a.agents.SendPotApply(item.NodeID)
@@ -1149,7 +1215,9 @@ func (a *API) deletePot(c *gin.Context) {
 		fail(c, 404, "POT_NOT_FOUND", "蜜罐不存在")
 		return
 	}
-	if a.db.Delete(&item).Error != nil {
+	if err := a.changePot(&item, nil, nil, func(tx *gorm.DB) *gorm.DB {
+		return tx.Delete(&item)
+	}); err != nil {
 		fail(c, 500, "DELETE_FAILED", "删除蜜罐失败")
 		return
 	}
@@ -1176,8 +1244,16 @@ func (a *API) potAction(status string) gin.HandlerFunc {
 			if !requireNodeServiceCapability(c, node, item.ServiceCode) {
 				return
 			}
+			if potProtocolTarget(item).Config["ai_defense"] == true && !a.requireAIDefense(c, node, item.ServiceCode) {
+				return
+			}
 		}
-		a.db.Model(&item).Updates(map[string]any{"desired_status": status, "actual_status": "pending"})
+		if err := a.changePot(&item, nil, nil, func(tx *gorm.DB) *gorm.DB {
+			return tx.Model(&item).Updates(map[string]any{"desired_status": status, "actual_status": "pending", "last_error": ""})
+		}); err != nil {
+			fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "保存蜜罐目标状态失败")
+			return
+		}
 		item.DesiredStatus = status
 		item.ActualStatus = "pending"
 		a.hub.Broadcast("pot.desired", item)
@@ -1187,6 +1263,7 @@ func (a *API) potAction(status string) gin.HandlerFunc {
 }
 
 func (a *API) listEvents(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
 	disclosure, permitted := a.eventDisclosureForRequest(c)
 	if !permitted {
 		fail(c, http.StatusForbidden, "SENSITIVE_EVENT_FORBIDDEN", "当前账号无权查看事件敏感原文")
@@ -1207,11 +1284,30 @@ func (a *API) listEvents(c *gin.Context) {
 		fail(c, 400, "INVALID_TIME_RANGE", "事件时间范围必须使用 RFC3339 格式，且开始时间不能晚于结束时间")
 		return
 	}
+	risk, valid := eventRiskFilter(c)
+	if !valid {
+		return
+	}
+	source, exactSource := c.Query("src_ip"), ""
+	switch c.Query("src_ip_match") {
+	case "exact":
+		if source == "" {
+			fail(c, 400, "INVALID_SOURCE", "精确查询需要来源地址")
+			return
+		}
+		source, exactSource = "", source
+	case "", "contains":
+	default:
+		fail(c, 400, "INVALID_SOURCE_MATCH", "来源地址匹配方式无效")
+		return
+	}
 	if a.analytics != nil {
 		result, err := a.analytics.List(c.Request.Context(), analytics.EventFilter{
 			NodeID: c.Query("node_id"), PotID: c.Query("pot_id"), Service: c.Query("service"),
+			RiskLevel: risk,
 			EventType: c.Query("event_type"), EventClass: c.Query("event_class"), DecoyID: c.Query("decoy_id"),
-			SourceIP: c.Query("src_ip"), From: from, To: to, Cursor: pagination.Cursor, CursorMode: pagination.CursorMode,
+			SourceIP: source, ExactSourceIP: exactSource, ExactTargetIP: c.Query("dst_ip"),
+			From: from, To: to, Cursor: pagination.Cursor, CursorMode: pagination.CursorMode,
 			SkipTotal: !pagination.IncludeTotal, Limit: s, Offset: (p - 1) * s,
 		})
 		if err != nil {
@@ -1248,7 +1344,8 @@ func (a *API) listEvents(c *gin.Context) {
 		}
 		return
 	}
-	q := a.db.Model(&store.AttackEvent{})
+	q := a.db.WithContext(c.Request.Context()).Model(&store.AttackEvent{})
+	q = filterEventRisk(q, risk)
 	if value := c.Query("node_id"); value != "" {
 		q = q.Where("node_id = ?", value)
 	}
@@ -1274,21 +1371,27 @@ func (a *API) listEvents(c *gin.Context) {
 	if value := c.Query("decoy_id"); value != "" {
 		q = q.Where("decoy_id = ?", value)
 	}
-	if value := c.Query("src_ip"); value != "" {
-		q = q.Where("src_ip LIKE ?", store.LikePattern(value))
+	if target := c.Query("dst_ip"); target != "" {
+		q = q.Where("dst_ip = ?", target)
 	}
+	if exactSource != "" {
+		q = q.Where("src_ip = ?", exactSource)
+	} else if source != "" {
+		q = q.Where("src_ip LIKE ?", store.LikePattern(source))
+	}
+	ts, bound := sqlClock(q, "ts")
 	if !from.IsZero() {
-		q = q.Where("ts >= ?", from)
+		q = q.Where(ts+" >= "+bound, from)
 	}
 	if !to.IsZero() {
-		q = q.Where("ts <= ?", to)
+		q = q.Where(ts+" <= "+bound, to)
 	}
 	if pagination.CursorMode {
 		if pagination.Cursor != nil {
-			q = q.Where("ts < ? OR (ts = ? AND event_id < ?)", pagination.Cursor.EventTime, pagination.Cursor.EventTime, pagination.Cursor.EventID)
+			q = q.Where(ts+" < "+bound+" OR ("+ts+" = "+bound+" AND event_id < ?)", pagination.Cursor.EventTime, pagination.Cursor.EventTime, pagination.Cursor.EventID)
 		}
 		var items []store.AttackEvent
-		if err := q.Order("ts DESC, event_id DESC").Limit(s + 1).Find(&items).Error; err != nil {
+		if err := q.Order(ts + " DESC, event_id DESC").Limit(s + 1).Find(&items).Error; err != nil {
 			fail(c, http.StatusServiceUnavailable, "EVENT_QUERY_FAILED", "安全事件查询暂不可用")
 			return
 		}
@@ -1331,7 +1434,7 @@ func (a *API) listEvents(c *gin.Context) {
 		queryLimit++
 	}
 	var items []store.AttackEvent
-	if err := q.Order("ts DESC, event_id DESC").Offset((p - 1) * s).Limit(queryLimit).Find(&items).Error; err != nil {
+	if err := q.Order(ts + " DESC, event_id DESC").Offset((p - 1) * s).Limit(queryLimit).Find(&items).Error; err != nil {
 		fail(c, http.StatusServiceUnavailable, "EVENT_QUERY_FAILED", "安全事件查询暂不可用")
 		return
 	}
@@ -1360,6 +1463,7 @@ func (a *API) listEvents(c *gin.Context) {
 	ok(c, response)
 }
 func (a *API) getEvent(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
 	disclosure, permitted := a.eventDisclosureForRequest(c)
 	if !permitted {
 		fail(c, http.StatusForbidden, "SENSITIVE_EVENT_FORBIDDEN", "当前账号无权查看事件敏感原文")
@@ -1377,8 +1481,12 @@ func (a *API) getEvent(c *gin.Context) {
 			return
 		}
 		item = analytics.ToAttackEvent(event)
-	} else if a.db.First(&item, "event_id = ?", c.Param("id")).Error != nil {
-		fail(c, 404, "EVENT_NOT_FOUND", "事件不存在")
+	} else if err := a.db.WithContext(c.Request.Context()).First(&item, "event_id = ?", c.Param("id")).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			fail(c, 404, "EVENT_NOT_FOUND", "事件不存在")
+		} else {
+			fail(c, 503, "EVENT_QUERY_FAILED", "安全事件查询暂不可用")
+		}
 		return
 	}
 	normalizeEventDetections(&item)
@@ -1397,57 +1505,122 @@ func (a *API) getEvent(c *gin.Context) {
 }
 func (a *API) listAlerts(c *gin.Context) {
 	p, s := page(c)
-	q := a.db.Model(&store.Alert{})
-	if value := c.Query("status"); value != "" {
-		q = q.Where("status = ?", value)
+	q := a.db.WithContext(c.Request.Context()).Model(&store.Alert{})
+	status, focus := c.Query("status"), c.Query("focus")
+	if status != "" {
+		q = q.Where("status = ?", status)
+	}
+	switch {
+	case focus == "":
+	case status == "new" && focus == "urgent":
+		q = q.Where(urgentAlertSQL)
+	case status == "new" && focus == "aging":
+		aging, cutoff := agingAlertSQL(q, time.Now().UTC())
+		q = q.Where(aging, cutoff)
+	default:
+		fail(c, http.StatusBadRequest, "INVALID_ALERT_FOCUS", "请选择待确认告警中的高危及紧急或已满一小时")
+		return
 	}
 	if value := c.Query("level"); value != "" {
 		q = q.Where("level = ?", value)
 	}
 	var total int64
-	q.Count(&total)
+	if err := q.Count(&total).Error; err != nil {
+		fail(c, http.StatusServiceUnavailable, "ALERT_QUERY_FAILED", "告警总数查询暂不可用")
+		return
+	}
 	var items []store.Alert
-	q.Order("created_at DESC").Offset((p - 1) * s).Limit(s).Find(&items)
+	if err := q.Order("created_at DESC, id DESC").Offset((p - 1) * s).Limit(s).Find(&items).Error; err != nil {
+		fail(c, http.StatusServiceUnavailable, "ALERT_QUERY_FAILED", "告警列表查询暂不可用")
+		return
+	}
 	ok(c, pageResult(items, total, p, s))
 }
 func (a *API) ackAlert(c *gin.Context) {
+	db := a.db.WithContext(c.Request.Context())
 	var item store.Alert
-	if a.db.First(&item, "id = ?", c.Param("id")).Error != nil {
-		fail(c, 404, "ALERT_NOT_FOUND", "告警不存在")
+	if err := db.First(&item, "id = ?", c.Param("id")).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			fail(c, http.StatusNotFound, "ALERT_NOT_FOUND", "告警不存在")
+		} else {
+			fail(c, http.StatusServiceUnavailable, "ALERT_QUERY_FAILED", "告警查询暂不可用")
+		}
 		return
 	}
-	now := time.Now()
-	user := currentUser(c)
-	a.db.Model(&item).Updates(map[string]any{"status": "acked", "acked_by": user.ID, "acked_at": now})
-	a.db.First(&item, "id = ?", item.ID)
-	ok(c, item)
+	if item.Status == "acked" {
+		ok(c, item)
+		return
+	}
+	// Preserve the original operator and timestamp on retries or concurrent acknowledgements.
+	if err := db.Model(&item).Where("status = ?", "new").Updates(map[string]any{
+		"status": "acked", "acked_by": currentUser(c).ID, "acked_at": time.Now(),
+	}).Error; err != nil {
+		fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "确认告警失败")
+		return
+	}
+	var saved store.Alert
+	if err := db.First(&saved, "id = ?", item.ID).Error; err != nil {
+		fail(c, http.StatusServiceUnavailable, "ALERT_QUERY_FAILED", "无法读取告警确认结果，请刷新核对")
+		return
+	}
+	if saved.Status != "acked" {
+		fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "告警确认未生效")
+		return
+	}
+	ok(c, saved)
 }
 
 func (a *API) dashboardSummary(c *gin.Context) {
-	var nodes, online, pots, running, events, newAlerts int64
-	a.db.Model(&store.Node{}).Count(&nodes)
-	a.db.Model(&store.Node{}).Where("status = ?", "online").Count(&online)
-	a.db.Model(&store.PotInstance{}).Count(&pots)
-	a.db.Model(&store.PotInstance{}).Where("actual_status = ?", "running").Count(&running)
-	since := time.Now().Add(-24 * time.Hour)
-	if a.analytics != nil {
-		if stats, err := a.analytics.Dashboard(c.Request.Context(), since, time.Now()); err == nil {
-			events = int64(stats.Events)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	values := gin.H{}
+	available := map[string]bool{}
+	set := func(key string, value any, err error) {
+		available[key] = err == nil
+		if err != nil {
+			values[key] = nil
+			return
 		}
-	} else {
-		a.db.Model(&store.AttackEvent{}).Where("ts >= ?", since).Count(&events)
+		values[key] = value
 	}
-	a.db.Model(&store.Alert{}).Where("status = ?", "new").Count(&newAlerts)
-	analyticsStatus := a.currentAnalyticsStatus(c.Request.Context())
-	ok(c, gin.H{"version": a.cfg.Version, "server_healthy": true, "ipv6_capable": true, "nodes": nodes, "online_nodes": online, "pots": pots, "running_pots": running, "events_24h": events, "new_alerts": newAlerts, "geoip_enabled": a.geoIP != nil, "analytics": analyticsStatus})
+	count := func(key string, query *gorm.DB) {
+		var value int64
+		err := query.WithContext(c.Request.Context()).Count(&value).Error
+		set(key, value, err)
+	}
+	count("nodes", a.db.Model(&store.Node{}))
+	count("online_nodes", a.db.Model(&store.Node{}).Where("status = ?", "online"))
+	count("pots", a.db.Model(&store.PotInstance{}))
+	count("running_pots", a.db.Model(&store.PotInstance{}).Where("actual_status = ?", "running"))
+	count("unsettled_pots", a.unsettledPots(a.db.Model(&store.PotInstance{})))
+	alerts, alertErr := readPendingAlerts(a.db.WithContext(c.Request.Context()), now)
+	set("new_alerts", alerts.Pending, alertErr)
+	set("urgent_alerts", alerts.Urgent, alertErr)
+	set("aging_alerts", alerts.Aging, alertErr)
+	since := now.Add(-24 * time.Hour)
+	if a.analytics != nil {
+		stats, err := a.analytics.Dashboard(c.Request.Context(), since, now)
+		set("events_24h", stats.Events, err)
+	} else {
+		count("events_24h", a.db.Model(&store.AttackEvent{}).Where(eventWindowSQL(a.db), since, now))
+	}
+	values["server_healthy"] = available["nodes"] && available["online_nodes"] && available["pots"] && available["running_pots"] && available["unsettled_pots"] && available["new_alerts"]
+	values["metrics_available"] = available
+	values["observed_at"] = now.UTC()
+	values["version"] = a.cfg.Version
+	values["ipv6_capable"] = true
+	values["geoip_enabled"] = a.geoIP != nil
+	values["analytics"] = a.currentAnalyticsStatus(c.Request.Context())
+	ok(c, values)
 }
 func (a *API) dashboardTrends(c *gin.Context) {
 	days, _ := strconv.Atoi(c.DefaultQuery("days", "7"))
 	if days < 1 || days > 30 {
 		days = 7
 	}
+	now := time.Now().UTC()
+	from := now.AddDate(0, 0, -days+1).Truncate(24 * time.Hour)
 	if a.analytics != nil {
-		rows, err := a.analytics.Trends(c.Request.Context(), time.Now().AddDate(0, 0, -days+1).Truncate(24*time.Hour), time.Now())
+		rows, err := a.analytics.Trends(c.Request.Context(), from, now)
 		if err != nil {
 			fail(c, 503, "ANALYTICS_UNAVAILABLE", "安全分析服务的趋势查询暂不可用")
 			return
@@ -1463,31 +1636,24 @@ func (a *API) dashboardTrends(c *gin.Context) {
 		Day   string `json:"day"`
 		Count int64  `json:"count"`
 	}
-	var rows []row
-	a.db.Model(&store.AttackEvent{}).Select("DATE(ts) AS day, COUNT(*) AS count").Where("ts >= ?", time.Now().AddDate(0, 0, -days+1).Truncate(24*time.Hour)).Group("DATE(ts)").Order("day").Scan(&rows)
-	ok(c, rows)
-}
-func (a *API) dashboardTopAttackers(c *gin.Context) {
-	if a.analytics != nil {
-		rows, err := a.analytics.TopAttackers(c.Request.Context(), time.Now().Add(-7*24*time.Hour), time.Now(), 10)
-		if err != nil {
-			fail(c, 503, "ANALYTICS_UNAVAILABLE", "安全分析服务的攻击来源查询暂不可用")
-			return
-		}
-		ok(c, rows)
+	rows := make([]row, 0)
+	// Bind UTC boundaries as time values so the SQL driver converts them to
+	// its configured location. DATE(ts) would instead group by the DSN's local day.
+	ts, bound := sqlClock(a.db, "ts")
+	bucket := "CASE "
+	var boundaries []any
+	for day := 0; day < days; day++ {
+		start := from.AddDate(0, 0, day)
+		bucket += "WHEN " + ts + " < " + bound + " THEN ? "
+		boundaries = append(boundaries, start.AddDate(0, 0, 1), start.Format("2006-01-02"))
+	}
+	bucket += "END AS day, COUNT(*) AS count"
+	if err := a.db.WithContext(c.Request.Context()).Model(&store.AttackEvent{}).Select(bucket, boundaries...).Where(eventWindowSQL(a.db), from, now).Group("day").Order("day").Scan(&rows).Error; err != nil {
+		fail(c, 503, "ANALYTICS_UNAVAILABLE", "安全分析服务的趋势查询暂不可用")
 		return
 	}
-	type row struct {
-		SrcIP    string    `json:"src_ip"`
-		Geo      string    `json:"geo"`
-		Count    int64     `json:"count"`
-		LastSeen time.Time `json:"last_seen"`
-	}
-	var rows []row
-	a.db.Model(&store.AttackEvent{}).Select("src_ip, MAX(geo) AS geo, COUNT(*) AS count, MAX(ts) AS last_seen").Where("ts >= ? AND src_ip <> ''", time.Now().Add(-7*24*time.Hour)).Group("src_ip").Order("count DESC").Limit(10).Scan(&rows)
 	ok(c, rows)
 }
-
 func (a *API) listAlertRules(c *gin.Context) {
 	var items []store.AlertRule
 	a.db.Order("created_at DESC").Find(&items)
@@ -1633,24 +1799,38 @@ func (a *API) createAlertChannel(c *gin.Context) {
 		fail(c, 400, "INVALID_ARGUMENT", "通道名称和类型不能为空")
 		return
 	}
+	req.Type = strings.TrimSpace(req.Type)
 	merged, err := alerting.MergeConfig(req.Type, nil, req.Config)
 	if err != nil {
 		fail(c, 400, "INVALID_CHANNEL_CONFIG", err.Error())
 		return
 	}
-	enabled := true
+	enabled := req.Type != alerting.SOAR
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
-	item := store.AlertChannel{Base: store.NewBase(), Name: strings.TrimSpace(req.Name), Type: strings.TrimSpace(req.Type), Enabled: enabled, Config: datatypes.JSON(merged)}
+	item := store.AlertChannel{Base: store.NewBase(), Name: strings.TrimSpace(req.Name), Type: req.Type, Enabled: enabled, Config: datatypes.JSON(merged)}
 	if err := alerting.ValidateChannel(item); err != nil {
 		fail(c, 400, "INVALID_CHANNEL_CONFIG", err.Error())
 		return
 	}
-	if a.db.Create(&item).Error != nil {
+	// Config contains secrets. Avoid logging INSERT/UPDATE parameters, even
+	// on slow or failed queries. GORM substitutes default:true for a false
+	// bool on insert, so persist the requested state before commit.
+	db := a.db.WithContext(c.Request.Context()).Session(&gorm.Session{Logger: logger.Discard})
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&item).Error; err != nil {
+			return err
+		}
+		if !enabled {
+			return tx.Model(&item).Update("enabled", false).Error
+		}
+		return nil
+	}); err != nil {
 		fail(c, 500, "CREATE_FAILED", "创建告警通道失败")
 		return
 	}
+	setAuditChange(c, "alert_channel", item.ID, nil, gin.H{"type": item.Type, "enabled": item.Enabled})
 	created(c, alertChannelView(item))
 }
 func (a *API) updateAlertChannel(c *gin.Context) {
@@ -1660,10 +1840,11 @@ func (a *API) updateAlertChannel(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Name    *string         `json:"name"`
-		Type    *string         `json:"type"`
-		Enabled *bool           `json:"enabled"`
-		Config  json.RawMessage `json:"config"`
+		Name      *string         `json:"name"`
+		Type      *string         `json:"type"`
+		Enabled   *bool           `json:"enabled"`
+		Config    json.RawMessage `json:"config"`
+		UpdatedAt *time.Time      `json:"updated_at"`
 	}
 	if c.ShouldBindJSON(&req) != nil {
 		fail(c, 400, "INVALID_ARGUMENT", "请求格式错误")
@@ -1683,6 +1864,10 @@ func (a *API) updateAlertChannel(c *gin.Context) {
 		fail(c, 400, "INVALID_ARGUMENT", "通道名称和类型不能为空")
 		return
 	}
+	if candidate.Type != item.Type && (candidate.Type == alerting.SOAR || item.Type == alerting.SOAR) {
+		fail(c, 400, "INVALID_CHANNEL_CONFIG", "SOAR 通道需要单独新建并明确绑定规则")
+		return
+	}
 	if len(req.Config) > 0 {
 		existing := json.RawMessage(item.Config)
 		if candidate.Type != item.Type {
@@ -1699,8 +1884,34 @@ func (a *API) updateAlertChannel(c *gin.Context) {
 		fail(c, 400, "INVALID_CHANNEL_CONFIG", err.Error())
 		return
 	}
-	a.db.Model(&item).Updates(map[string]any{"name": candidate.Name, "type": candidate.Type, "enabled": candidate.Enabled, "config": candidate.Config})
-	a.db.First(&item, "id = ?", item.ID)
+	db := a.db.WithContext(c.Request.Context()).Session(&gorm.Session{Logger: logger.Discard})
+	before := gin.H{"type": item.Type, "enabled": item.Enabled}
+	changes := map[string]any{"name": candidate.Name, "type": candidate.Type, "enabled": candidate.Enabled, "config": candidate.Config}
+	update := db.Model(&item)
+	if item.Type == alerting.SOAR {
+		// Fence both an old edit dialog and concurrent read/merge requests.
+		// MySQL stores milliseconds; advance even on same-tick writes.
+		if req.UpdatedAt != nil && !req.UpdatedAt.Equal(item.UpdatedAt) {
+			fail(c, 409, "CHANNEL_CHANGED", "通道已更新，请重新打开后编辑")
+			return
+		}
+		stamp := time.Now().UTC().Truncate(time.Millisecond)
+		if !stamp.After(item.UpdatedAt) {
+			stamp = item.UpdatedAt.Add(time.Millisecond)
+		}
+		changes["updated_at"] = stamp
+		update = update.Where("updated_at = ?", item.UpdatedAt)
+	}
+	result := update.Updates(changes)
+	if item.Type == alerting.SOAR && result.Error == nil && result.RowsAffected == 0 {
+		fail(c, 409, "CHANNEL_CHANGED", "通道已更新，请重新打开后编辑")
+		return
+	}
+	if result.Error != nil || db.First(&item, "id = ?", item.ID).Error != nil {
+		fail(c, 500, "UPDATE_FAILED", "更新告警通道失败")
+		return
+	}
+	setAuditChange(c, "alert_channel", item.ID, before, gin.H{"type": item.Type, "enabled": item.Enabled})
 	ok(c, alertChannelView(item))
 }
 func (a *API) deleteAlertChannel(c *gin.Context) {
@@ -1717,10 +1928,15 @@ func (a *API) testAlertChannel(c *gin.Context) {
 		fail(c, 404, "CHANNEL_NOT_FOUND", "通道不存在")
 		return
 	}
+	if item.Type == alerting.SOAR && !item.Enabled {
+		fail(c, 409, "CHANNEL_DISABLED", "请先启用 SOAR 通道再测试")
+		return
+	}
 	if err := a.alerts.Test(c.Request.Context(), item); err != nil {
 		fail(c, 502, "CHANNEL_TEST_FAILED", "告警投递失败："+err.Error())
 		return
 	}
+	setAuditChange(c, "alert_channel", item.ID, nil, gin.H{"type": item.Type, "test": true})
 	ok(c, gin.H{"success": true, "message": "测试告警已成功投递"})
 }
 func (a *API) listAlertDeliveries(c *gin.Context) {
@@ -1894,7 +2110,8 @@ func (a *API) updateUser(c *gin.Context) {
 	if revokeTokens {
 		updates["token_version"] = gorm.Expr("token_version + 1")
 	}
-	if err := a.db.Model(&item).Updates(updates).Error; err != nil {
+	result := a.db.Model(&item).Updates(updates)
+	if result.Error != nil {
 		fail(c, 500, "UPDATE_FAILED", "更新用户失败")
 		return
 	}
@@ -1902,7 +2119,11 @@ func (a *API) updateUser(c *gin.Context) {
 		a.hub.RevokeUser(item.ID)
 	}
 	a.db.First(&item, "id = ?", item.ID)
-	setAuditChange(c, "user", item.ID, before, auditUserView(item))
+	after := auditUserView(item)
+	if req.Password != "" && result.RowsAffected == 1 {
+		after["password_changed"] = true
+	}
+	setAuditChange(c, "user", item.ID, before, after)
 	ok(c, item)
 }
 func (a *API) deleteUser(c *gin.Context) {
@@ -2023,11 +2244,12 @@ func (a *API) registerAgent(c *gin.Context) {
 	// Existing nodes keep serving with their current certificate while the new
 	// certificate is staged. Broadcast the persisted status instead of briefly
 	// making an online node appear to fall back to "registered" in the console.
-	if err := a.db.Select("status").First(&node, "id = ?", node.ID).Error; err != nil {
+	var current store.Node
+	if err := a.db.First(&current, "id = ?", node.ID).Error; err != nil {
 		fail(c, 500, "REGISTRATION_FAILED", "节点注册状态读取失败")
 		return
 	}
-	a.hub.Broadcast("node.status", gin.H{"id": node.ID, "status": node.Status})
+	a.hub.Broadcast("node.status", a.agents.nodeView(current, time.Now()).statusMessage())
 	ok(c, enrollmentResponse(node.ID, a.cfg.AgentPublicURL, a.cfg.AgentRenewBefore, a.updateSigner.PublicKey(), a.updateSigner.KeyID(), enrollment))
 }
 
@@ -2143,21 +2365,56 @@ func rejectEvent(eventID, reason string, fatal bool) eventRejection {
 	return eventRejection{EventID: eventID, Reason: reason, Fatal: fatal}
 }
 
-func (a *API) ingestEvents(c *gin.Context) {
+// Bound the number of decoded structs as well as request bytes. A small
+// compressed array can otherwise expand to hundreds of thousands of objects.
+func decodeEventBatch(data []byte) []eventInput {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('[') {
+		return nil
+	}
 	var inputs []eventInput
-	compressed := http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
-	var reader io.Reader = compressed
+	for decoder.More() {
+		var input eventInput
+		if len(inputs) == protocol.MaxBatchEvents || decoder.Decode(&input) != nil {
+			return nil
+		}
+		inputs = append(inputs, input)
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim(']') {
+		return nil
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil
+	}
+	return inputs
+}
+
+func (a *API) ingestEvents(c *gin.Context) {
+	reader := http.MaxBytesReader(c.Writer, c.Request.Body, protocol.MaxBatchWireBytes)
 	if strings.EqualFold(c.GetHeader("Content-Encoding"), "gzip") {
-		gzipReader, err := gzip.NewReader(compressed)
+		gzipReader, err := gzip.NewReader(reader)
 		if err != nil {
 			fail(c, 400, "INVALID_GZIP", "事件批次压缩格式无效")
 			return
 		}
 		defer gzipReader.Close()
-		reader = io.LimitReader(gzipReader, 2<<20)
+		reader = http.MaxBytesReader(c.Writer, gzipReader, protocol.MaxBatchJSONBytes)
 	}
-	if json.NewDecoder(reader).Decode(&inputs) != nil || len(inputs) == 0 || len(inputs) > 100 {
-		fail(c, 400, "INVALID_BATCH", "事件批次必须包含 1-100 条记录")
+	// Read through EOF to enforce both limits and validate the gzip trailer
+	// before any receipt or business side effect can be committed.
+	data, err := io.ReadAll(reader)
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		fail(c, http.StatusRequestEntityTooLarge, "BATCH_TOO_LARGE", "事件批次超过字节限制")
+		return
+	}
+	if err != nil {
+		fail(c, 400, "INVALID_BATCH", "事件批次读取失败")
+		return
+	}
+	inputs := decodeEventBatch(data)
+	if len(inputs) == 0 {
+		fail(c, 400, "INVALID_BATCH", fmt.Sprintf("事件批次必须包含 1-%d 条记录", protocol.MaxBatchEvents))
 		return
 	}
 	node := c.MustGet("agent.node").(store.Node)
@@ -2702,12 +2959,23 @@ func (a *API) agentHeartbeat(c *gin.Context) {
 		fail(c, 400, "INVALID_ARGUMENT", "心跳字段超过允许范围")
 		return
 	}
+	// A legacy HTTP heartbeat has no session or command correlation. It must
+	// neither supersede a live WebSocket nor renew its service observations.
+	if a.agents != nil {
+		unlock := a.agents.lockNode(node.ID)
+		defer unlock()
+		if a.agents.Online(node.ID) {
+			ok(c, gin.H{"server_time": time.Now().Unix(), "heartbeat_interval": 30})
+			return
+		}
+	}
 	status := "online"
 	if !req.Healthy {
 		status = "degraded"
 	}
 	now := time.Now()
-	a.db.Model(&node).Updates(map[string]any{"version": req.Version, "os": req.OS, "arch": req.Arch, "status": status, "last_heartbeat_at": now})
+	a.db.Model(&node).Updates(map[string]any{"version": req.Version, "os": req.OS, "arch": req.Arch,
+		"status": status, "last_heartbeat_at": now, "health_observation": nil, "queued_events": 0})
 	reportedIPs := req.IPs
 	if req.IP != "" {
 		reportedIPs = append(append([]string(nil), reportedIPs...), req.IP)
@@ -2717,6 +2985,6 @@ func (a *API) agentHeartbeat(c *gin.Context) {
 		node = updated
 	}
 	node.Status, node.Version, node.OS, node.Arch, node.LastHeartbeatAt = status, req.Version, req.OS, req.Arch, &now
-	a.hub.Broadcast("node.status", node)
+	a.hub.Broadcast("node.status", a.agents.nodeView(node, now))
 	ok(c, gin.H{"server_time": now.Unix(), "heartbeat_interval": 30})
 }

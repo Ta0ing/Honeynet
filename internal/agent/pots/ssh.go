@@ -40,16 +40,7 @@ func (s *SSHService) Start(ctx context.Context, target protocol.PotTarget, sink 
 		return err
 	}
 	s.listener = listener
-	go func() {
-		go func() { <-ctx.Done(); _ = listener.Close() }()
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			go s.handle(conn, config, sink)
-		}
-	}()
+	go acceptLoop(ctx, listener, func(conn net.Conn) { s.handle(conn, config, sink) })
 	return nil
 }
 func (s *SSHService) Stop() error {

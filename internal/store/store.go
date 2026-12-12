@@ -30,7 +30,7 @@ func MigrateAndSeed(db *gorm.DB, cfg config.Config) error {
 	if err := migrateLegacyAlertFingerprints(db); err != nil {
 		return err
 	}
-	if err := db.AutoMigrate(&User{}, &AuditLog{}, &PlatformOEMSetting{}, &Node{}, &NodeSenseConfig{}, &PotService{}, &PotTemplate{}, &PotInstance{}, &Decoy{}, &AttackEvent{}, &EventReceipt{}, &EventMigrationCheckpoint{}, &Alert{}, &AlertRule{}, &DetectionRule{}, &AIAnalysis{}, &AIHarnessRun{}, &DetectionRuleProposal{}, &DetectionRuleFeedback{}, &AISetting{}, &AlertChannel{}, &AlertDelivery{}, &AgentRelease{}, &AgentBuild{}, &UpgradeRollout{}, &UpgradeTask{}, &IOC{}, &IntelFeed{}); err != nil {
+	if err := db.AutoMigrate(&User{}, &AuditLog{}, &PlatformOEMSetting{}, &Node{}, &NodeSenseConfig{}, &PotService{}, &PotTemplate{}, &PotInstance{}, &Decoy{}, &AttackEvent{}, &EventReceipt{}, &EventMigrationCheckpoint{}, &Alert{}, &AlertRule{}, &DetectionRule{}, &AIAnalysis{}, &AIHarnessRun{}, &DetectionRuleProposal{}, &DetectionRuleFeedback{}, &AISetting{}, &OperationFollowup{}, &CoverageScope{}, &AssetMarker{}, &AssetMarkerHit{}, &Incident{}, &IncidentAlert{}, &AlertChannel{}, &AlertDelivery{}, &AgentRelease{}, &AgentBuild{}, &UpgradeRollout{}, &UpgradeTask{}, &IOC{}, &IntelFeed{}); err != nil {
 		return err
 	}
 	if err := migrateNodeAddressCandidates(db); err != nil {
@@ -187,6 +187,21 @@ func seedBuiltinNode(db *gorm.DB, cfg config.Config) error {
 	return db.Model(&node).Updates(updates).Error
 }
 
+// AdvancePotRevision locks the node until the target edits in the same
+// transaction commit. Keep the last successful revision for comparison.
+func AdvancePotRevision(tx *gorm.DB, nodeID string) error {
+	result := tx.Model(&Node{}).Where("id = ?", nodeID).Updates(map[string]any{
+		"pot_revision": gorm.Expr("pot_revision + 1"), "pot_sync_status": "pending", "pot_sync_error": "",
+	})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
 func seedBuiltinPots(db *gorm.DB, cfg config.Config) error {
 	if cfg.BuiltinAgentToken == "" {
 		return nil
@@ -198,17 +213,50 @@ func seedBuiltinPots(db *gorm.DB, cfg config.Config) error {
 		{Base: Base{ID: "00000000-0000-4000-8100-000000000004"}, NodeID: BuiltinNodeID, ServiceCode: "redis", Name: "内置 Redis 蜜罐", Port: 6379, Config: datatypes.JSON(`{}`), DesiredStatus: "running", ActualStatus: "pending"},
 		{Base: Base{ID: "00000000-0000-4000-8100-000000000005"}, NodeID: BuiltinNodeID, ServiceCode: "mysql", Name: "内置 MySQL 蜜罐", Port: 3306, Config: datatypes.JSON(`{}`), DesiredStatus: "running", ActualStatus: "pending"},
 	}
-	for i := range items {
-		var existing PotInstance
-		err := db.Unscoped().Where("id = ?", items[i].ID).First(&existing).Error
+	// An operator can opt into local-only initial listeners on a management
+	// host. Keep the standard service port offset consistent across protocols.
+	// Never rebind existing instances when the setting changes on a later boot.
+	if cfg.BuiltinSeedLocalOnly {
+		for i := range items {
+			var options map[string]any
+			if err := json.Unmarshal(items[i].Config, &options); err != nil {
+				return err
+			}
+			options["bind"] = "127.0.0.1"
+			data, err := json.Marshal(options)
+			if err != nil {
+				return err
+			}
+			items[i].Config = data
+			items[i].Port += 18000
+		}
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		var node Node
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&node, "id = ?", BuiltinNodeID).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			err = db.Create(&items[i]).Error
+			return nil // An intentionally removed built-in node stays removed.
 		}
 		if err != nil {
 			return err
 		}
-	}
-	return nil
+		changed := false
+		for i := range items {
+			var existing PotInstance
+			err := tx.Unscoped().Select("id").First(&existing, "id = ?", items[i].ID).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				changed = true
+				err = tx.Create(&items[i]).Error
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if changed {
+			return AdvancePotRevision(tx, BuiltinNodeID)
+		}
+		return nil
+	})
 }
 
 func NewBase() Base { return Base{ID: uuid.NewString()} }
@@ -365,18 +413,29 @@ func IsCurrentPotService(code string) bool {
 	return false
 }
 
+func IsWebPotService(code string) bool {
+	return code == "http" || code == "https" || code == "web-template" || webTemplateCatalogCodes[code]
+}
+
+func potServiceSchema(code string) datatypes.JSON {
+	properties := make(map[string]any)
+	if !webTemplateCatalogCodes[code] {
+		properties["banner"] = map[string]string{"type": "string"}
+	}
+	if IsWebPotService(code) {
+		properties["ai_defense"] = map[string]any{"type": "boolean", "default": false, "title": "AI 相关探测防护"}
+	}
+	schema, _ := json.Marshal(map[string]any{"type": "object", "properties": properties})
+	return schema
+}
+
 func seedPotServices(db *gorm.DB) error {
-	seeds := potServiceSeeds()
-	schema, _ := json.Marshal(map[string]any{"type": "object", "properties": map[string]any{"banner": map[string]string{"type": "string"}}})
-	staticSchema, _ := json.Marshal(map[string]any{"type": "object", "properties": map[string]any{}})
-	for _, seed := range seeds {
-		itemSchema := schema
+	for _, seed := range potServiceSeeds() {
 		description := fmt.Sprintf("模拟 %s 的低交互蜜罐服务", seed.name)
 		if webTemplateCatalogCodes[seed.code] {
-			itemSchema = staticSchema
 			description = fmt.Sprintf("直接使用 honeypot-templates-server 原始资源模拟 %s", seed.name)
 		}
-		item := PotService{Code: seed.code, Name: seed.name, Category: seed.category, Protocol: seed.protocol, DefaultPort: seed.port, Depth: seed.depth, Description: description, ConfigSchema: datatypes.JSON(itemSchema)}
+		item := PotService{Code: seed.code, Name: seed.name, Category: seed.category, Protocol: seed.protocol, DefaultPort: seed.port, Depth: seed.depth, Description: description, ConfigSchema: potServiceSchema(seed.code)}
 		if err := db.Where("code = ?", item.Code).Assign(item).FirstOrCreate(&item).Error; err != nil {
 			return err
 		}

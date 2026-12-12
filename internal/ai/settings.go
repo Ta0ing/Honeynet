@@ -117,6 +117,12 @@ func (s *SettingsStore) Load(ctx context.Context) (StoredSettings, error) {
 }
 
 func (s *SettingsStore) Update(ctx context.Context, update SettingsUpdate) (StoredSettings, error) {
+	return s.UpdateAndApply(ctx, update, nil)
+}
+
+// Publish in commit order. A slow writer must never reactivate a provider
+// after a newer update has disabled it or rotated the key.
+func (s *SettingsStore) UpdateAndApply(ctx context.Context, update SettingsUpdate, runtime *Runtime) (StoredSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -159,6 +165,11 @@ func (s *SettingsStore) Update(ctx context.Context, update SettingsUpdate) (Stor
 	}
 	if err := tx.Commit().Error; err != nil {
 		return StoredSettings{}, err
+	}
+	if runtime != nil {
+		// applySettingsUpdate normalized and validated the entire candidate
+		// before committing. The in-memory swap cannot fail.
+		runtime.replaceNormalized(candidate)
 	}
 	return StoredSettings{Config: candidate, Revision: revision}, nil
 }

@@ -1,0 +1,27 @@
+[Unit]
+Description=Honeynet local MySQL and state backup
+After=mysql.service
+StartLimitIntervalSec=2h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/honeynet/backup-honeynet.sh
+User=root
+Group=root
+UMask=0077
+TimeoutStartSec=45min
+Restart=on-failure
+RestartSec=15min
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=256M
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/backups/honeynet

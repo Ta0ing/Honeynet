@@ -9,7 +9,22 @@ import (
 	"time"
 
 	"github.com/honeynet/honeynet/internal/analytics"
+	"gorm.io/gorm"
 )
+
+// SQLite preserves offsets in text. Compare the instants instead of sorting
+// that text lexicographically. Keep native indexed predicates on MySQL.
+func sqlClock(db *gorm.DB, column string) (string, string) {
+	if db.Dialector.Name() == "sqlite" {
+		return "julianday(" + column + ")", "julianday(?)"
+	}
+	return column, "?"
+}
+
+func eventWindowSQL(db *gorm.DB) string {
+	ts, bound := sqlClock(db, "ts")
+	return ts + " >= " + bound + " AND " + ts + " <= " + bound
+}
 
 const maxEventPage = 100
 

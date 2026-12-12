@@ -18,7 +18,9 @@ param(
   [string]$ThreatIntelUpdateInterval = $(if ($env:HONEYPOT_THREAT_INTEL_UPDATE_INTERVAL) { $env:HONEYPOT_THREAT_INTEL_UPDATE_INTERVAL } else { "24h" }),
   [switch]$ServerOnly,
   [switch]$SkipBuiltinAgent,
-  [switch]$NoStart
+  [switch]$LocalBuiltin,
+  [switch]$NoStart,
+  [switch]$ValidateOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -34,11 +36,6 @@ if ($NoConsoleTLS) {
     default { throw 'HONEYPOT_TLS_ENABLED must be true or false.' }
   }
 }
-$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
-if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-  throw "Run this installer from an Administrator PowerShell."
-}
-
 function ConvertFrom-HoneynetListenAddress([string]$Value, [string]$Name) {
   $hostName = ""
   $portText = ""
@@ -67,13 +64,6 @@ function Format-HoneynetURLHost([string]$HostName) {
   return $HostName
 }
 
-$listenEndpoint = ConvertFrom-HoneynetListenAddress $Listen 'Listen'
-$agentListenEndpoint = ConvertFrom-HoneynetListenAddress $AgentListen 'AgentListen'
-$listenPort = $listenEndpoint.Port
-$agentPort = $agentListenEndpoint.Port
-$consoleProbeHost = Get-HoneynetProbeHost $listenEndpoint.Host
-$agentProbeHost = Get-HoneynetProbeHost $agentListenEndpoint.Host
-
 function New-RandomHex {
   $bytes = New-Object byte[] 32
   $random = [Security.Cryptography.RandomNumberGenerator]::Create()
@@ -85,20 +75,21 @@ function ConvertTo-YAMLQuoted([string]$Value) {
   return "'" + $Value.Replace("'", "''") + "'"
 }
 
-function Get-HoneynetServerTLSEnabled([string]$Path) {
-  $inServer = $false
+# Only read installer-owned settings used by probes and the read-only plan.
+function Get-HoneynetInstallSettings([string]$Path) {
+  $section = ''
+  $values = @{}
   foreach ($line in Get-Content -LiteralPath $Path) {
     if ($line -match '^\s*#') { continue }
     if ($line -match '^\S') {
-      $inServer = $line -match '^server\s*:'
-      continue
-    }
-    if ($inServer -and $line -match '^\s+tls_enabled\s*:\s*([^#]+)') {
-      $value = $Matches[1].Trim().Trim([char[]]@([char]39, [char]34)).ToLowerInvariant()
-      return $value -in @('1', 'true', 'yes', 'on')
+      $section = if ($line -match '^(server|agent|builtin_agent)\s*:\s*(?:#.*)?$') { $Matches[1] } else { '' }
+    } elseif ($section -and $line -match '^\s+(addr|public_url|tls_enabled|seed_local_only)\s*:\s*(.*)$') {
+      $key = "$section.$($Matches[1])"
+      $value = $Matches[2] -replace '\s+#.*$', ''
+      $values[$key] = $value.Trim().Trim([char[]]@([char]39, [char]34))
     }
   }
-  return $false
+  return $values
 }
 
 function Test-HoneynetCAHealth([Uri]$URI, [string]$CAPath) {
@@ -191,20 +182,37 @@ $webSource = Join-Path $packageRoot "web\dist"
 $templateSource = Join-Path $packageRoot "templates\web\services"
 $ruleSource = Join-Path $packageRoot "rules\builtin"
 $bundledIPIPDB = Join-Path $packageRoot "geoip\ipip.ipdb"
+$seedLocalOnly = $LocalBuiltin.IsPresent
 if (Test-Path -LiteralPath $configPath -PathType Leaf) {
-  # Upgrade installations preserve server.yaml; probe the protocol selected by
-  # that file, regardless of command-line switches supplied for this run.
-  $consoleTLSEnabled = Get-HoneynetServerTLSEnabled $configPath
+  # Upgrades preserve server.yaml, including non-default IPv4 and IPv6 ports.
+  $existing = Get-HoneynetInstallSettings $configPath
+  $seedLocalOnly = $existing['builtin_agent.seed_local_only'] -in @('1', 'true', 'yes', 'on')
+  if ($existing['server.addr']) { $Listen = $existing['server.addr'] }
+  if ($existing['server.public_url']) { $PublicURL = $existing['server.public_url'] }
+  if ($existing['agent.addr']) { $AgentListen = $existing['agent.addr'] }
+  if ($existing['agent.public_url']) { $AgentPublicURL = $existing['agent.public_url'] }
+  $consoleTLSEnabled = $existing['server.tls_enabled'] -in @('1', 'true', 'yes', 'on')
 }
+$listenEndpoint = ConvertFrom-HoneynetListenAddress $Listen 'Listen'
+$agentListenEndpoint = ConvertFrom-HoneynetListenAddress $AgentListen 'AgentListen'
+$listenPort = $listenEndpoint.Port
+$agentPort = $agentListenEndpoint.Port
+$consoleProbeHost = Get-HoneynetProbeHost $listenEndpoint.Host
+$agentProbeHost = Get-HoneynetProbeHost $agentListenEndpoint.Host
+
 if (-not $IPIPDBPath -and (Test-Path $bundledIPIPDB)) { $IPIPDBPath = $bundledIPIPDB }
 if ($IPIPDBPath -and -not (Test-Path $IPIPDBPath -PathType Leaf)) { throw "IPIP database does not exist: $IPIPDBPath" }
 foreach ($required in @($serverSource, (Join-Path $webSource "index.html"))) {
-  if (-not (Test-Path $required)) { throw "Incomplete release package: missing $required" }
+  if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Incomplete release package: missing $required" }
 }
 if (-not (Test-Path $ruleSource -PathType Container)) { throw "Incomplete release package: missing $ruleSource" }
 if (-not $SkipBuiltinAgent) {
+  if ((Test-Path -LiteralPath (Join-Path $configDir 'agent.json')) -or
+      (Test-Path -LiteralPath (Join-Path $env:ProgramData 'HoneynetAgent\agent.json'))) {
+    throw 'Existing standalone Agent detected. Use -ServerOnly to preserve it.'
+  }
   foreach ($required in @($agentSource, (Join-Path $templateSource "config.json"))) {
-    if (-not (Test-Path $required)) { throw "Incomplete built-in Agent package: missing $required (use -ServerOnly to install only Server)" }
+    if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Incomplete built-in Agent package: missing $required (use -ServerOnly to install only Server)" }
   }
 }
 
@@ -223,6 +231,23 @@ $consoleProbeScheme = if ($consoleTLSEnabled) { 'https' } else { 'http' }
 $consoleProbeURL = "$consoleProbeScheme`://$(Format-HoneynetURLHost $consoleProbeHost):$listenPort"
 $agentProbeURL = "https://$(Format-HoneynetURLHost $agentProbeHost):$agentPort"
 $newConfig = -not (Test-Path $configPath)
+if ($ValidateOnly) {
+  return [PSCustomObject]@{
+    FirstInstall = $newConfig
+    BuiltinAgent = -not $SkipBuiltinAgent
+    SeedLocalOnly = $seedLocalOnly
+    ConsoleProbeURL = $consoleProbeURL
+    AgentProbeURL = $agentProbeURL
+    PublicURL = $PublicURL
+    AgentPublicURL = $AgentPublicURL
+  }
+}
+
+$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  throw "Run this installer from an Administrator PowerShell."
+}
+
 $generatedPassword = $false
 if ($newConfig) {
   if (-not $DatabaseDSN) { throw "DatabaseDSN is required for the first installation." }
@@ -304,6 +329,7 @@ auth:
   admin_username: $(ConvertTo-YAMLQuoted $AdminUser)
   admin_password: $(ConvertTo-YAMLQuoted $AdminPassword)
 builtin_agent:
+  seed_local_only: $($seedLocalOnly.ToString().ToLowerInvariant())
   token: $(ConvertTo-YAMLQuoted $agentToken)
 cors:
   origins:
@@ -311,6 +337,7 @@ cors:
 "@
   [IO.File]::WriteAllText($configPath, $yaml, (New-Object Text.UTF8Encoding($false)))
   & icacls.exe $configPath /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Failed to protect server.yaml' }
   if (-not $SkipBuiltinAgent) {
     & $agentExe --config $agentConfig --server $consoleProbeURL --agent-url $agentProbeURL --node-id "00000000-0000-4000-8000-000000000001" --registration-token $BuiltinToken --ca-cert (Join-Path $pkiDir 'ca.crt') --state-dir $agentState --template-root $installedTemplateRoot --init-only
     if ($LASTEXITCODE -ne 0) { throw "Failed to initialize the built-in Agent" }
@@ -327,16 +354,19 @@ $serverCommand = '"' + $serverExe + '" --config "' + $configPath + '"'
 & sc.exe create HoneynetServer binPath= $serverCommand start= auto DisplayName= 'Honeynet Management Server' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Failed to register HoneynetServer" }
 & sc.exe failure HoneynetServer reset= 86400 actions= restart/5000/restart/5000/restart/5000 | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Failed to configure HoneynetServer recovery" }
 
 if (-not $SkipBuiltinAgent -and (Test-Path $agentConfig)) {
   $agentCommand = '"' + $agentExe + '" --config "' + $agentConfig + '"'
   & sc.exe create HoneynetAgent binPath= $agentCommand start= auto depend= HoneynetServer DisplayName= 'Honeynet Built-in Agent' | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "Failed to register HoneynetAgent" }
   & sc.exe failure HoneynetAgent reset= 86400 actions= restart/5000/restart/5000/restart/5000 | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "Failed to configure HoneynetAgent recovery" }
 }
 
 if (-not $NoStart) {
   & sc.exe start HoneynetServer | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "Failed to start HoneynetServer" }
   $healthy = $false
   for ($attempt = 0; $attempt -lt 60; $attempt++) {
     try {
@@ -353,7 +383,10 @@ if (-not $NoStart) {
     }
   }
   if (-not $healthy) { throw 'Honeynet console and Agent gateway did not pass startup probes within 120 seconds.' }
-  if (-not $SkipBuiltinAgent -and (Test-Path $agentConfig)) { & sc.exe start HoneynetAgent | Out-Null }
+  if (-not $SkipBuiltinAgent -and (Test-Path $agentConfig)) {
+    & sc.exe start HoneynetAgent | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Failed to start HoneynetAgent" }
+  }
 }
 
 Write-Host "Honeynet Server installed at $prefix"

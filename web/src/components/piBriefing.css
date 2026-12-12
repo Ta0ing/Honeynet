@@ -1,0 +1,26 @@
+.pi-briefing { color: var(--text-1); line-height: 1.7; overflow-wrap: anywhere; }
+.pi-briefing .arco-radio-group { display: flex; width: 100%; }
+.pi-briefing .arco-radio-button { flex: 1; text-align: center; padding: 0 4px; }
+.pi-briefing p { margin: 6px 0 0; color: var(--text-2); white-space: pre-line; }
+.pi-briefing > p:first-of-type { margin: 10px 0 16px; }
+.pi-briefing [role="status"]:not(:empty) { margin-top: 16px; }
+.pi-briefing h3, .pi-briefing h4 { font-weight: 600; font-size: 14px; line-height: 1.6; margin: 0; }
+.pi-briefing h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; flex-wrap: wrap; font-size: 15px; }
+.pi-briefing small { font-size: 12px; color: var(--text-2); font-weight: 400; }
+.pi-briefing a, .pi-briefing .pi-progress { color: rgb(var(--primary-6)); text-decoration: none; }
+.pi-briefing a:hover, .pi-briefing a:focus-visible { text-decoration: underline; }
+.pi-briefing section { margin-top: 18px; }
+.pi-summary { background: var(--panel-muted); border-radius: 6px; padding: 12px 14px; }
+.pi-briefing article { margin-top: 12px; }
+.pi-briefing article + article { border-top: 1px solid var(--border); padding-top: 12px; }
+.pi-recommendations article a { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; }
+.pi-evidence dl { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 4px 24px; margin: 6px 0 0; }
+.pi-evidence dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.pi-evidence dt { font-size: 13px; color: var(--text-2); }
+.pi-evidence dd { margin: 0; font-variant-numeric: tabular-nums; }
+.pi-briefing .pi-boundary { display: flex; align-items: baseline; gap: 6px; font-size: 12px; margin-top: 18px; }
+.pi-boundary svg { flex-shrink: 0; }
+@media (max-width: 480px) {
+  .pi-evidence dl { grid-template-columns: 1fr; }
+  .pi-briefing .arco-radio-button { font-size: 13px; }
+}

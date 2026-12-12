@@ -6,6 +6,8 @@ import (
 	"github.com/honeynet/honeynet/internal/detection"
 )
 
+const AIDefenseCapability = "web.ai_defense"
+
 type Endpoint struct {
 	IP   string `json:"ip"`
 	Port int    `json:"port"`

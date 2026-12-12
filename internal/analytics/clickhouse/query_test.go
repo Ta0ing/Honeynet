@@ -80,13 +80,13 @@ func TestEventConditions(t *testing.T) {
 		t.Fatal(err)
 	}
 	where := builder.where()
-	for _, expected := range []string{"node_id = ?", "has_credential = 1", "positionCaseInsensitive", "event_time >= ?", "event_id < ?"} {
+	for _, expected := range []string{"node_id = ?", "has_credential = 1", "positionCaseInsensitive", "event_time >= " + eventMillisSQL, "event_id < ?"} {
 		if !strings.Contains(where, expected) {
 			t.Fatalf("condition %q missing from %q", expected, where)
 		}
 	}
-	if got := builder.arguments[2].(time.Time); got.Location() != time.UTC {
-		t.Fatal("query time was not normalized to UTC")
+	if got := builder.arguments[2].(int64); got != from.UnixMilli() {
+		t.Fatal("query time was not normalized to UTC milliseconds")
 	}
 }
 
@@ -105,7 +105,7 @@ func TestBuildEventListQueryUsesKeysetWithoutCountOrOffset(t *testing.T) {
 	if strings.Contains(query, "OFFSET") || strings.Contains(strings.ToLower(query), "count(") {
 		t.Fatalf("cursor query contains deep-page work: %s", query)
 	}
-	if !strings.Contains(query, "ORDER BY event_time DESC,event_id DESC LIMIT ?") || !strings.Contains(query, "event_time < ?") {
+	if !strings.Contains(query, "ORDER BY event_time DESC,event_id DESC LIMIT ?") || !strings.Contains(query, "event_time < "+eventMillisSQL) {
 		t.Fatalf("cursor query does not use the stable keyset: %s", query)
 	}
 	if fetchLimit != 51 || arguments[len(arguments)-1] != uint64(51) {

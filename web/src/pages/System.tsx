@@ -12,6 +12,7 @@ import { usePlatformBranding } from '../branding';
 
 const channelTypes = [
   { label: '通用 Webhook', value: 'webhook' },
+  { label: 'SOAR 签名通知', value: 'soar' },
   { label: '邮件 SMTP', value: 'email' },
   { label: 'Syslog', value: 'syslog' },
   { label: '企业微信机器人', value: 'wecom' },
@@ -112,7 +113,7 @@ function EngineCard({ engine }: { engine: EngineView }) {
 }
 
 function channelFormConfig(type: string, values: any) {
-  if (type === 'webhook') return { url: values.url, secret: values.secret };
+  if (type === 'webhook' || type === 'soar') return { url: values.url, secret: values.secret };
   if (['wecom', 'dingtalk', 'feishu'].includes(type)) return { webhook_url: values.webhook_url, secret: values.secret };
   if (type === 'email') return {
     host: values.host,
@@ -134,6 +135,7 @@ export default function System() {
   const [channelModal, setChannelModal] = useState(false);
   const [editingChannel, setEditingChannel] = useState<any>();
   const [channelType, setChannelType] = useState('webhook');
+  const [savingRule, setSavingRule] = useState(false);
   const [userModal, setUserModal] = useState(false);
   const [editingUser, setEditingUser] = useState<any>();
   const [form] = Form.useForm();
@@ -188,11 +190,18 @@ export default function System() {
   const saveChannel = useMutation({
     mutationFn: async () => {
       const values = await form.validate();
-      const payload = { name: values.name, type: values.type, enabled: values.enabled === 'true', config: channelFormConfig(values.type, values) };
+      const payload = { name: values.name, type: values.type, enabled: values.enabled === 'true', config: channelFormConfig(values.type, values),
+        updated_at: editingChannel?.type === 'soar' ? editingChannel.updated_at : undefined };
       return editingChannel ? api.put(`/alert-channels/${editingChannel.id}`, payload) : api.post('/alert-channels', payload);
     },
     onSuccess: () => { Message.success(editingChannel ? '告警通道已更新' : '告警通道已创建'); setChannelModal(false); queryClient.invalidateQueries({ queryKey: ['alert-channels'] }); },
-    onError: (error) => Message.error(errorMessage(error)),
+    onError: (error) => {
+      if (axios.isAxiosError(error) && error.response?.status === 409) {
+        setChannelModal(false);
+        void queryClient.invalidateQueries({ queryKey: ['alert-channels'] });
+      }
+      Message.error(errorMessage(error));
+    },
   });
   const deleteChannel = useMutation({ mutationFn: (id: string) => api.delete(`/alert-channels/${id}`), onSuccess: () => { Message.success('通道已删除'); queryClient.invalidateQueries({ queryKey: ['alert-channels'] }); }, onError: (error) => Message.error(errorMessage(error)) });
   const retryDelivery = useMutation({ mutationFn: (id: string) => api.post(`/alert-deliveries/${id}/retry`), onSuccess: () => { Message.success('已重新加入投递队列'); queryClient.invalidateQueries({ queryKey: ['alert-deliveries'] }); }, onError: (error) => Message.error(errorMessage(error)) });
@@ -208,7 +217,7 @@ export default function System() {
   const deleteUser = useMutation({ mutationFn: (id: string) => api.delete(`/users/${id}`), onSuccess: () => { Message.success('账号已删除并撤销全部会话'); queryClient.invalidateQueries({ queryKey: ['users'] }); queryClient.invalidateQueries({ queryKey: ['audit-logs'] }); }, onError: (error) => Message.error(errorMessage(error)) });
 
   const openChannel = (channel?: any) => {
-    const config = channel?.config || {};
+    const config = channel?.type === 'soar' ? { url: '', secret: '' } : channel?.config || {};
     const type = channel?.type || 'webhook';
     setEditingChannel(channel);
     setChannelType(type);
@@ -221,6 +230,12 @@ export default function System() {
       network: config.network || 'udp', facility: config.facility ?? 16,
     }), 0);
   };
+  const switchChannel = (type: string) => {
+    if (type === 'soar' || channelType === 'soar') {
+      form.setFieldsValue({ enabled: 'false', url: '', secret: '' });
+    }
+    setChannelType(type);
+  };
   const openUser = (user?: any) => {
     setEditingUser(user);
     setUserModal(true);
@@ -232,8 +247,14 @@ export default function System() {
     catch (error) { Message.error(errorMessage(error)); }
   };
   const updateRuleChannels = async (rule: any, channelIDs: string[]) => {
-    try { await api.put(`/alert-rules/${rule.id}`, { channel_ids: channelIDs }); Message.success('规则投递通道已更新'); queryClient.invalidateQueries({ queryKey: ['rules'] }); }
+    if (savingRule) return;
+    setSavingRule(true);
+    try { await api.put(`/alert-rules/${rule.id}`, { channel_ids: channelIDs }); Message.success('规则投递通道已更新'); }
     catch (error) { Message.error(errorMessage(error)); }
+    finally {
+      await queryClient.invalidateQueries({ queryKey: ['rules'] });
+      setSavingRule(false);
+    }
   };
 
   const channelColumns: any[] = [
@@ -242,7 +263,8 @@ export default function System() {
     { title: '状态', dataIndex: 'enabled', render: (value: boolean) => <Tag color={value ? 'green' : 'gray'}>{value ? '启用' : '停用'}</Tag> },
     { title: '更新时间', dataIndex: 'updated_at', render: formatTime },
     { title: '操作', width: 230, render: (_: any, row: any) => <Space>
-      <Button type="text" icon={<IconRefresh />} onClick={() => testChannel(row.id)}>测试</Button>
+      {role === 'admin' && <Button type="text" icon={<IconRefresh />} disabled={row.type === 'soar' && !row.enabled}
+        onClick={() => testChannel(row.id)}>测试</Button>}
       {role === 'admin' && <Button type="text" icon={<IconEdit />} onClick={() => openChannel(row)}>编辑</Button>}
       {role === 'admin' && <Popconfirm title="确认删除该告警通道？" onOk={() => deleteChannel.mutate(row.id)}><Button type="text" status="danger" icon={<IconDelete />} /></Popconfirm>}
     </Space> },
@@ -288,7 +310,7 @@ export default function System() {
         { title: '级别', dataIndex: 'level', render: (value) => <RiskTag value={value} /> },
         { title: '阈值 / 时间窗', render: (_, row: any) => `${row.threshold || 1} 次 / ${row.window_minute || 1} 分钟` },
         { title: '静默', dataIndex: 'silence_minute', render: (value) => `${value || 0} 分钟` },
-        { title: '投递通道', width: 210, render: (_, row: any) => role === 'admin' ? <Select mode="multiple" allowClear placeholder="空 = 全部启用通道" value={row.channel_ids || []} onChange={(value) => updateRuleChannels(row, value)} options={(channels.data || []).map((channel) => ({ label: channel.name, value: channel.id }))} /> : ((row.channel_ids || []).length ? `${row.channel_ids.length} 个指定通道` : '全部启用通道') },
+        { title: '投递通道', width: 230, render: (_, row: any) => role === 'admin' ? <Select aria-label={`${row.name}的投递通道`} disabled={savingRule || rules.isError} mode="multiple" allowClear placeholder="留空不含 SOAR" value={row.channel_ids || []} onChange={(value) => updateRuleChannels(row, value)} options={(channels.data || []).map((channel) => ({ label: channel.type === 'soar' ? `SOAR · ${channel.name}` : channel.name, value: channel.id }))} /> : ((row.channel_ids || []).length ? `${row.channel_ids.length} 个指定通道` : '已启用的普通通道') },
         { title: '状态', dataIndex: 'enabled', render: (value) => <Tag color={value ? 'green' : 'gray'}>{value ? '启用' : '停用'}</Tag> },
       ]} /></Card></Grid.Col>
       <Grid.Col xs={24} xl={10}><Card title="系统信息" className="panel-card">
@@ -304,6 +326,7 @@ export default function System() {
     </Grid.Row>
 
     <Card title="告警通道" className="panel-card" extra={role === 'admin' && <Button type="primary" icon={<IconPlus />} onClick={() => openChannel()}>新建通道</Button>}>
+      <Typography.Paragraph type="secondary">规则未指定通道时，发送到已启用的普通通道。SOAR 需单独启用并在规则中明确选择。</Typography.Paragraph>
       <Table rowKey="id" pagination={false} loading={channels.isLoading} data={channels.data || []} columns={channelColumns} scroll={{ x: 820 }} />
     </Card>
     <Card title="最近投递记录" className="panel-card" extra={<Button type="text" icon={<IconRefresh />} onClick={() => deliveries.refetch()}>刷新</Button>}>
@@ -312,13 +335,26 @@ export default function System() {
     {role === 'admin' && <Card title="系统账号" className="panel-card" extra={<Button type="primary" icon={<IconPlus />} onClick={() => openUser()}>新建账号</Button>}><Alert type="info" content="账号禁用、角色或密码变更会立即撤销该账号的 HTTP Token 与已连接 WebSocket。" style={{ marginBottom: 12 }} /><Table rowKey="id" pagination={false} loading={users.isLoading} data={users.data || []} columns={userColumns} scroll={{ x: 860 }} /></Card>}
     {role === 'admin' && <Card title="操作审计" className="panel-card" extra={<Button type="text" icon={<IconRefresh />} loading={auditLogs.isFetching} onClick={() => auditLogs.refetch()}>刷新</Button>}><Table rowKey="id" loading={auditLogs.isLoading} data={auditLogs.data?.items || []} columns={auditColumns} pagination={{ pageSize: 20 }} scroll={{ x: 980 }} /></Card>}
 
-    <Modal title={editingChannel ? '编辑告警通道' : '新建告警通道'} visible={channelModal} onCancel={() => setChannelModal(false)} onOk={() => saveChannel.mutate()} confirmLoading={saveChannel.isPending} style={{ width: 620 }}>
-      <Form form={form} layout="vertical">
+    <Modal title={editingChannel ? '编辑告警通道' : '新建告警通道'} visible={channelModal} onCancel={() => setChannelModal(false)} onOk={() => saveChannel.mutate()} confirmLoading={saveChannel.isPending} style={{ width: 'min(620px, calc(100vw - 24px))' }}>
+      <Form form={form} layout="vertical" autoComplete="off">
         <Grid.Row gutter={16}>
           <Grid.Col xs={24} sm={12}><Form.Item label="通道名称" field="name" rules={[{ required: true }]}><Input placeholder="例如：SOC 告警群" /></Form.Item></Grid.Col>
-          <Grid.Col xs={24} sm={12}><Form.Item label="通道类型" field="type" rules={[{ required: true }]}><Select options={channelTypes} onChange={setChannelType} /></Form.Item></Grid.Col>
+          <Grid.Col xs={24} sm={12}><Form.Item label="通道类型" field="type" rules={[{ required: true }]}><Select aria-label="通道类型"
+            disabled={editingChannel?.type === 'soar'} options={editingChannel && editingChannel.type !== 'soar' ? channelTypes.filter((v) => v.value !== 'soar') : channelTypes}
+            onChange={switchChannel} /></Form.Item></Grid.Col>
         </Grid.Row>
-        <Form.Item label="状态" field="enabled"><Select options={[{ label: '启用', value: 'true' }, { label: '停用', value: 'false' }]} /></Form.Item>
+        <Form.Item label="状态" field="enabled"><Select aria-label="通道状态" options={[{ label: '启用', value: 'true' }, { label: '停用', value: 'false' }]} /></Form.Item>
+        {channelType === 'soar' && <>
+          <Alert type="info" style={{ marginBottom: 16 }} content="仅向指定平台发送告警和事件标识、时间、级别。测试发送一条独立的测试通知。接收端不能下发命令。" />
+          <Form.Item label="SOAR 接收地址" field="url" rules={editingChannel ? [] : [{ required: true, message: '请输入 HTTPS 地址' }]}
+            extra="使用 HTTPS，地址不能包含账号、查询参数或片段。">
+            <Input.Password placeholder={editingChannel ? '留空保留原地址' : 'https://soar.example.org/hooks/alerts'} autoComplete="new-password" />
+          </Form.Item>
+          <Form.Item label="HMAC-SHA256 签名密钥" field="secret" rules={editingChannel ? [] : [{ required: true, message: '请输入签名密钥' }]}
+            extra="使用 32 至 512 字节随机密钥。接收端应验签、核对时间戳，并按 Idempotency-Key 去重。">
+            <Input.Password placeholder={editingChannel ? '留空保留原密钥' : '输入与接收端约定的密钥'} autoComplete="new-password" />
+          </Form.Item>
+        </>}
         {channelType === 'webhook' && <>
           <Form.Item label="Webhook URL" field="url" rules={[{ required: true }]}><Input placeholder="https://example.com/hooks/..." /></Form.Item>
           <Form.Item label="HMAC 密钥" field="secret"><Input.Password placeholder="可选；编辑时留空或保持掩码表示不修改" /></Form.Item>

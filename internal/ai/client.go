@@ -29,6 +29,7 @@ type Request struct {
 	Task           string         `json:"task"`
 	Evidence       map[string]any `json:"evidence"`
 	OutputContract string         `json:"-"`
+	OutputSchema   map[string]any `json:"-"`
 }
 
 type Response struct {
@@ -44,6 +45,7 @@ type Analyzer interface {
 }
 
 type Status struct {
+	revision       uint64 // process-local settings generation, never sent to the console
 	Enabled        bool   `json:"enabled"`
 	Configured     bool   `json:"configured"`
 	HasAPIKey      bool   `json:"has_api_key"`
@@ -103,11 +105,18 @@ func (c *Client) Analyze(ctx context.Context, request Request) (Response, error)
 		system += " 请以 JSON 对象返回 summary、confidence、attack_type、severity、ttps、iocs、attacker_profile、recommended_actions、evidence_basis 字段。"
 	}
 	user := "分析任务：" + request.Task + "\n\n证据：\n" + string(evidence)
-	body, err := json.Marshal(map[string]any{
+	payload := map[string]any{
 		"model":       c.config.Model,
 		"messages":    []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": user}},
 		"temperature": 0.1,
-	})
+	}
+	if request.OutputSchema != nil {
+		payload["response_format"] = map[string]any{
+			"type":        "json_schema",
+			"json_schema": map[string]any{"name": "briefing", "strict": true, "schema": request.OutputSchema},
+		}
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return Response{}, err
 	}

@@ -1,6 +1,7 @@
 package webtemplate
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -36,6 +37,16 @@ func TestParseNormalizesTemplate(t *testing.T) {
 	}
 	if document.Pages[1].Method != http.MethodGet || document.Pages[1].Response.Status != http.StatusOK {
 		t.Fatalf("defaults not applied: %#v", document.Pages[1])
+	}
+}
+
+func TestAIDefenseEventReservedForListener(t *testing.T) {
+	content := strings.Replace(validTemplate, "fields: [username, password, username]", "fields: [action]\n      event_type: web.ai_defense", 1)
+	if _, err := Parse(content); !errors.Is(err, ErrReservedEventType) {
+		t.Fatalf("reserved capture event error = %v", err)
+	}
+	if _, err := Parse(strings.Replace(content, "web.ai_defense", "web.custom", 1)); err != nil {
+		t.Fatalf("ordinary custom event rejected: %v", err)
 	}
 }
 

@@ -14,6 +14,18 @@ import (
 	"time"
 )
 
+func TestLocalEnrollment(t *testing.T) {
+	for url, want := range map[string]bool{
+		"https://localhost:8443": true, "https://edge.localhost.:8443": true,
+		"https://[::1]:8443": true, "https://[::]:8443": true, "https://127.1.0.9:8443": true,
+		"https://10.2.3.4:8443": false, "https://proxy.example:8443": false,
+	} {
+		if (Config{AgentPublicURL: url}).LocalEnrollment() != want {
+			t.Error(url)
+		}
+	}
+}
+
 func TestLoadYAMLAndEnvironmentOverride(t *testing.T) {
 	clearEnvironment(t)
 	path := filepath.Join(t.TempDir(), "server.yaml")
@@ -33,6 +45,7 @@ auth:
   admin_password: "strong-password"
 builtin_agent:
   token: "builtin-token"
+  seed_local_only: true
 agent:
   addr: ":9443"
   public_url: "https://agents.honeynet.example:9443"
@@ -107,6 +120,9 @@ cors:
 	}
 	if !cfg.ThreatIntelEnabled || cfg.ThreatIntelDBPath != "/var/lib/honeynet/threat-intelligence.db" || cfg.ThreatIntelDownloadURL != "https://intelligence.example/download/database.zip" || cfg.ThreatIntelUpdateInterval != 12*time.Hour {
 		t.Fatalf("unexpected threat intelligence config: %#v", cfg)
+	}
+	if !cfg.BuiltinSeedLocalOnly {
+		t.Fatal("local-only initial listeners were ignored")
 	}
 	if cfg.DetectionRulesDir != "/opt/honeynet/rules/builtin" || !cfg.RedactSensitiveEvents || !cfg.AIEnabled || cfg.AIProvider != "deepseek" || cfg.AIBaseURL != "https://api.example/v1" || cfg.AIAPIKey != "test-key" || cfg.AIModel != "deepseek-chat" || cfg.AITimeout != 20*time.Second || !cfg.AISendRawPacket {
 		t.Fatalf("unexpected detection/AI config: %#v", cfg)
@@ -412,7 +428,7 @@ func clearEnvironment(t *testing.T) {
 		"HONEYPOT_ADDR", "HONEYPOT_DATABASE_DSN", "HONEYPOT_JWT_SECRET",
 		"HONEYPOT_JWT_EXPIRES", "HONEYPOT_ADMIN_USERNAME", "HONEYPOT_ADMIN_PASSWORD",
 		"HONEYPOT_PUBLIC_URL", "HONEYPOT_WEB_DIST", "HONEYPOT_DOWNLOADS_DIR",
-		"HONEYPOT_TLS_ENABLED",
+		"HONEYPOT_TLS_ENABLED", "HONEYPOT_LE_ACCEPT_TOS",
 		"HONEYPOT_TLS_CERT_FILE", "HONEYPOT_TLS_KEY_FILE",
 		"HONEYPOT_BUILTIN_AGENT_TOKEN", "HONEYPOT_CORS_ORIGINS", "HONEYPOT_AGENT_ADDR",
 		"HONEYPOT_AGENT_PUBLIC_URL", "HONEYPOT_AGENT_TLS_NAMES", "HONEYPOT_PKI_DIR",
@@ -423,6 +439,7 @@ func clearEnvironment(t *testing.T) {
 		"HONEYPOT_DETECTION_RULES_DIR", "HONEYPOT_AI_ENABLED", "HONEYPOT_AI_PROVIDER",
 		"HONEYPOT_AI_BASE_URL", "HONEYPOT_AI_API_KEY", "HONEYPOT_AI_MODEL", "HONEYPOT_AI_TIMEOUT",
 		"HONEYPOT_AI_SEND_RAW_PACKET",
+		"HONEYPOT_PI_LOCAL_PORT", "HONEYPOT_PI_LOCAL_MODEL", "HONEYPOT_PI_LOCAL_KEY_FILE",
 		"HONEYPOT_REDACT_SENSITIVE_EVENTS",
 	} {
 		t.Setenv(key, "")

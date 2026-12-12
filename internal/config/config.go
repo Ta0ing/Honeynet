@@ -27,9 +27,11 @@ type Config struct {
 	TLSEnabled                 bool
 	TLSCertFile                string
 	TLSKeyFile                 string
+	LEAcceptedTerms            string
 	WebDist                    string
 	DownloadsDir               string
 	BuiltinAgentToken          string
+	BuiltinSeedLocalOnly       bool
 	AgentAddr                  string
 	AgentPublicURL             string
 	PKIDir                     string
@@ -56,7 +58,11 @@ type Config struct {
 	AIModel               string
 	AITimeout             time.Duration
 	AISendRawPacket       bool
-	CORSOrigins           []string
+	// Local Pi is independent of the general AI settings stored in MySQL.
+	PiLocalPort    string
+	PiLocalModel   string
+	PiLocalKeyFile string
+	CORSOrigins    []string
 }
 
 type fileConfig struct {
@@ -79,7 +85,8 @@ type fileConfig struct {
 		AdminPassword string `yaml:"admin_password"`
 	} `yaml:"auth"`
 	BuiltinAgent struct {
-		Token string `yaml:"token"`
+		Token         string `yaml:"token"`
+		SeedLocalOnly bool   `yaml:"seed_local_only"`
 	} `yaml:"builtin_agent"`
 	Agent struct {
 		Addr                string   `yaml:"addr"`
@@ -132,6 +139,7 @@ func Load(path string) (Config, error) {
 		AdminPassword:     env("HONEYPOT_ADMIN_PASSWORD", "Honeynet@123"),
 		PublicURL:         strings.TrimRight(env("HONEYPOT_PUBLIC_URL", "http://localhost:8080"), "/"),
 		TLSEnabled:        envBool("HONEYPOT_TLS_ENABLED", false),
+		LEAcceptedTerms:   strings.TrimSpace(os.Getenv("HONEYPOT_LE_ACCEPT_TOS")),
 		TLSCertFile:       strings.TrimSpace(os.Getenv("HONEYPOT_TLS_CERT_FILE")),
 		TLSKeyFile:        strings.TrimSpace(os.Getenv("HONEYPOT_TLS_KEY_FILE")),
 		WebDist:           env("HONEYPOT_WEB_DIST", "web/dist"),
@@ -179,6 +187,9 @@ func Load(path string) (Config, error) {
 	}
 
 	applyEnvironment(&cfg)
+	cfg.PiLocalPort = strings.TrimSpace(os.Getenv("HONEYPOT_PI_LOCAL_PORT"))
+	cfg.PiLocalModel = strings.TrimSpace(os.Getenv("HONEYPOT_PI_LOCAL_MODEL"))
+	cfg.PiLocalKeyFile = strings.TrimSpace(os.Getenv("HONEYPOT_PI_LOCAL_KEY_FILE"))
 	cfg.PublicURL = strings.TrimRight(cfg.PublicURL, "/")
 	cfg.AIBaseURL = strings.TrimRight(strings.TrimSpace(cfg.AIBaseURL), "/")
 	if cfg.AgentPublicURL == "" {
@@ -276,6 +287,7 @@ func applyFile(cfg *Config, raw fileConfig) {
 	assign(&cfg.AdminUsername, raw.Auth.AdminUsername)
 	assign(&cfg.AdminPassword, raw.Auth.AdminPassword)
 	assign(&cfg.BuiltinAgentToken, raw.BuiltinAgent.Token)
+	cfg.BuiltinSeedLocalOnly = raw.BuiltinAgent.SeedLocalOnly
 	assign(&cfg.AgentAddr, raw.Agent.Addr)
 	assign(&cfg.AgentPublicURL, raw.Agent.PublicURL)
 	assign(&cfg.PKIDir, raw.Agent.PKIDir)
@@ -380,6 +392,18 @@ func applyEnvironment(cfg *Config) {
 	if value := strings.TrimSpace(os.Getenv("HONEYPOT_CORS_ORIGINS")); value != "" {
 		cfg.CORSOrigins = split(value)
 	}
+}
+
+// LocalEnrollment reports whether the advertised Agent URL can only point
+// back at the installing machine. A proxied public URL need not match Addr.
+func (cfg Config) LocalEnrollment() bool {
+	u, err := url.Parse(cfg.AgentPublicURL)
+	if err != nil {
+		return false
+	}
+	name := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	ip := net.ParseIP(name)
+	return name == "localhost" || strings.HasSuffix(name, ".localhost") || ip.IsLoopback() || ip.IsUnspecified()
 }
 
 // UsesExternalConsoleCertificate reports whether the management console uses

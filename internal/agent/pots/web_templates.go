@@ -181,7 +181,7 @@ type WebTemplateService struct {
 	template     resolvedWebTemplate
 }
 
-func (s *WebTemplateService) Start(_ context.Context, target protocol.PotTarget, sink Sink) error {
+func (s *WebTemplateService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
 	template, err := resolveWebTemplate(s.templateRoot, s.code)
 	if err != nil {
 		return err
@@ -198,9 +198,10 @@ func (s *WebTemplateService) Start(_ context.Context, target protocol.PotTarget,
 	}
 	s.template = template
 	s.listener = listener
+	defense := newAIDefense(target.Config)
 	s.server = &http.Server{
 		Handler: http.MaxBytesHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			s.handle(w, r, sink)
+			s.handle(w, r, sink, defense)
 		}), 128<<10),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       30 * time.Second,
@@ -209,11 +210,11 @@ func (s *WebTemplateService) Start(_ context.Context, target protocol.PotTarget,
 			return context.WithValue(ctx, localAddressKey{}, connection.LocalAddr())
 		},
 	}
-	go func() { _ = s.server.Serve(listener) }()
+	go serveHTTP(ctx, listener, s.server)
 	return nil
 }
 
-func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink Sink) {
+func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink Sink, defense *aiDefense) {
 	defer r.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10+1))
 	truncated := len(raw) > 64<<10
@@ -246,6 +247,9 @@ func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink
 		}, "credential", s.code, "web-template"))
 	}
 
+	if defense.limit(w, r, raw, sink) {
+		return
+	}
 	asset, err := s.resolveRequestAsset(r)
 	if err != nil {
 		http.NotFound(w, r)

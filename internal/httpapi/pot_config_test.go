@@ -2,8 +2,13 @@ package httpapi
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/honeynet/honeynet/internal/store"
 )
 
 func TestNormalizePotConfigIPv4AndIPv6(t *testing.T) {
@@ -13,12 +18,10 @@ func TestNormalizePotConfigIPv4AndIPv6(t *testing.T) {
 		`{"bind":"[2001:db8::1]"}`: "2001:db8::1",
 		`{"bind":"::"}`:            "::",
 	} {
-		output, err := normalizePotConfig(json.RawMessage(input))
+		config, err := normalizePotConfig(json.RawMessage(input))
 		if err != nil {
 			t.Fatalf("normalize %s: %v", input, err)
 		}
-		var config map[string]any
-		_ = json.Unmarshal(output, &config)
 		if got, _ := config["bind"].(string); got != expected {
 			t.Fatalf("normalize %s bind=%q want %q", input, got, expected)
 		}
@@ -30,5 +33,125 @@ func TestNormalizePotConfigRejectsInvalidOrOversizedInput(t *testing.T) {
 		if _, err := normalizePotConfig(input); err == nil {
 			t.Fatalf("expected invalid config %q to fail", string(input[:min(len(input), 32)]))
 		}
+	}
+}
+
+func TestAIDefensePotAPI(t *testing.T) {
+	db := nodeStabilityTestDB(t)
+	if err := db.AutoMigrate(&store.PotService{}, &store.PotTemplate{}, &store.PotInstance{}); err != nil {
+		t.Fatal(err)
+	}
+	node := store.Node{Base: store.NewBase(), Name: "node", Capabilities: normalizeCapabilities([]string{"pot.http", "pot.ssh"})}
+	if err := db.Create(&node).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, code := range []string{"http", "ssh"} {
+		if err := db.Create(&store.PotService{Code: code, Name: code, DefaultPort: 8080}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	api := &API{db: db, agents: NewAgentGateway(db, nil)}
+	router := gin.New()
+	router.GET("/pots", api.listPots)
+	router.GET("/pots/:id", api.getPot)
+	router.POST("/pots", api.createPot)
+	router.PUT("/pots/:id", api.updatePot)
+	router.POST("/pots/:id/start", api.potAction("running"))
+	send := func(method, path, body string, want int) []byte {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		if rec.Code != want {
+			t.Fatalf("%s %s %s: got %d, want %d: %s", method, path, body, rec.Code, want, rec.Body)
+		}
+		return rec.Body.Bytes()
+	}
+	create := `{"node_id":"` + node.ID + `","service_code":"http","name":"demo","config":{"ai_defense":true}}`
+	send("POST", "/pots", create, 409)
+	send("POST", "/pots", strings.Replace(create, "http", "ssh", 1), 400)
+	for _, invalid := range []string{`"true"`, "1", "null", "{}", "[]"} {
+		send("POST", "/pots", strings.Replace(create, "true", invalid, 1), 400)
+	}
+	send("POST", "/pots", strings.Replace(create, "true", "false", 1), 201)
+	var pot store.PotInstance
+	if err := db.First(&pot).Error; err != nil {
+		t.Fatal(err)
+	}
+	const enable = `{"config":{"bind":"[::1]","title":"Portal","ai_defense":true}}`
+	path := "/pots/" + pot.ID
+	checkReadback := func(enabled bool) {
+		t.Helper()
+		type instance struct {
+			Config map[string]any `json:"config"`
+		}
+		var detail struct {
+			Data instance `json:"data"`
+		}
+		var list struct {
+			Data struct {
+				Items []instance `json:"items"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(send("GET", path, "", 200), &detail); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(send("GET", "/pots", "", 200), &list); err != nil || len(list.Data.Items) != 1 {
+			t.Fatalf("unexpected instance list: %#v, %v", list, err)
+		}
+		for _, item := range []instance{detail.Data, list.Data.Items[0]} {
+			if item.Config["ai_defense"] != enabled || item.Config["bind"] != "::1" || item.Config["title"] != "Portal" {
+				t.Fatalf("unexpected instance config: %v", item.Config)
+			}
+		}
+	}
+	send("PUT", path, enable, 409)
+	if err := db.Model(&node).Update("capabilities", normalizeCapabilities([]string{"pot.http", "web.ai_defense"})).Error; err != nil {
+		t.Fatal(err)
+	}
+	send("PUT", path, strings.Replace(enable, "true", `"false"`, 1), 400)
+	send("PUT", path, enable, 200)
+	send("PUT", path, `{"name":"Updated"}`, 200)
+	checkReadback(true)
+	if err := db.First(&pot).Error; err != nil {
+		t.Fatal(err)
+	}
+	if config := potProtocolTarget(pot).Config; config["ai_defense"] != true || config["bind"] != "::1" {
+		t.Fatalf("unexpected Agent config: %v", config)
+	}
+	if err := db.Model(&node).Update("capabilities", normalizeCapabilities([]string{"pot.http"})).Error; err != nil {
+		t.Fatal(err)
+	}
+	send("POST", path+"/start", "", 409)
+	send("PUT", path, strings.Replace(enable, "true", "false", 1), 200)
+	checkReadback(false)
+}
+
+func TestPotActionPersistenceFailureStopsDispatch(t *testing.T) {
+	db := nodeStabilityTestDB(t)
+	if err := db.AutoMigrate(&store.PotInstance{}); err != nil {
+		t.Fatal(err)
+	}
+	pot := store.PotInstance{Base: store.NewBase(), NodeID: "node", ServiceCode: "http", Name: "portal", Port: 8080, DesiredStatus: "running", ActualStatus: "running"}
+	if err := db.Create(&pot).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`CREATE TRIGGER reject_status BEFORE UPDATE OF desired_status ON pot_instances
+		BEGIN SELECT RAISE(ABORT, 'write failed'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	// A failed write must return before reaching either the hub or the Agent gateway.
+	api := &API{db: db}
+	router := gin.New()
+	router.POST("/pots/:id/stop", api.potAction("stopped"))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/pots/"+pot.ID+"/stop", nil))
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), `"code":"UPDATE_FAILED"`) {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body)
+	}
+	if err := db.First(&pot, "id = ?", pot.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if pot.DesiredStatus != "running" || pot.ActualStatus != "running" {
+		t.Fatalf("unexpected state after failed update: %+v", pot)
 	}
 }

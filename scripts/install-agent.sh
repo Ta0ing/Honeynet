@@ -40,6 +40,15 @@ done
 [ "$(id -u)" -eq 0 ] || { echo "Honeynet Agent installer must run as root" >&2; exit 1; }
 command -v systemctl >/dev/null 2>&1 || { echo "systemd is required" >&2; exit 1; }
 
+# The built-in Agent uses the same unit name and state directory. Never
+# replace it or change the Server's configuration directory permissions.
+if [ -e "$CONFIG_DIR/builtin-agent.json" ] ||
+   grep -Fq 'builtin-agent.json' /etc/systemd/system/honeynet-agent.service 2>/dev/null ||
+   { [ ! -f "$CONFIG_DIR/agent.json" ] && { [ -e "$CONFIG_DIR/server.yaml" ] || [ -e /etc/systemd/system/honeynet-server.service ]; }; }; then
+  echo "Honeynet Server host detected. Use the Server installer to manage the built-in Agent." >&2
+  exit 1
+fi
+
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PACKAGE_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 SOURCE_BIN=$PACKAGE_ROOT/bin/honeynet-agent
@@ -51,7 +60,8 @@ for required in "$SOURCE_BIN" "$SOURCE_GUARD" "$SOURCE_TEMPLATES/config.json" "$
 done
 
 systemctl stop honeynet-agent.service >/dev/null 2>&1 || true
-install -d -m 0700 -o root -g root "$CONFIG_DIR" "$STATE_DIR"
+if [ ! -d "$CONFIG_DIR" ]; then install -d -m 0700 -o root -g root "$CONFIG_DIR"; fi
+install -d -m 0700 -o root -g root "$STATE_DIR"
 install -d -m 0755 "$PREFIX/bin" "$PREFIX/libexec" "$TEMPLATE_BASE"
 install -m 0755 "$SOURCE_BIN" "$BIN.new"
 mv -f "$BIN.new" "$BIN"

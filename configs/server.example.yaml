@@ -22,6 +22,8 @@ auth:
 
 # 设置后，Server 会创建管理端同机的内置节点；同一 token 供本机 Agent 使用。
 builtin_agent:
+  # 仅影响首次创建的 5 个内置蜜罐，使用 127.0.0.1 和原端口加 18000。
+  seed_local_only: false
   token: "change-me-to-an-independent-random-token"
 
 # Agent 独立使用 TLS 1.3/mTLS 网关；即使控制台启用 TLS，也只有此端口校验节点客户端证书。

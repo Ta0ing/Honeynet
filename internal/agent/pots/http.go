@@ -21,7 +21,7 @@ type HTTPService struct {
 	tlsProvider TLSProvider
 }
 
-func (s *HTTPService) Start(_ context.Context, target protocol.PotTarget, sink Sink) error {
+func (s *HTTPService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
 	listener, err := net.Listen("tcp", listenAddress(target))
 	if err != nil {
 		return err
@@ -35,6 +35,7 @@ func (s *HTTPService) Start(_ context.Context, target protocol.PotTarget, sink S
 	s.listener = listener
 	title := configString(target.Config, "title", "Enterprise Management Portal")
 	body := configString(target.Config, "body", "")
+	defense := newAIDefense(target.Config)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer r.Body.Close()
 		raw, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
@@ -62,6 +63,9 @@ func (s *HTTPService) Start(_ context.Context, target protocol.PotTarget, sink S
 		if username != "" || password != "" {
 			sink(protocol.NewEvent("web.credential", endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context())), map[string]any{"username": username, "password": password, "path": r.URL.Path}, "credential"))
 		}
+		if defense.limit(w, r, raw, sink) {
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Server", "nginx")
 		if body != "" {
@@ -73,7 +77,7 @@ func (s *HTTPService) Start(_ context.Context, target protocol.PotTarget, sink S
 	s.server = &http.Server{Handler: http.MaxBytesHandler(handler, 128<<10), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 		return context.WithValue(ctx, localAddressKey{}, c.LocalAddr())
 	}}
-	go func() { _ = s.server.Serve(listener) }()
+	go serveHTTP(ctx, listener, s.server)
 	return nil
 }
 

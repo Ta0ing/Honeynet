@@ -17,6 +17,10 @@ import (
 )
 
 type updateState struct {
+	TaskID          string    `json:"task_id"`
+	RolloutID       string    `json:"rollout_id"`
+	Attempt         int       `json:"attempt"`
+	InstalledAt     time.Time `json:"installed_at"`
 	PreviousVersion string    `json:"previous_version"`
 	TargetVersion   string    `json:"target_version"`
 	ExecutablePath  string    `json:"executable_path"`
@@ -25,6 +29,10 @@ type updateState struct {
 	BootAttempts    int       `json:"boot_attempts"`
 	HealthDeadline  time.Time `json:"health_deadline"`
 	LastError       string    `json:"last_error,omitempty"`
+
+	// The guard can outlive several Agent versions. Keep the whole record,
+	// including task IDs and fields this launcher does not understand.
+	original map[string]json.RawMessage
 }
 
 func main() {
@@ -91,11 +99,11 @@ func main() {
 			state = initial
 		}
 		state.Status = "rolling_back"
-		state.LastError = fmt.Sprintf("updated Agent exited before health confirmation: %v", err)
+		state.LastError = rollbackReason(state.LastError, err)
 		_ = saveState(statePath, state)
 		if rollbackErr := restore(state.BackupPath, agent); rollbackErr != nil {
 			state.Status = "rollback_failed"
-			state.LastError = rollbackErr.Error()
+			state.LastError += "; restore previous Agent: " + rollbackErr.Error()
 			_ = saveState(statePath, state)
 			fatal(fmt.Errorf("automatic Agent rollback failed: %w", rollbackErr))
 		}
@@ -131,6 +139,17 @@ func agentStateDir(args []string) string {
 	return "/var/lib/honeynet-agent"
 }
 
+func rollbackReason(reason string, exitErr error) string {
+	message := "updated Agent exited before business readiness"
+	if exitErr != nil {
+		message += ": " + exitErr.Error()
+	}
+	if reason != "" {
+		message += ": " + reason
+	}
+	return message
+}
+
 func rollbackCandidate(state updateState, agent string) bool {
 	if state.Status != "awaiting_health" {
 		return false
@@ -152,7 +171,11 @@ func pendingUpdateStillUnhealthy(initial, fresh updateState, agent string, fresh
 	if freshErr != nil {
 		return true
 	}
-	return fresh.Status == "awaiting_health" &&
+	// Both timers can fire together. The Agent records rolling_back before
+	// replacing the executable. After Wait it is safe to replay that copy.
+	return (fresh.Status == "awaiting_health" || fresh.Status == "rolling_back") &&
+		fresh.TaskID == initial.TaskID && fresh.RolloutID == initial.RolloutID &&
+		(fresh.Attempt == 0 || fresh.Attempt == initial.Attempt) && fresh.InstalledAt.Equal(initial.InstalledAt) &&
 		fresh.ExecutablePath == initial.ExecutablePath &&
 		fresh.BackupPath == initial.BackupPath &&
 		fresh.PreviousVersion == initial.PreviousVersion &&
@@ -165,14 +188,35 @@ func loadState(path string) (updateState, error) {
 	if err != nil {
 		return state, err
 	}
-	return state, json.Unmarshal(data, &state)
+	if err := json.Unmarshal(data, &state); err != nil {
+		return state, err
+	}
+	err = json.Unmarshal(data, &state.original)
+	return state, err
+}
+
+func (s updateState) rollbackRecord() any {
+	if s.original == nil {
+		return s
+	}
+	record := make(map[string]any, len(s.original)+1)
+	for key, value := range s.original {
+		record[key] = value
+	}
+	record["status"] = s.Status
+	if s.LastError != "" {
+		record["last_error"] = s.LastError
+	} else {
+		delete(record, "last_error")
+	}
+	return record
 }
 
 func saveState(path string, state updateState) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(state, "", "  ")
+	data, err := json.MarshalIndent(state.rollbackRecord(), "", "  ")
 	if err != nil {
 		return err
 	}

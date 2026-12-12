@@ -1,0 +1,33 @@
+.followups { color: var(--text-1); line-height: 1.65; }
+.followups p { margin: 0; color: var(--text-2); font-size: 13px; }
+.followup-create { display: flex; gap: 10px; margin: 16px 0 22px; }
+.followup-create .arco-select { flex: 1; min-width: 0; }
+.followup-item { border-top: 1px solid var(--border); padding-block: 18px; }
+.followup-item header, .followup-item footer, .followup-item h3, .pi-follow-action {
+  display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px;
+}
+.followup-item h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.followup-item a { text-decoration: none; color: rgb(var(--primary-6)); }
+.followup-item a:hover { text-decoration: underline; }
+.followup-item footer, .followup-item small, .followup-item p { color: var(--text-2); font-size: 12px; font-weight: 400; }
+.followup-item p { margin-top: 4px; }
+.followup-state { color: var(--text-2); font-size: 13px; }
+.followup-state.increased, .followup-state.late { color: rgb(var(--orangered-6)); }
+.followup-item table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 12px 0; font-variant-numeric: tabular-nums; }
+.followup-item th, .followup-item td { text-align: right; padding: 5px 6px; overflow-wrap: anywhere; font-weight: 400; }
+.followup-item thead { background: var(--panel-muted); color: var(--text-2); }
+.followup-item th:first-child { text-align: left; }
+.followups summary { cursor: pointer; padding-block: 10px; font-weight: 500; }
+.pi-follow-action { margin-top: 6px; }
+.pi-briefing .pi-follow-action a { margin: 0; }
+.overview-deployment .arco-card-header { flex-wrap: wrap; height: auto; min-height: 46px; gap: 4px; padding-block: 8px; }
+.overview-deployment .arco-card-header-title { flex: none; }
+.overview-deployment .arco-card-header-extra { margin-left: auto; min-width: 0; }
+.followup-history { font-size: 12px; margin-bottom: 10px; }
+.followup-history summary { color: var(--text-2); padding-block: 2px; }
+.followup-history ol { padding: 0; list-style: none; }
+.followup-history li { border-left: 2px solid var(--border); padding-left: 10px; margin: 12px 0; }
+.followup-history p { font-variant-numeric: tabular-nums; margin-top: 0; }
+.followup-finish { padding: 10px 12px; background: var(--panel-muted); border-radius: 6px; margin-top: 10px; }
+.followup-finish p { margin: 0 0 8px; }
+.followup-item footer strong { color: var(--text-1); font-size: 13px; }

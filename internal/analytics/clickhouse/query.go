@@ -31,6 +31,24 @@ func (b queryBuilder) where() string {
 	return " WHERE " + strings.Join(b.conditions, " AND ")
 }
 
+// clickhouse-go binds positional time.Time arguments at second precision.
+// Compare DateTime64(3) events at their stored precision. Round an inclusive
+// lower bound up if it falls between two representable instants.
+const eventMillisSQL = "fromUnixTimestamp64Milli(?, 'UTC')"
+
+func (b *queryBuilder) eventTimeRange(from, to time.Time) {
+	if !from.IsZero() {
+		millis := from.UnixMilli()
+		if from.Nanosecond()%int(time.Millisecond) != 0 {
+			millis++
+		}
+		b.add("event_time >= "+eventMillisSQL, millis)
+	}
+	if !to.IsZero() {
+		b.add("event_time <= "+eventMillisSQL, to.UnixMilli())
+	}
+}
+
 func eventConditions(filter analytics.EventFilter) (queryBuilder, error) {
 	if err := analytics.ValidateRange(filter.From, filter.To); err != nil {
 		return queryBuilder{}, err
@@ -51,6 +69,13 @@ func eventConditions(filter analytics.EventFilter) (queryBuilder, error) {
 	if filter.EventType != "" {
 		builder.add("event_type = ?", filter.EventType)
 	}
+	if filter.RiskLevel != "" {
+		rank := analytics.EventRiskRank(filter.RiskLevel)
+		if rank < 0 {
+			return queryBuilder{}, fmt.Errorf("unsupported event risk %q", filter.RiskLevel)
+		}
+		builder.add(eventRiskSQL+" = ?", rank)
+	}
 	switch filter.EventClass {
 	case "credential":
 		builder.add("has_credential = 1")
@@ -68,14 +93,13 @@ func eventConditions(filter analytics.EventFilter) (queryBuilder, error) {
 	if filter.ExactSourceIP != "" {
 		builder.add("src_ip = ?", filter.ExactSourceIP)
 	}
-	if !filter.From.IsZero() {
-		builder.add("event_time >= ?", filter.From.UTC())
+	if filter.ExactTargetIP != "" {
+		builder.add("dst_ip = ?", filter.ExactTargetIP)
 	}
-	if !filter.To.IsZero() {
-		builder.add("event_time <= ?", filter.To.UTC())
-	}
+	builder.eventTimeRange(filter.From, filter.To)
 	if filter.Cursor != nil {
-		builder.add("(event_time < ? OR (event_time = ? AND event_id < ?))", filter.Cursor.EventTime.UTC(), filter.Cursor.EventTime.UTC(), filter.Cursor.EventID)
+		at := filter.Cursor.EventTime.UnixMilli()
+		builder.add("(event_time < "+eventMillisSQL+" OR (event_time = "+eventMillisSQL+" AND event_id < ?))", at, at, filter.Cursor.EventID)
 	}
 	return builder, nil
 }
@@ -89,11 +113,9 @@ func (r *Repository) List(ctx context.Context, filter analytics.EventFilter) (an
 	var total uint64
 	totalKnown := !filter.CursorMode && !filter.SkipTotal
 	if totalKnown {
-		countBuilder, countErr := eventConditions(analytics.EventFilter{
-			NodeID: filter.NodeID, PotID: filter.PotID, DecoyID: filter.DecoyID, Service: filter.Service,
-			EventType: filter.EventType, EventClass: filter.EventClass, SourceIP: filter.SourceIP, From: filter.From, To: filter.To,
-			ExactSourceIP: filter.ExactSourceIP,
-		})
+		countFilter := filter
+		countFilter.Cursor = nil
+		countBuilder, countErr := eventConditions(countFilter)
 		if countErr != nil {
 			return analytics.EventPage{}, countErr
 		}
@@ -158,7 +180,8 @@ func (r *Repository) Dashboard(ctx context.Context, from, to time.Time) (analyti
 	if err := analytics.ValidateRange(from, to); err != nil {
 		return analytics.DashboardStats{}, err
 	}
-	builder := rangeConditions(from, to)
+	builder := queryBuilder{}
+	builder.eventTimeRange(from, to)
 	var stats analytics.DashboardStats
 	if err := r.conn.QueryRow(ctx, "SELECT count() FROM "+r.tableSQL()+" FINAL"+builder.where(), builder.arguments...).Scan(&stats.Events); err != nil {
 		return analytics.DashboardStats{}, fmt.Errorf("query clickhouse dashboard: %w", err)
@@ -171,7 +194,7 @@ func (r *Repository) Trends(ctx context.Context, from, to time.Time) ([]analytic
 		return nil, err
 	}
 	builder := rangeConditions(from, to)
-	rows, err := r.conn.Query(ctx, "SELECT toStartOfDay(event_time) AS day,count() AS count FROM "+r.tableSQL()+" FINAL"+builder.where()+" GROUP BY day ORDER BY day", builder.arguments...)
+	rows, err := r.conn.Query(ctx, "SELECT toStartOfDay(event_time, 'UTC') AS day,count() AS count FROM "+r.tableSQL()+" FINAL"+builder.where()+" GROUP BY day ORDER BY day", builder.arguments...)
 	if err != nil {
 		return nil, fmt.Errorf("query clickhouse trends: %w", err)
 	}
@@ -189,26 +212,38 @@ func (r *Repository) Trends(ctx context.Context, from, to time.Time) ([]analytic
 	return items, rows.Err()
 }
 
-func (r *Repository) TopAttackers(ctx context.Context, from, to time.Time, limit int) ([]analytics.AttackerCount, error) {
-	if err := analytics.ValidateRange(from, to); err != nil {
-		return nil, err
+func (r *Repository) TopAttackers(ctx context.Context, from, to time.Time, exactSourceIP string) ([]analytics.AttackerCount, error) {
+	if from.IsZero() || to.Before(from) || to.Sub(from) > 7*24*time.Hour {
+		return nil, fmt.Errorf("invalid source activity window")
 	}
-	builder := rangeConditions(from, to)
-	builder.add("src_ip != ''")
-	limit = analytics.ClampLimit(limit, 10, 1000)
-	query := "SELECT src_ip,argMax(geo,event_time) AS geo,count() AS count,max(event_time) AS last_seen FROM " + r.tableSQL() + " FINAL" + builder.where() + " GROUP BY src_ip ORDER BY count DESC,last_seen DESC LIMIT ?"
-	arguments := append(append([]any(nil), builder.arguments...), uint64(limit))
-	rows, err := r.conn.Query(ctx, query, arguments...)
+	builder := queryBuilder{}
+	builder.eventTimeRange(from, to)
+	if exactSourceIP != "" {
+		builder.add("src_ip = ?", exactSourceIP)
+	} else {
+		builder.add("trimBoth(src_ip) != ''")
+	}
+	query := `SELECT src_ip,
+		argMaxIf(trimBoth(geo), tuple(event_time, event_id), trimBoth(geo) != '') AS latest_geo,
+		count() AS n, min(event_time), max(event_time) AS last_seen,
+		uniqExactIf(trimBoth(node_id), trimBoth(node_id) != ''),
+		uniqExactIf(lower(trimBoth(service)), lower(trimBoth(service)) NOT IN ('', 'sense', 'decoy')),
+		uniqExactIf(trimBoth(pot_id), trimBoth(pot_id) != '')
+		FROM ` + r.tableSQL() + ` FINAL` + builder.where() + `
+		GROUP BY src_ip ORDER BY n DESC, last_seen DESC, src_ip ASC LIMIT 10`
+	rows, err := r.conn.Query(ctx, query, builder.arguments...)
 	if err != nil {
 		return nil, fmt.Errorf("query clickhouse top attackers: %w", err)
 	}
 	defer rows.Close()
-	items := make([]analytics.AttackerCount, 0, limit)
+	items := make([]analytics.AttackerCount, 0, 10)
 	for rows.Next() {
 		var item analytics.AttackerCount
-		if err := rows.Scan(&item.SourceIP, &item.Geo, &item.Count, &item.LastSeen); err != nil {
+		if err := rows.Scan(&item.SourceIP, &item.Geo, &item.Count, &item.FirstSeen, &item.LastSeen,
+			&item.NodeCount, &item.ServiceCount, &item.PotCount); err != nil {
 			return nil, err
 		}
+		item.FirstSeen = item.FirstSeen.UTC()
 		item.LastSeen = item.LastSeen.UTC()
 		items = append(items, item)
 	}

@@ -14,15 +14,18 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
 var (
+	ErrAlreadyRunning   = errors.New("target version is already running")
 	ErrRestartRequired  = errors.New("Agent restart required to activate update")
 	ErrRollbackRequired = errors.New("Agent update health check failed; rollback activated")
 )
 
 type Command struct {
+	Attempt   int    `json:"attempt,omitempty"`
 	TaskID    string `json:"task_id"`
 	RolloutID string `json:"rollout_id"`
 	Version   string `json:"version"`
@@ -35,20 +38,27 @@ type Command struct {
 }
 
 type State struct {
-	TaskID          string    `json:"task_id"`
-	RolloutID       string    `json:"rollout_id"`
-	PreviousVersion string    `json:"previous_version"`
-	TargetVersion   string    `json:"target_version"`
-	ExecutablePath  string    `json:"executable_path"`
-	BackupPath      string    `json:"backup_path"`
-	Status          string    `json:"status"`
-	BootAttempts    int       `json:"boot_attempts"`
-	InstalledAt     time.Time `json:"installed_at"`
-	HealthDeadline  time.Time `json:"health_deadline"`
-	LastError       string    `json:"last_error,omitempty"`
+	Attempt          int       `json:"attempt,omitempty"`
+	Baseline         *Health   `json:"baseline,omitempty"`
+	BusinessReady    bool      `json:"business_ready,omitempty"`
+	PotRevision      int64     `json:"pot_revision,omitempty"`
+	RuleDigest       string    `json:"rule_digest,omitempty"`
+	TaskID           string    `json:"task_id"`
+	RolloutID        string    `json:"rollout_id"`
+	PreviousVersion  string    `json:"previous_version"`
+	TargetVersion    string    `json:"target_version"`
+	ExecutablePath   string    `json:"executable_path"`
+	BackupPath       string    `json:"backup_path"`
+	Status           string    `json:"status"`
+	BootAttempts     int       `json:"boot_attempts"`
+	RollbackAttempts int       `json:"rollback_attempts,omitempty"`
+	InstalledAt      time.Time `json:"installed_at"`
+	HealthDeadline   time.Time `json:"health_deadline"`
+	LastError        string    `json:"last_error,omitempty"`
 }
 
 type Manager struct {
+	mu              sync.Mutex
 	StateDir        string
 	CurrentVersion  string
 	PublicKey       string
@@ -58,6 +68,8 @@ type Manager struct {
 }
 
 func (m *Manager) CheckStartup() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	state, err := m.loadState()
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -65,9 +77,22 @@ func (m *Manager) CheckStartup() error {
 	if err != nil {
 		return err
 	}
-	if state.Status == "rolling_back" && m.CurrentVersion == state.PreviousVersion {
-		state.Status = "rolled_back"
-		return m.saveState(state)
+	if state.Status == "rolling_back" {
+		if m.CurrentVersion == state.PreviousVersion {
+			state.Status = "rolled_back"
+			return m.saveState(state)
+		}
+		// Allow one interrupted restore to finish. A backup starting the
+		// wrong version must not trigger an unbounded restart loop.
+		if state.RollbackAttempts >= 2 {
+			state.Status = "rollback_failed"
+			state.LastError = fmt.Sprintf("rollback expected %s, running %s: %s", state.PreviousVersion, m.CurrentVersion, state.LastError)
+			return m.saveState(state)
+		}
+		if err := m.rollback(&state); err != nil {
+			return err
+		}
+		return ErrRollbackRequired
 	}
 	if state.Status != "awaiting_health" {
 		return nil
@@ -81,7 +106,7 @@ func (m *Manager) CheckStartup() error {
 	}
 	state.BootAttempts++
 	if state.BootAttempts > 3 || time.Now().After(state.HealthDeadline) {
-		state.LastError = "new Agent did not confirm a healthy control connection"
+		state.LastError = readinessFailure(state.LastError)
 		if err := m.rollback(&state); err != nil {
 			return err
 		}
@@ -90,10 +115,15 @@ func (m *Manager) CheckStartup() error {
 	return m.saveState(state)
 }
 
-// WaitForHealth enforces the signed update health deadline even when the new
-// Agent process stays alive but never establishes its authenticated control
-// connection. ConfirmHealthy changes the state after hello.ack, making this a
-// no-op when startup succeeds normally.
+func readinessFailure(reason string) string {
+	if reason == "" {
+		reason = "no acknowledged control heartbeat"
+	}
+	return "Agent business readiness deadline or boot limit exceeded: " + reason
+}
+
+// WaitForHealth enforces the deadline even for a live process with a broken
+// control connection, a missing configuration snapshot or a failed listener.
 func (m *Manager) WaitForHealth(ctx context.Context) error {
 	state, err := m.loadState()
 	if errors.Is(err, os.ErrNotExist) || err == nil && state.Status != "awaiting_health" {
@@ -113,30 +143,47 @@ func (m *Manager) WaitForHealth(ctx context.Context) error {
 		return nil
 	case <-timer.C:
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	initial := state
 	state, err = m.loadState()
-	if err != nil || state.Status != "awaiting_health" {
+	if err != nil || state.Status != "awaiting_health" || state.TaskID != initial.TaskID ||
+		state.Attempt != initial.Attempt || !state.InstalledAt.Equal(initial.InstalledAt) {
 		return err
 	}
-	state.LastError = "new Agent did not establish a healthy control connection before the deadline"
+	state.LastError = readinessFailure(state.LastError)
 	if err := m.rollback(&state); err != nil {
 		return err
 	}
 	return ErrRollbackRequired
 }
 
-func (m *Manager) Install(ctx context.Context, client *http.Client, command Command) error {
+func (m *Manager) Install(ctx context.Context, client *http.Client, command Command, baseline Health) error {
+	if err := baseline.Check(nil); err != nil {
+		return fmt.Errorf("upgrade baseline: %w", err)
+	}
+	if command.TaskID == "" || command.RolloutID == "" {
+		return errors.New("upgrade task and rollout IDs are required")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if state, err := m.loadState(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	} else if state.Status == "awaiting_health" || state.Status == "rolling_back" {
+		return errors.New("previous Agent upgrade is still pending")
+	}
 	if strings.TrimSpace(m.PublicKey) == "" {
 		return errors.New("trusted update public key is not configured")
 	}
 	if command.OS != runtime.GOOS || command.Arch != runtime.GOARCH {
 		return fmt.Errorf("update platform %s/%s does not match %s/%s", command.OS, command.Arch, runtime.GOOS, runtime.GOARCH)
 	}
-	if command.Version == m.CurrentVersion {
-		return errors.New("target version is already running")
-	}
 	descriptor := Descriptor{Version: command.Version, OS: command.OS, Arch: command.Arch, SHA256: command.SHA256, Size: command.Size}
 	if err := Verify(m.PublicKey, command.Signature, descriptor); err != nil {
 		return err
+	}
+	if command.Version == m.CurrentVersion {
+		return ErrAlreadyRunning
 	}
 	downloadURL, err := m.resolveDownloadURL(command.URL)
 	if err != nil {
@@ -195,6 +242,7 @@ func (m *Manager) Install(ctx context.Context, client *http.Client, command Comm
 		return fmt.Errorf("stage Agent beside executable: %w", err)
 	}
 	state := State{
+		Attempt: command.Attempt, Baseline: &baseline,
 		TaskID: command.TaskID, RolloutID: command.RolloutID, PreviousVersion: m.CurrentVersion, TargetVersion: command.Version,
 		ExecutablePath: current, BackupPath: backupPath, Status: "awaiting_health", InstalledAt: time.Now(), HealthDeadline: time.Now().Add(2 * time.Minute),
 	}
@@ -225,26 +273,6 @@ func (m *Manager) resolveDownloadURL(value string) (string, error) {
 	return base.ResolveReference(reference).String(), nil
 }
 
-func (m *Manager) ConfirmHealthy() error {
-	state, err := m.loadState()
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if state.Status != "awaiting_health" || state.TargetVersion != m.CurrentVersion {
-		return nil
-	}
-	state.Status = "healthy"
-	state.LastError = ""
-	if err := m.saveState(state); err != nil {
-		return err
-	}
-	_ = os.Remove(state.BackupPath)
-	return nil
-}
-
 func (m *Manager) Status() *State {
 	state, err := m.loadState()
 	if err != nil {
@@ -255,12 +283,13 @@ func (m *Manager) Status() *State {
 
 func (m *Manager) rollback(state *State) error {
 	state.Status = "rolling_back"
+	state.RollbackAttempts++
 	if err := m.saveState(*state); err != nil {
 		return err
 	}
 	if err := restoreExecutable(state.BackupPath, state.ExecutablePath, m.statePath(), m.ServiceName); err != nil {
 		state.Status = "rollback_failed"
-		state.LastError = err.Error()
+		state.LastError += "; restore previous Agent: " + err.Error()
 		_ = m.saveState(*state)
 		return fmt.Errorf("restore previous Agent: %w", err)
 	}

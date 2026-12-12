@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/honeynet/honeynet/internal/config"
+	"github.com/honeynet/honeynet/internal/consolecert"
 	"github.com/honeynet/honeynet/internal/nodepki"
 )
 
@@ -69,6 +70,29 @@ func TestExternalTLSInstallCommandsUseSystemTrustWithoutEmbeddingAgentCA(t *test
 	}
 	if !strings.Contains(windows, "-CASHA256") || !strings.Contains(windows, authority.CAFingerprint()) {
 		t.Fatalf("external Console TLS Windows command lost Agent gateway CA pinning: %s", windows)
+	}
+}
+
+func TestPublicIPInstallerKeepsGatewayPinOnly(t *testing.T) {
+	authority, err := nodepki.LoadOrCreate(t.TempDir(), []string{"127.0.0.1"}, 400*24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := &API{cfg: config.Config{TLSEnabled: true, LEAcceptedTerms: "terms", PublicURL: "https://192.0.2.40", AgentPublicURL: "https://127.0.0.1:8443"}, pki: authority}
+	api.consoleStatus = func() consolecert.Status { return consolecert.Status{State: "pending"} }
+	if !strings.Contains(api.installCommand("node-id", "test-token"), "--cacert") {
+		t.Fatal("missing bootstrap CA while order pending")
+	}
+	api.consoleStatus = func() consolecert.Status { return consolecert.Status{State: "ready", Trusted: true} }
+	commands := api.installCommands("node-id", "test-token")
+	if commands["local_enrollment"] != true {
+		t.Fatal("local Agent URL was not marked")
+	}
+	for _, os := range []string{"linux", "windows"} {
+		installer := commands[os].(string)
+		if strings.Contains(installer, "--cacert") || strings.Contains(installer, "Import-Certificate") || !strings.Contains(installer, authority.CAFingerprint()) {
+			t.Fatalf("wrong trust configuration for %s", os)
+		}
 	}
 }
 

@@ -37,11 +37,11 @@ func (a *API) updateAIConfig(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "INVALID_ARGUMENT", "AI 配置格式错误")
 		return
 	}
-	settings, err := a.aiSettings.Update(c.Request.Context(), aimodule.SettingsUpdate{
+	settings, err := a.aiSettings.UpdateAndApply(c.Request.Context(), aimodule.SettingsUpdate{
 		Enabled: req.Enabled, Provider: req.Provider, BaseURL: req.BaseURL, APIKey: req.APIKey,
 		Model: req.Model, TimeoutSeconds: req.TimeoutSeconds, SendRawPacket: req.SendRawPacket,
 		ClearAPIKey: req.ClearAPIKey,
-	})
+	}, a.ai)
 	if err != nil {
 		if errors.Is(err, aimodule.ErrInvalidSettings) {
 			message := strings.TrimPrefix(err.Error(), aimodule.ErrInvalidSettings.Error()+": ")
@@ -49,10 +49,6 @@ func (a *API) updateAIConfig(c *gin.Context) {
 			return
 		}
 		fail(c, http.StatusInternalServerError, "AI_CONFIG_SAVE_FAILED", "保存 AI 配置失败")
-		return
-	}
-	if err := a.ai.Replace(settings.Config); err != nil {
-		fail(c, http.StatusInternalServerError, "AI_CONFIG_APPLY_FAILED", "AI 配置已保存，但运行时更新失败")
 		return
 	}
 	ok(c, settings.View())

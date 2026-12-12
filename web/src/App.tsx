@@ -1,27 +1,28 @@
-import type { ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { Button, Result } from '@arco-design/web-react';
 import { useAuth } from './store';
 import ConsoleLayout from './components/ConsoleLayout';
 import Login from './pages/Login';
-import Dashboard from './pages/Dashboard';
-import Nodes from './pages/Nodes';
-import Pots from './pages/Pots';
-import Templates from './pages/Templates';
-import Decoys from './pages/Decoys';
-import Events from './pages/Events';
-import Alerts from './pages/Alerts';
-import Assets from './pages/Assets';
-import Intel from './pages/Intel';
-import System from './pages/System';
-import Releases from './pages/Releases';
-import Scanners from './pages/Scanners';
-import Credentials from './pages/Credentials';
-import Services from './pages/Services';
-import SecurityScreen from './pages/SecurityScreen';
-import DetectionRules from './pages/DetectionRules';
-import AIAnalysis from './pages/AIAnalysis';
-import PlatformConfig from './pages/PlatformConfig';
+
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Nodes = lazy(() => import('./pages/Nodes'));
+const Pots = lazy(() => import('./pages/Pots'));
+const Templates = lazy(() => import('./pages/Templates'));
+const Decoys = lazy(() => import('./pages/Decoys'));
+const Events = lazy(() => import('./pages/Events'));
+const Alerts = lazy(() => import('./pages/Alerts'));
+const Assets = lazy(() => import('./pages/Assets'));
+const Intel = lazy(() => import('./pages/Intel'));
+const System = lazy(() => import('./pages/System'));
+const Releases = lazy(() => import('./pages/Releases'));
+const Scanners = lazy(() => import('./pages/Scanners'));
+const Credentials = lazy(() => import('./pages/Credentials'));
+const Services = lazy(() => import('./pages/Services'));
+const SecurityScreen = lazy(() => import('./pages/SecurityScreen'));
+const DetectionRules = lazy(() => import('./pages/DetectionRules'));
+const AIAnalysis = lazy(() => import('./pages/AIAnalysis'));
+const PlatformConfig = lazy(() => import('./pages/PlatformConfig'));
 
 function AdminOnly({ children }: { children: ReactNode }) {
   const role = useAuth((state) => state.user?.role);
@@ -33,7 +34,7 @@ export default function App() {
   if (!token) return <Routes><Route path="/login" element={<Login />} /><Route path="*" element={<Navigate to="/login" replace />} /></Routes>;
   return (
     <Routes>
-      <Route path="/screen" element={<SecurityScreen />} />
+      <Route path="/screen" element={<Suspense fallback={null}><SecurityScreen /></Suspense>} />
       <Route element={<ConsoleLayout />}>
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/nodes" element={<Nodes />} />

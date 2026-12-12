@@ -16,7 +16,7 @@ const statusMeta: Record<string, StatusMeta> = {
   cancelled: { label: '已取消', color: 'gray' },
   pending: { label: '等待下发', color: 'gray' },
   deploying: { label: '下载并验签', color: 'blue' },
-  restarting: { label: '重启确认中', color: 'purple' },
+  restarting: { label: '等待业务就绪', color: 'purple' },
   succeeded: { label: '升级成功', color: 'green' },
   failed: { label: '升级失败', color: 'red' },
   rolled_back: { label: '已自动回滚', color: 'orange' },
@@ -118,14 +118,24 @@ export default function Releases() {
   ];
 
   const taskColumns: any[] = [
-    { title: '节点', width: 210, render: (_: unknown, task: any) => <div><Typography.Text bold>{task.node?.name || task.node_id}</Typography.Text><br /><Typography.Text type="secondary">{task.node?.group || '未分组'} · {task.node?.os || '未知'}/{task.node?.arch || '未知'}</Typography.Text></div> },
-    { title: '版本变化', width: 180, render: (_: unknown, task: any) => <Typography.Text code>{task.from_version || '未知'} → {task.target_version}</Typography.Text> },
+    { title: '节点', width: 164, render: (_: unknown, task: any) => <div><Typography.Text bold>{task.node?.name || task.node_id}</Typography.Text><br /><Typography.Text type="secondary">{task.node?.group || '未分组'} · {task.node?.os || '未知'}/{task.node?.arch || '未知'}</Typography.Text></div> },
+    { title: '版本变化', width: 164, render: (_: unknown, task: any) => <Typography.Text code>{task.from_version || '未知'} → {task.target_version}</Typography.Text> },
     { title: '波次', dataIndex: 'wave', width: 80, render: (value: number) => `第 ${Number(value) + 1} 波` },
-    { title: '状态', dataIndex: 'status', width: 130, render: (value: string) => { const meta = metaFor(value); return <Tag color={meta.color}>{meta.label}</Tag>; } },
+    { title: '状态', dataIndex: 'status', width: 122, render: (value: string) => { const meta = metaFor(value); return <Tag color={meta.color}>{meta.label}</Tag>; } },
     { title: '尝试', dataIndex: 'attempt', width: 70, render: (value: number) => `${Number(value || 0)} 次` },
-    { title: '确认版本', dataIndex: 'confirmed_version', width: 120, render: (value: string) => value || '—' },
-    { title: '完成时间', dataIndex: 'completed_at', width: 180, render: (value: string) => formatTime(value) },
-    { title: '结果', render: (_: unknown, task: any) => task.last_error ? <Tooltip content={task.last_error}><Typography.Text type="error" ellipsis>{task.last_error}</Typography.Text></Tooltip> : <Typography.Text type="secondary">—</Typography.Text> },
+    { title: '确认版本', dataIndex: 'confirmed_version', width: 100, render: (value: string) => value || '—' },
+    { title: '完成时间', dataIndex: 'completed_at', width: 164, render: (value: string) => formatTime(value) },
+    { title: '结果', width: 202, render: (_: unknown, task: any) => {
+      if (task.status === 'succeeded' && task.confirmed_pot_revision > 0 && task.confirmed_rule_digest) {
+        return <Tooltip content={`规则 SHA-256 · ${task.confirmed_rule_digest}`}>
+          <span tabIndex={0}>业务已就绪 · 配置 v{task.confirmed_pot_revision}</span>
+        </Tooltip>;
+      }
+      if (!task.last_error) return <Typography.Text type="secondary">—</Typography.Text>;
+      const waiting = task.status === 'restarting' || task.status === 'deploying';
+      const detail = task.last_error === 'waiting for stable business readiness' ? '正在确认服务持续稳定' : task.last_error;
+      return <Tooltip content={detail}><Typography.Text type={waiting ? 'secondary' : 'error'} ellipsis>{detail}</Typography.Text></Tooltip>;
+    } },
   ];
   const rolloutColumns: any[] = [
     { title: '发布任务', width: 210, render: (_: unknown, row: any) => <div><Typography.Text bold>{row.rollout.name}</Typography.Text><br /><Typography.Text type="secondary">目标 Agent {row.rollout.version}</Typography.Text></div> },
@@ -147,13 +157,13 @@ export default function Releases() {
   ];
 
   return <>
-    <PageHeader title="Agent 远程升级" description="由 Server 统一发布签名制品；Linux 节点支持灰度下发、健康确认和进程外自动回滚" extra={role === 'admin' && <Space>
+    <PageHeader title="Agent 远程升级" description="Linux 节点按波次升级，确认业务就绪后再继续。Windows 提供签名离线包。" extra={role === 'admin' && <Space>
       <Button icon={<IconRefresh />} loading={scan.isPending} onClick={() => setScanVisible(true)}>扫描并签名构建</Button>
       <Button type="primary" icon={<IconPlus />} disabled={!releases.data?.some((item) => item.available !== false)} onClick={() => setVisible(true)}>新建灰度发布</Button>
     </Space>} />
-    <Alert type="info" content="升级包由 Server 使用 Ed25519 签名。Linux Agent 由不可随升级替换的稳定守护器监督；新版本无法启动、提前退出或 2 分钟内未建立健康控制连接时，会恢复原二进制并回报结果。Windows 构建继续提供签名离线安装包，本版本不允许进入远程灰度任务。" style={{ marginBottom: 16 }} />
+    <Alert type="info" content="升级后核验规则、蜜罐监听和事件队列。两次有效心跳至少间隔 30 秒。新版本未能启动、提前退出或 2 分钟内未就绪时，守护器自动回滚。" style={{ marginBottom: 16 }} />
     <Card title="已签名 Agent 版本" className="panel-card"><Table rowKey={(row) => row.release.id} loading={releases.isLoading} data={releases.data || []} columns={releaseColumns} pagination={false} scroll={{ x: 1080 }} expandedRowRender={(row) => <Table rowKey="id" size="small" data={row.builds || []} columns={buildColumns} pagination={false} scroll={{ x: 900 }} />} /></Card>
-    <Card title="灰度发布与回滚记录" className="panel-card"><Table rowKey={(row) => row.rollout.id} loading={rollouts.isLoading} data={rollouts.data || []} columns={rolloutColumns} pagination={{ pageSize: 10 }} scroll={{ x: 1080 }} expandedRowRender={(row) => <Table rowKey="id" size="small" data={row.tasks || []} columns={taskColumns} pagination={false} scroll={{ x: 1250 }} />} /></Card>
+    <Card title="灰度发布与回滚记录" className="panel-card"><Table rowKey={(row) => row.rollout.id} loading={rollouts.isLoading} data={rollouts.data || []} columns={rolloutColumns} pagination={{ pageSize: 10 }} scroll={{ x: 1080 }} expandedRowRender={(row) => <Table rowKey="id" size="small" data={row.tasks || []} columns={taskColumns} pagination={false} scroll={{ x: 1090 }} />} /></Card>
 
     <Modal title="扫描并签名 Agent 构建" visible={scanVisible} onCancel={() => setScanVisible(false)} onOk={() => scan.mutate()} confirmLoading={scan.isPending} style={{ width: 560 }}>
       <Alert type="warning" content="Server 将扫描 downloads_dir 中现有的各平台 Agent 二进制。若同版本存在进行中或暂停的发布任务，将拒绝重新签名。" style={{ marginBottom: 16 }} />

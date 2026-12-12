@@ -202,6 +202,12 @@ GUARD=$PREFIX/libexec/honeynet-agent-guard
 LEGACY_BIN=/usr/local/bin/honeynet-agent
 BIN_DOWNLOAD=/tmp/honeynet-agent-$$
 CONFIG_DIR=/etc/honeynet
+if [ -e "$CONFIG_DIR/builtin-agent.json" ] ||
+   grep -Fq 'builtin-agent.json' /etc/systemd/system/honeynet-agent.service 2>/dev/null ||
+   { [ ! -f "$CONFIG_DIR/agent.json" ] && { [ -e "$CONFIG_DIR/server.yaml" ] || [ -e /etc/systemd/system/honeynet-server.service ]; }; }; then
+  echo "Honeynet Server host detected. Use the Server installer to manage the built-in Agent." >&2
+  exit 1
+fi
 STATE_DIR=/var/lib/honeynet-agent
 TEMPLATE_DIR=$PREFIX/templates/web
 TEMPLATE_ARCHIVE=/tmp/honeynet-web-templates-$$.tar.gz
@@ -311,6 +317,10 @@ func (a *API) installPowerShell(c *gin.Context) {
 	param([Parameter(Mandatory=$true)][string]$Server,[Parameter(Mandatory=$true)][string]$AgentURL,[Parameter(Mandatory=$true)][string]$CASHA256,[Parameter(Mandatory=$true)][string]$NodeID,[Parameter(Mandatory=$true)][string]$Token)
   $arch = if ([Environment]::Is64BitOperatingSystem) { "amd64" } else { "386" }
   $base = Join-Path $env:ProgramData "Honeynet"
+  if ((Test-Path -LiteralPath (Join-Path $base 'server.yaml')) -or
+      (Test-Path -LiteralPath (Join-Path $base 'builtin-agent.json'))) {
+    throw 'Honeynet Server host detected. Use the Server installer to manage the built-in Agent.'
+  }
   $bin = Join-Path $base "honeynet-agent.exe"
   $binDownload = Join-Path $env:TEMP "honeynet-agent.exe.new"
   $config = Join-Path $base "agent.json"

@@ -1,11 +1,27 @@
 package store
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
 	"github.com/honeynet/honeynet/internal/agent/pots"
 )
+
+func TestAIDefenseServiceSchema(t *testing.T) {
+	for _, code := range []string{"http", "https", "web-template", "tomcat", "ssh", "redis"} {
+		var schema struct {
+			Properties map[string]map[string]any `json:"properties"`
+		}
+		if err := json.Unmarshal(potServiceSchema(code), &schema); err != nil {
+			t.Fatal(err)
+		}
+		defense, exists := schema.Properties["ai_defense"]
+		if exists != (code != "ssh" && code != "redis") || exists && (defense["type"] != "boolean" || defense["default"] != false) {
+			t.Fatalf("%s: unexpected ai_defense schema: %v", code, defense)
+		}
+	}
+}
 
 func TestPotServiceCatalogContract(t *testing.T) {
 	seeds := potServiceSeeds()

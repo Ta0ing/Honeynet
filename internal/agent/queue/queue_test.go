@@ -2,9 +2,12 @@ package queue
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,8 +55,67 @@ func TestQueueFullPreservesOldestUnacknowledgedEvents(t *testing.T) {
 	if err := q.Add(protocol.Event{EventID: "new-event", EventType: "web.request"}); err != ErrFull {
 		t.Fatalf("Add error = %v, want ErrFull", err)
 	}
+	if err := q.CheckReady(); !errors.Is(err, ErrFull) {
+		t.Fatalf("full queue reported ready: %v", err)
+	}
 	if q.Len() != maxPendingEvents || q.Batch(1)[0].EventID != "pending" {
 		t.Fatalf("full queue mutated existing evidence")
+	}
+}
+
+func TestCheckReadyVerifiesPersistenceWithoutChangingEvidence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.json")
+	q, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.CheckReady(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) || q.Len() != 0 || len(q.Notify()) != 0 {
+		t.Fatalf("probe created a pending event or queue: %v", err)
+	}
+	if err := q.Add(protocol.Event{EventID: "kept"}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.CheckReady(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(filepath.Dir(path))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("probe left files: %v, %v", files, err)
+	}
+	if err := os.Mkdir(path+".tmp", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.CheckReady(); err == nil {
+		t.Fatal("probe accepted an unusable queue staging file")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) || q.Len() != 1 || len(q.Notify()) != 1 {
+		t.Fatalf("probe changed pending evidence: %v", err)
+	}
+}
+
+func TestQueueReopensLargeDeadLettersAroundTornLine(t *testing.T) {
+	dir := t.TempDir()
+	large := `{"event":{"event_id":"large","raw_packet":"` + strings.Repeat("X", 5<<20) + `"}}`
+	data := large + "\n" + `{"event":{"event_id":"torn"` + "\n" + `{"event":{"event_id":"last"}}`
+	if err := os.WriteFile(filepath.Join(dir, "dead-letter-events.jsonl"), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	q, err := Open(filepath.Join(dir, "events.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"large", "last"} {
+		if _, ok := q.deadLetterIDs[id]; !ok || len(q.deadLetterIDs) != 2 {
+			t.Fatalf("loaded dead-letter IDs: %v", q.deadLetterIDs)
+		}
 	}
 }
 

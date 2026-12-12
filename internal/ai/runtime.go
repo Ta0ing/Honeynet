@@ -19,9 +19,10 @@ const (
 // client atomically, so in-flight requests finish with their original client
 // while subsequent requests immediately use the new configuration.
 type Runtime struct {
-	mu     sync.RWMutex
-	config Config
-	client *Client
+	mu       sync.RWMutex
+	config   Config
+	client   *Client
+	revision uint64
 }
 
 func NewRuntime(config Config) (*Runtime, error) {
@@ -29,7 +30,7 @@ func NewRuntime(config Config) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Runtime{config: normalized, client: New(normalized)}, nil
+	return &Runtime{config: normalized, client: New(normalized), revision: 1}, nil
 }
 
 func (r *Runtime) Replace(config Config) error {
@@ -37,17 +38,35 @@ func (r *Runtime) Replace(config Config) error {
 	if err != nil {
 		return err
 	}
-	client := New(normalized)
-	r.mu.Lock()
-	r.config, r.client = normalized, client
-	r.mu.Unlock()
+	r.replaceNormalized(normalized)
 	return nil
 }
 
+func (r *Runtime) replaceNormalized(config Config) {
+	client := New(config)
+	r.mu.Lock()
+	r.config, r.client = config, client
+	r.revision++
+	r.mu.Unlock()
+}
+
 func (r *Runtime) Analyze(ctx context.Context, request Request) (Response, error) {
+	return r.analyze(ctx, request, nil)
+}
+
+// AnalyzeAt pins a step of a multi-request workflow to the configuration that
+// started it. Even a key rotation with unchanged public settings invalidates it.
+func (r *Runtime) AnalyzeAt(ctx context.Context, request Request, expected Status) (Response, error) {
+	return r.analyze(ctx, request, &expected)
+}
+
+func (r *Runtime) analyze(ctx context.Context, request Request, expected *Status) (Response, error) {
 	r.mu.RLock()
-	client := r.client
+	client, revision := r.client, r.revision
 	r.mu.RUnlock()
+	if expected != nil && revision != expected.revision {
+		return Response{}, errors.New("AI 配置已更新")
+	}
 	if client == nil {
 		return Response{}, errors.New("AI 提供商尚未初始化")
 	}
@@ -56,9 +75,11 @@ func (r *Runtime) Analyze(ctx context.Context, request Request) (Response, error
 
 func (r *Runtime) Status() Status {
 	r.mu.RLock()
-	config := r.config
+	config, revision := r.config, r.revision
 	r.mu.RUnlock()
-	return statusFromConfig(config)
+	status := statusFromConfig(config)
+	status.revision = revision
+	return status
 }
 
 func (r *Runtime) ExecutionSettings() (time.Duration, bool) {

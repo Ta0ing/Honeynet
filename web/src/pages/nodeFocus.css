@@ -1,0 +1,31 @@
+.node-focus-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-2);
+  margin-bottom: 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.node-focus-bar code { color: var(--text-1); }
+.node-focus-bar .arco-btn { background: var(--panel-bg); border: 1px solid var(--border); }
+.node-directory > .arco-empty { padding: 36px 14px; }
+.node-directory .node-pot-pages { margin: 14px 0 0; }
+.node-directory .node-pot-card { overflow-wrap: anywhere; }
+.node-queue-forecast {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 16px;
+  line-height: 1.6;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.node-queue-forecast strong { font-size: 13px; font-weight: 500; color: rgb(var(--primary-7)); }
+@media (max-width: 820px) {
+  .node-focus-bar code { display: block; margin-top: 4px; }
+  .node-directory .arco-table-pagination { overflow-x: auto; justify-content: flex-start; }
+}

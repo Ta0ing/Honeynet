@@ -366,9 +366,11 @@ func (a *API) afterDetectionRuleChange() {
 	if err := a.refreshDetectionMatcher(); err != nil {
 		return
 	}
+	if rules, _, err := loadAgentRules(a.db); err == nil {
+		a.db.Model(&store.Node{}).Where("detection_rule_digest <> ?", detection.Digest(rules)).Update("detection_rule_status", "stale")
+	}
 	a.agents.BroadcastDetectionRules()
 	revision, count := a.serverDetectionRuleStatus()
-	a.db.Model(&store.Node{}).Where("detection_rule_revision <> ?", revision).Update("detection_rule_status", "stale")
 	a.hub.Broadcast("detection.rules", gin.H{"revision": revision, "revision_text": strconv.FormatInt(revision, 10), "rule_count": count})
 }
 

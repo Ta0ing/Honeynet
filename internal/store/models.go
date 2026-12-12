@@ -83,7 +83,14 @@ type Node struct {
 	Capabilities                   datatypes.JSON   `json:"capabilities" gorm:"type:json"`
 	LastHeartbeatAt                *time.Time       `json:"last_heartbeat_at"`
 	QueuedEvents                   int              `json:"queued_events" gorm:"not null;default:0"`
+	HealthObservation              datatypes.JSON   `json:"-" gorm:"type:json"`
+	PotRevision                    int64            `json:"pot_revision" gorm:"not null;default:1"`
+	PotAppliedRevision             int64            `json:"pot_applied_revision" gorm:"not null;default:0"`
+	PotSyncStatus                  string           `json:"pot_sync_status" gorm:"size:16;not null;default:pending"`
+	PotSyncError                   string           `json:"pot_sync_error,omitempty" gorm:"size:1024"`
+	PotSyncedAt                    *time.Time       `json:"pot_synced_at,omitempty"`
 	DetectionRuleRevision          int64            `json:"detection_rule_revision" gorm:"not null;default:0;index"`
+	DetectionRuleDigest            string           `json:"detection_rule_digest,omitempty" gorm:"size:64;not null;default:''"`
 	DetectionRuleCount             int              `json:"detection_rule_count" gorm:"not null;default:0"`
 	DetectionRuleStatus            string           `json:"detection_rule_status" gorm:"size:32;not null;default:pending;index"`
 	DetectionRuleSyncedAt          *time.Time       `json:"detection_rule_synced_at,omitempty"`
@@ -143,6 +150,7 @@ type PotInstance struct {
 	Config        datatypes.JSON `json:"config" gorm:"type:json"`
 	DesiredStatus string         `json:"desired_status" gorm:"size:32;index;not null;default:stopped"`
 	ActualStatus  string         `json:"actual_status" gorm:"size:32;index;not null;default:pending"`
+	LastError     string         `json:"last_error,omitempty" gorm:"size:1024"`
 	Node          *Node          `json:"node,omitempty" gorm:"foreignKey:NodeID"`
 	Service       *PotService    `json:"service,omitempty" gorm:"foreignKey:ServiceCode;references:Code"`
 	Template      *PotTemplate   `json:"template,omitempty" gorm:"foreignKey:TemplateID"`
@@ -174,13 +182,13 @@ type Decoy struct {
 }
 
 type AttackEvent struct {
-	EventID            string         `json:"event_id" gorm:"type:char(36);primaryKey"`
+	EventID            string         `json:"event_id" gorm:"type:char(36);primaryKey;index:idx_event_time,priority:2"`
 	NodeID             string         `json:"node_id" gorm:"type:char(36);index:idx_event_node_time;not null"`
 	PotID              string         `json:"pot_id" gorm:"type:char(36);index"`
 	DecoyID            string         `json:"decoy_id,omitempty" gorm:"type:char(36);index"`
 	Service            string         `json:"service" gorm:"size:64;index:idx_event_service_time"`
 	EventType          string         `json:"event_type" gorm:"size:96;index"`
-	Timestamp          time.Time      `json:"ts" gorm:"column:ts;index:idx_event_node_time,priority:2;index:idx_event_service_time,priority:2"`
+	Timestamp          time.Time      `json:"ts" gorm:"column:ts;index:idx_event_time,priority:1;index:idx_event_node_time,priority:2;index:idx_event_service_time,priority:2"`
 	SrcIP              string         `json:"src_ip" gorm:"size:64;index:idx_event_src_time"`
 	SrcPort            int            `json:"src_port"`
 	DstIP              string         `json:"dst_ip" gorm:"size:64"`
@@ -419,18 +427,20 @@ type UpgradeRollout struct {
 
 type UpgradeTask struct {
 	Base
-	RolloutID        string     `json:"rollout_id" gorm:"type:char(36);uniqueIndex:idx_rollout_node;index;not null"`
-	NodeID           string     `json:"node_id" gorm:"type:char(36);uniqueIndex:idx_rollout_node;index;not null"`
-	BuildID          string     `json:"build_id" gorm:"type:char(36);index;not null"`
-	Wave             int        `json:"wave" gorm:"index;not null"`
-	FromVersion      string     `json:"from_version" gorm:"size:64"`
-	TargetVersion    string     `json:"target_version" gorm:"size:64;index;not null"`
-	Status           string     `json:"status" gorm:"size:32;index;not null;default:pending"`
-	Attempt          int        `json:"attempt" gorm:"not null;default:0"`
-	LastError        string     `json:"last_error,omitempty" gorm:"size:1024"`
-	StartedAt        *time.Time `json:"started_at"`
-	CompletedAt      *time.Time `json:"completed_at"`
-	ConfirmedVersion string     `json:"confirmed_version" gorm:"size:64"`
+	RolloutID            string     `json:"rollout_id" gorm:"type:char(36);uniqueIndex:idx_rollout_node;index;not null"`
+	NodeID               string     `json:"node_id" gorm:"type:char(36);uniqueIndex:idx_rollout_node;index;not null"`
+	BuildID              string     `json:"build_id" gorm:"type:char(36);index;not null"`
+	Wave                 int        `json:"wave" gorm:"index;not null"`
+	FromVersion          string     `json:"from_version" gorm:"size:64"`
+	TargetVersion        string     `json:"target_version" gorm:"size:64;index;not null"`
+	Status               string     `json:"status" gorm:"size:32;index;not null;default:pending"`
+	Attempt              int        `json:"attempt" gorm:"not null;default:0"`
+	LastError            string     `json:"last_error,omitempty" gorm:"size:1024"`
+	StartedAt            *time.Time `json:"started_at"`
+	CompletedAt          *time.Time `json:"completed_at"`
+	ConfirmedVersion     string     `json:"confirmed_version" gorm:"size:64"`
+	ConfirmedPotRevision int64      `json:"confirmed_pot_revision" gorm:"not null;default:0"`
+	ConfirmedRuleDigest  string     `json:"confirmed_rule_digest" gorm:"size:64"`
 }
 
 type IOC struct {

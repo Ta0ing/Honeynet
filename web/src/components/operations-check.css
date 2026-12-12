@@ -1,0 +1,20 @@
+.operations-check { color: var(--text-1); line-height: 1.6; }
+.check-tools, .check-node, .check-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.check-kpis { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--panel-muted); padding: 14px 16px; margin: 18px 0 12px; gap: 10px; border-radius: 6px; }
+.check-kpis dt, .check-list p, .check-note { color: var(--text-2); font-size: 13px; }
+.check-kpis dd { font-size: 23px; font-weight: 600; font-variant-numeric: tabular-nums; margin: 2px 0 0; }
+.check-note, .check-list p { margin: 5px 0; }
+.operations-check small { color: var(--text-3); font-size: 12px; }
+.check-list { list-style: none; margin: 16px 0; padding: 0; }
+.check-list li { padding: 16px 0; border-top: 1px solid var(--border); }
+.check-node { align-items: baseline; overflow-wrap: anywhere; }
+.check-node strong { font-size: 15px; font-weight: 600; }
+.check-node > span { color: var(--text-2); font-size: 13px; }
+.check-actions { margin-top: 10px; justify-content: flex-start; gap: 8px 18px; }
+.check-actions button { margin-left: auto; }
+.check-actions a { font-size: 13px; color: rgb(var(--primary-6)); text-decoration: none; }
+.check-actions a:hover, .check-actions a:focus-visible { text-decoration: underline; }
+@media (max-width: 480px) {
+  .check-kpis { grid-template-columns: 1fr 1fr; }
+  .check-actions { gap: 8px 12px; }
+}

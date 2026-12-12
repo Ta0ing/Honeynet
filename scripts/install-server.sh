@@ -9,8 +9,11 @@ NETWORK_LIB=$SCRIPT_DIR/lib/network.sh
 PREFIX=/opt/honeynet
 CONFIG_DIR=/etc/honeynet
 CONFIG_PATH=$CONFIG_DIR/server.yaml
+BOOTSTRAP=$CONFIG_DIR/.server-bootstrap
+BOOTSTRAP_SAVED=0
 AGENT_CONFIG=$CONFIG_DIR/builtin-agent.json
 AGENT_STATE=/var/lib/honeynet-agent
+AGENT_UNIT=/etc/systemd/system/honeynet-agent.service
 BUILTIN_AGENT_BIN=$PREFIX/agent/bin/honeynet-agent
 BUILTIN_AGENT_GUARD=$PREFIX/agent/libexec/honeynet-agent-guard
 LISTEN=:8080
@@ -36,6 +39,7 @@ THREAT_INTEL_PASSWORD=${HONEYPOT_THREAT_INTEL_ARCHIVE_PASSWORD:-}
 THREAT_INTEL_ENV=$CONFIG_DIR/threat-intelligence.env
 START_SERVICES=1
 ENABLE_BUILTIN=1
+SEED_LOCAL_ONLY=false
 ENABLE_CLICKHOUSE=1
 CLICKHOUSE_PREVIOUSLY_RUNNING=0
 CLICKHOUSE_BACKUP=
@@ -45,7 +49,7 @@ CLICKHOUSE_ENV_EXISTED=0
 ANALYTICS_CONFIG_EXISTED=0
 
 usage() {
-  echo "Usage: $0 --mysql-dsn DSN [--public-url URL] [--listen :8080|[::]:8080] [--console-tls|--no-console-tls] [--agent-listen :8443|[::]:8443] [--agent-public-url URL] [--admin-user USER] [--admin-password PASSWORD] [--jwt-secret SECRET] [--ipip-db FILE] [--server-only|--skip-builtin-agent] [--skip-clickhouse] [--no-start]"
+  echo "Usage: $0 --mysql-dsn DSN [--public-url URL] [--listen :8080|[::]:8080] [--console-tls|--no-console-tls] [--agent-listen :8443|[::]:8443] [--agent-public-url URL] [--admin-user USER] [--admin-password PASSWORD] [--jwt-secret SECRET] [--ipip-db FILE] [--local-builtin] [--server-only|--skip-builtin-agent] [--skip-clickhouse] [--no-start]"
 }
 
 random_hex() {
@@ -59,6 +63,51 @@ random_hex() {
 yaml_quote() {
   escaped=$(printf '%s' "$1" | sed "s/'/''/g")
   printf "'%s'" "$escaped"
+}
+
+# The Server seeds MySQL before opening its listeners. A failed first start
+# can leave a real admin account even after rolling back server.yaml.
+read_bootstrap() {
+  [ -f "$BOOTSTRAP" ] && [ ! -L "$BOOTSTRAP" ] &&
+    [ "$(stat -c '%u:%a:%h' "$BOOTSTRAP")" = 0:600:1 ] || return 1
+  {
+    IFS= read -r format && [ "$format" = honeynet-bootstrap-v1 ] &&
+    IFS= read -r ADMIN_USER && IFS= read -r ADMIN_PASSWORD &&
+    IFS= read -r JWT_SECRET && IFS= read -r BUILTIN_TOKEN &&
+    IFS= read -r saved_local && ! IFS= read -r extra && [ -z "$extra" ]
+  } < "$BOOTSTRAP" || return 1
+  [ -n "$ADMIN_USER" ] && [ -n "$ADMIN_PASSWORD" ] && [ -n "$JWT_SECRET" ] && [ -n "$BUILTIN_TOKEN" ] || return 1
+  case "$saved_local" in true) SEED_LOCAL_ONLY=true ;; false) ;; *) return 1 ;; esac
+  BOOTSTRAP_SAVED=1
+}
+
+save_bootstrap() {
+  temp=$(mktemp "$CONFIG_DIR/.server-bootstrap.XXXXXX")
+  if ! chmod 0600 "$temp" ||
+     ! printf '%s\n' honeynet-bootstrap-v1 "$ADMIN_USER" "$ADMIN_PASSWORD" "$JWT_SECRET" "$BUILTIN_TOKEN" "$SEED_LOCAL_ONLY" > "$temp" ||
+     ! ln -T "$temp" "$BOOTSTRAP"; then
+    rm -f "$temp"
+    return 1
+  fi
+  rm -f "$temp"
+  BOOTSTRAP_SAVED=1
+}
+
+check_agent_ownership() {
+  # Standalone and built-in Agents share the historical unit name and state
+  # path. Only a known built-in installation may be upgraded in place.
+  unit=$(systemctl show -p LoadState -p ExecStart honeynet-agent.service 2>/dev/null || true)
+  if ! printf '%s\n' "$unit" | grep -qx 'LoadState=not-found'; then
+    [ -f "$CONFIG_PATH" ] && [ -f "$AGENT_CONFIG" ] || return 1
+    printf '%s\n' "$unit" | grep -Fq "$AGENT_CONFIG" || return 1
+  fi
+  if [ -e "$AGENT_UNIT" ] || [ -L "$AGENT_UNIT" ]; then
+    [ -f "$CONFIG_PATH" ] && [ -f "$AGENT_CONFIG" ] && grep -Fq "$AGENT_CONFIG" "$AGENT_UNIT" || return 1
+  fi
+  if [ ! -f "$CONFIG_PATH" ]; then
+    [ ! -e "$CONFIG_DIR/agent.json" ] && [ ! -e "$AGENT_CONFIG" ] || return 1
+    [ ! -d "$AGENT_STATE" ] || [ -z "$(find "$AGENT_STATE" -mindepth 1 -print -quit)" ] || return 1
+  fi
 }
 
 server_tls_enabled_from_config() {
@@ -123,6 +172,7 @@ while [ "$#" -gt 0 ]; do
     --jwt-secret) JWT_SECRET=$2; shift 2 ;;
     --ipip-db) IPIP_DB=$2; shift 2 ;;
     --server-only|--skip-builtin-agent) ENABLE_BUILTIN=0; shift ;;
+    --local-builtin) SEED_LOCAL_ONLY=true; shift ;;
     --skip-clickhouse) ENABLE_CLICKHOUSE=0; shift ;;
     --no-start) START_SERVICES=0; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -189,12 +239,24 @@ PACKAGE_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 if [ -f "$PACKAGE_ROOT/SERVER_ONLY" ]; then
   ENABLE_BUILTIN=0
 fi
-for required in "$PACKAGE_ROOT/bin/honeynet-server" "$PACKAGE_ROOT/web/dist/index.html"; do
+for required in "$PACKAGE_ROOT/bin/honeynet-server" "$PACKAGE_ROOT/web/dist/index.html" "$PACKAGE_ROOT/deploy/systemd/honeynet-server.service"; do
   if [ ! -f "$required" ]; then
     echo "Incomplete release package: missing $required" >&2
     exit 1
   fi
 done
+if [ ! -d "$PACKAGE_ROOT/rules/builtin" ] || [ -z "$(find "$PACKAGE_ROOT/rules/builtin" -type f -print -quit)" ]; then
+  echo "Incomplete release package: missing built-in rules" >&2
+  exit 1
+fi
+if [ -f "$CONFIG_PATH" ] && [ ! -f "$AGENT_CONFIG" ] && [ "$ENABLE_BUILTIN" -eq 1 ]; then
+  if [ -n "$(yaml_scalar_from_config builtin_agent token "$CONFIG_PATH")" ]; then
+    echo "Missing $AGENT_CONFIG. Restore it or use --server-only to leave the Agent untouched." >&2
+    exit 1
+  fi
+  echo "Preserving existing Server-only configuration."
+  ENABLE_BUILTIN=0
+fi
 if [ "$ENABLE_CLICKHOUSE" -eq 1 ]; then
   for required in \
     "$PACKAGE_ROOT/deploy/clickhouse/compose.yaml" \
@@ -224,12 +286,16 @@ if [ "$ENABLE_CLICKHOUSE" -eq 1 ]; then
   }
 fi
 if [ "$ENABLE_BUILTIN" -eq 1 ]; then
-  for required in "$PACKAGE_ROOT/bin/honeynet-agent" "$PACKAGE_ROOT/bin/honeynet-agent-guard" "$PACKAGE_ROOT/templates/web/services/config.json"; do
+  for required in "$PACKAGE_ROOT/bin/honeynet-agent" "$PACKAGE_ROOT/bin/honeynet-agent-guard" "$PACKAGE_ROOT/templates/web/services/config.json" "$PACKAGE_ROOT/deploy/systemd/honeynet-agent.service"; do
     if [ ! -f "$required" ]; then
       echo "Incomplete built-in Agent package: missing $required (use --server-only to install only Server)" >&2
       exit 1
     fi
   done
+  if ! check_agent_ownership; then
+    echo "Cannot establish ownership of honeynet-agent.service or its state. Use --server-only to preserve the existing Agent." >&2
+    exit 1
+  fi
 fi
 if [ -z "$IPIP_DB" ] && [ -f "$PACKAGE_ROOT/geoip/ipip.ipdb" ]; then
   IPIP_DB=$PACKAGE_ROOT/geoip/ipip.ipdb
@@ -275,12 +341,20 @@ if [ ! -f "$CONFIG_PATH" ]; then
     echo "--mysql-dsn is required for the first installation." >&2
     exit 2
   fi
+  if [ -e "$BOOTSTRAP" ] || [ -L "$BOOTSTRAP" ]; then
+    read_bootstrap || { echo "Invalid or unsafe first-install recovery file: $BOOTSTRAP" >&2; exit 1; }
+    echo "Reusing protected credentials from the previous first start." >&2
+  fi
   if [ -z "$ADMIN_PASSWORD" ]; then
     ADMIN_PASSWORD=$(random_hex)
     GENERATED_PASSWORD=1
   fi
   [ -n "$JWT_SECRET" ] || JWT_SECRET=$(random_hex)
   [ -n "$BUILTIN_TOKEN" ] || BUILTIN_TOKEN=$(random_hex)
+  case "$ADMIN_USER$ADMIN_PASSWORD$JWT_SECRET$BUILTIN_TOKEN" in
+    *'
+'*) echo "First-install credentials must be single-line values." >&2; exit 2 ;;
+  esac
   NEW_CONFIG=1
 fi
 
@@ -362,7 +436,8 @@ if [ "$ENABLE_CLICKHOUSE" -eq 1 ]; then
     ANALYTICS_CONFIG_EXISTED=1
     cp -a /etc/honeynet/analytics.yaml "$CLICKHOUSE_BACKUP/analytics.yaml"
   fi
-  trap rollback_clickhouse_assets EXIT INT TERM HUP
+  trap rollback_clickhouse_assets EXIT
+  trap 'exit 1' INT TERM HUP
   install -d -m 0755 "$PREFIX/deploy/clickhouse/init" "$PREFIX/migrations/clickhouse" "$PREFIX/scripts"
   install -m 0644 "$PACKAGE_ROOT/deploy/clickhouse/compose.yaml" "$PREFIX/deploy/clickhouse/compose.yaml"
   install -m 0644 "$PACKAGE_ROOT/deploy/clickhouse/init/bootstrap.sh" "$PREFIX/deploy/clickhouse/init/bootstrap.sh"
@@ -377,7 +452,7 @@ if [ "$ENABLE_CLICKHOUSE" -eq 1 ]; then
   done
   "$PREFIX/scripts/install-clickhouse.sh"
   chown -R root:root "$PREFIX/deploy/clickhouse" "$PREFIX/migrations/clickhouse" "$PREFIX/scripts"
-  trap - EXIT INT TERM HUP
+  # Keep the rollback handler active until the native snapshot is complete.
 fi
 
 # Snapshot the working Server installation only after ClickHouse has passed its
@@ -406,19 +481,19 @@ if [ -f /etc/systemd/system/honeynet-server.service ]; then
   SERVER_UNIT_EXISTED=1
   cp -a /etc/systemd/system/honeynet-server.service "$INSTALL_BACKUP/honeynet-server.service"
 fi
-if [ -f /etc/systemd/system/honeynet-agent.service ]; then
+if [ "$ENABLE_BUILTIN" -eq 1 ] && [ -f "$AGENT_UNIT" ]; then
   AGENT_UNIT_EXISTED=1
-  cp -a /etc/systemd/system/honeynet-agent.service "$INSTALL_BACKUP/honeynet-agent.service"
+  cp -a "$AGENT_UNIT" "$INSTALL_BACKUP/honeynet-agent.service"
 fi
 if systemctl is-active --quiet honeynet-server.service 2>/dev/null; then SERVER_WAS_RUNNING=1; fi
-if systemctl is-active --quiet honeynet-agent.service 2>/dev/null; then AGENT_WAS_RUNNING=1; fi
+if [ "$ENABLE_BUILTIN" -eq 1 ] && systemctl is-active --quiet honeynet-agent.service 2>/dev/null; then AGENT_WAS_RUNNING=1; fi
 if systemctl is-enabled --quiet honeynet-server.service 2>/dev/null; then SERVER_WAS_ENABLED=1; fi
-if systemctl is-enabled --quiet honeynet-agent.service 2>/dev/null; then AGENT_WAS_ENABLED=1; fi
+if [ "$ENABLE_BUILTIN" -eq 1 ] && systemctl is-enabled --quiet honeynet-agent.service 2>/dev/null; then AGENT_WAS_ENABLED=1; fi
 if [ -f "$CONFIG_PATH" ]; then
   CONFIG_EXISTED=1
   cp -a "$CONFIG_PATH" "$INSTALL_BACKUP/server.yaml"
 fi
-if [ -f "$AGENT_CONFIG" ]; then
+if [ "$ENABLE_BUILTIN" -eq 1 ] && [ -f "$AGENT_CONFIG" ]; then
   AGENT_CONFIG_EXISTED=1
   cp -a "$AGENT_CONFIG" "$INSTALL_BACKUP/builtin-agent.json"
 fi
@@ -443,7 +518,7 @@ rollback_server_install() {
   status=$?
   trap - EXIT INT TERM HUP
   echo "Honeynet Server installation failed; restoring the previous native runtime." >&2
-  systemctl stop honeynet-agent.service >/dev/null 2>&1 || true
+  if [ "$ENABLE_BUILTIN" -eq 1 ]; then systemctl stop honeynet-agent.service >/dev/null 2>&1 || true; fi
   systemctl stop honeynet-server.service >/dev/null 2>&1 || true
   if [ "$PREFIX_EXISTED" -eq 1 ] && [ -d "$INSTALL_BACKUP/prefix" ]; then
     rm -rf "$PREFIX"
@@ -460,7 +535,7 @@ rollback_server_install() {
   if [ "$AGENT_CONFIG_EXISTED" -eq 1 ]; then
     install -d -m 0750 -o root -g honeynet "$CONFIG_DIR"
     cp -a "$INSTALL_BACKUP/builtin-agent.json" "$AGENT_CONFIG"
-  else
+  elif [ "$ENABLE_BUILTIN" -eq 1 ]; then
     rm -f "$AGENT_CONFIG"
   fi
   if [ "$PKI_EXISTED" -eq 1 ]; then
@@ -496,9 +571,9 @@ rollback_server_install() {
     rm -f /etc/systemd/system/honeynet-server.service
   fi
   if [ "$AGENT_UNIT_EXISTED" -eq 1 ]; then
-    cp -a "$INSTALL_BACKUP/honeynet-agent.service" /etc/systemd/system/honeynet-agent.service
-  else
-    rm -f /etc/systemd/system/honeynet-agent.service
+    cp -a "$INSTALL_BACKUP/honeynet-agent.service" "$AGENT_UNIT"
+  elif [ "$ENABLE_BUILTIN" -eq 1 ]; then
+    rm -f "$AGENT_UNIT"
   fi
   systemctl daemon-reload >/dev/null 2>&1 || true
   if [ "$SERVER_WAS_ENABLED" -eq 1 ]; then
@@ -508,15 +583,17 @@ rollback_server_install() {
   fi
   if [ "$AGENT_WAS_ENABLED" -eq 1 ]; then
     systemctl enable honeynet-agent.service >/dev/null 2>&1 || true
-  else
+  elif [ "$ENABLE_BUILTIN" -eq 1 ]; then
     systemctl disable honeynet-agent.service >/dev/null 2>&1 || true
   fi
   [ "$SERVER_WAS_RUNNING" -eq 0 ] || systemctl start honeynet-server.service >/dev/null 2>&1 || true
   [ "$AGENT_WAS_RUNNING" -eq 0 ] || systemctl start honeynet-agent.service >/dev/null 2>&1 || true
+  if [ "$BOOTSTRAP_SAVED" -eq 1 ]; then echo "First-start credentials retained for retry at $BOOTSTRAP." >&2; fi
   rm -rf "$INSTALL_BACKUP"
   exit "$status"
 }
-trap rollback_server_install EXIT INT TERM HUP
+trap rollback_server_install EXIT
+trap 'exit 1' INT TERM HUP
 
 if [ "$ENABLE_BUILTIN" -eq 1 ]; then
   systemctl stop honeynet-agent.service >/dev/null 2>&1 || true
@@ -618,6 +695,7 @@ if [ "$NEW_CONFIG" -eq 1 ]; then
     printf '  admin_username: %s\n' "$(yaml_quote "$ADMIN_USER")"
     printf '  admin_password: %s\n' "$(yaml_quote "$ADMIN_PASSWORD")"
     echo "builtin_agent:"
+    printf '  seed_local_only: %s\n' "$SEED_LOCAL_ONLY"
     if [ "$ENABLE_BUILTIN" -eq 1 ]; then
       printf '  token: %s\n' "$(yaml_quote "$BUILTIN_TOKEN")"
     else
@@ -660,7 +738,7 @@ fi
 
 install -m 0644 "$PACKAGE_ROOT/deploy/systemd/honeynet-server.service" /etc/systemd/system/honeynet-server.service
 if [ "$ENABLE_BUILTIN" -eq 1 ]; then
-  install -m 0644 "$PACKAGE_ROOT/deploy/systemd/honeynet-agent.service" /etc/systemd/system/honeynet-agent.service
+  install -m 0644 "$PACKAGE_ROOT/deploy/systemd/honeynet-agent.service" "$AGENT_UNIT"
 fi
 systemctl daemon-reload
 systemctl enable honeynet-server.service >/dev/null
@@ -669,6 +747,7 @@ if [ "$ENABLE_BUILTIN" -eq 1 ] && [ -f "$AGENT_CONFIG" ]; then
 fi
 
 if [ "$START_SERVICES" -eq 1 ]; then
+  if [ "$NEW_CONFIG" -eq 1 ] && [ "$BOOTSTRAP_SAVED" -eq 0 ]; then save_bootstrap; fi
   systemctl start honeynet-server.service
   console_healthcheck() {
     if [ "$CONSOLE_TLS_ENABLED" -eq 1 ]; then
@@ -704,6 +783,7 @@ elif [ "$ENABLE_CLICKHOUSE" -eq 1 ] && [ "$CLICKHOUSE_PREVIOUSLY_RUNNING" -eq 0 
 fi
 
 trap - EXIT INT TERM HUP
+if [ "$BOOTSTRAP_SAVED" -eq 1 ]; then rm -f "$BOOTSTRAP"; fi
 rm -rf "$INSTALL_BACKUP"
 [ ! -n "$CLICKHOUSE_BACKUP" ] || rm -rf "$CLICKHOUSE_BACKUP"
 
@@ -713,9 +793,11 @@ if [ "$CONSOLE_TLS_ENABLED" -eq 1 ]; then
   echo "Console TLS uses the Honeynet CA at $PKI_DIR/ca.crt; import that CA into administrator browsers before opening the console."
 fi
 echo "Administrator: $ADMIN_USER"
-if [ "$GENERATED_PASSWORD" -eq 1 ]; then
+if [ "$GENERATED_PASSWORD" -eq 1 ] && [ -t 1 ]; then
   echo "Generated administrator password: $ADMIN_PASSWORD"
   echo "Save this password now; it will not be displayed again."
+elif [ "$GENERATED_PASSWORD" -eq 1 ] || [ "$BOOTSTRAP_SAVED" -eq 1 ]; then
+  echo "Initial administrator credentials are in the protected configuration at $CONFIG_PATH."
 fi
 if [ "$ENABLE_BUILTIN" -eq 1 ]; then
   echo "Status: systemctl status honeynet-server honeynet-agent"

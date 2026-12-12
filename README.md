@@ -5,9 +5,11 @@ Honeynet 是面向企业安全场景的蜜网与欺骗防御平台。先安装�
 > [!IMPORTANT]
 > 本项目按 [PolyForm Noncommercial License 1.0.0](LICENSE) 提供，仅授权非商业用途。未经版权方另行书面授权，不得用于商业目的。本项目属于“源码可用”软件，不是 OSI 定义的开源软件；仓库内第三方组件和资源继续适用各自的许可证与权利声明。
 
+[本轮发布与验收](docs/reviews/2026-12-12-production-ops.md) · [业务覆盖](docs/reviews/2026-12-12-coverage.md) · [Pi 值班简报](docs/reviews/2026-12-12-pi-operations.md) · [登录轮换](docs/reviews/2026-12-12-credentials.md)
+
 ## 已打包版本
 
-最新完整发行包为 [Honeynet Server v0.24.0（Linux AMD64）](releases/v0.24.0/README.md)，包含 Server、Agent、Web 控制台、规则与蜜罐资源。发行包通过 Git LFS 保存，下载后请按发布目录中的 SHA-256 校验值核验完整性。
+仓库中已归档的完整发行包为 [Honeynet Server v0.24.0（Linux AMD64）](releases/v0.24.0/README.md)，包含 Server、Agent、Web 控制台、规则与蜜罐资源。发行包通过 Git LFS 保存，下载后请按发布目录中的 SHA-256 校验值核验完整性。
 
 Server、Agent 与蜜罐运行链不依赖 Docker。默认且受支持的交付方式是 Go 原生二进制、`honeypot-templates-server` 资源目录和操作系统服务（systemd / Windows Service）；Docker 只承载数据引擎，不运行任何蜜罐。
 
@@ -18,6 +20,7 @@ Server、Agent 与蜜罐运行链不依赖 Docker。默认且受支持的交付�
 - Gin + GORM + MySQL 管理 API，JWT 登录与 admin/operator/viewer 权限
 - MySQL + ClickHouse 双引擎，业务控制面与高吞吐安全事件分析面相互隔离
 - React 18 + Arco Design 控制台，覆盖仪表盘、节点、蜜罐、事件、告警、情报、资产和系统管理
+- [防护巡检与运营简报](docs/reviews/2026-12-12-preemptive-operations.md)，支持从本地事件排行回查原始记录、核对部署、预判上传积压和按需生成 Pi 简报
 - 管理端内置节点，以及节点创建、30 分钟一次性注册令牌、心跳和在线状态
 - 独立 TLS 1.3 Agent 网关，CA 指纹固定引导、节点客户端证书、自动续期与序列号吊销
 - mTLS WSS 声明式控制通道、断网持久化队列、gzip 批量事件回传与幂等确认
@@ -31,6 +34,22 @@ Server、Agent 与蜜罐运行链不依赖 Docker。默认且受支持的交付�
 - Agent 实时 YARA 兼容初筛、Server 统一规则下发与入库复核；只有中心复核命中才生成检测告警
 - IPIP.net 免费版城市库离线定位，Server 统一将攻击源 IP 补全到国家/省/市并回填历史事件
 - SMTP、Syslog、通用 Webhook、企业微信、钉钉、飞书真实告警外发，支持持久化重试和投递审计
+
+## 值班入口
+
+从“概览”开始，按问题选择下一步。以下功能对应当前源码。
+
+| 问题 | 入口 | 核查依据 |
+| --- | --- | --- |
+| 哪条告警要先看 | 待确认告警 → 高危及紧急或已满一小时 → 查看证据 | 触发事件、前后各 15 分钟的同来源事件。展开告警标题可见当前规则名称和通知记录 |
+| 哪些服务受影响 | 事件分布 → 蜜罐服务、实例或目标 IP | 同一 24 小时窗口的前五项、行为类型和每条事件的最高风险等级 |
+| 一个来源触达了哪里 | 调查 → 攻击来源 | 近 24 小时或 7 天的节点、服务和实例数。点击“查看事件”保留时间范围并精确匹配 IP |
+| 哪些节点要复核 | 防护巡检 → 蜜罐覆盖或事件投递 | 核对配置回执、运行状态、蜜饵和队列。支持实时复核的在线节点可按需返回一次新观测 |
+| 处置后是否好转 | 概览 → 我的跟进 | 手动建立基线，系统每 5 分钟复核。节点范围变化或观测不足时单独提示 |
+| 如何合并调查 | 告警中心 → 关联告警 → 事件档案 | 从同一来源、同一服务、前后各 15 分钟内的告警中人工选取 2 至 50 条。归档保留原告警状态 |
+| 哪些地址已覆盖 | 概览 → 授权网段与 VLAN 覆盖 | 每份清单按 1 至 256 个授权 IP 去重统计。VLAN 是人工标签，不对网段发起扫描 |
+
+“实时复核”只采集当前状态，不下发配置，也不推进升级。预测需连续两个区间增长，最多前瞻 5 分钟。预测到期后等待新观测，高水位以节点实测为准。覆盖统计的分母是未吊销的纳管节点，不能据此推算网段地址覆盖率。
 
 ## 控制台界面预览
 
@@ -87,11 +106,25 @@ Server、Agent 与蜜罐运行链不依赖 Docker。默认且受支持的交付�
   </tr>
 </table>
 
-Agent 的本地事件队列满载时会明确拒绝新写入并记录错误，不会静默删除尚未收到 Server ACK 的旧取证事件。启用 ClickHouse 后，Server 只有在安全事件已持久化且 MySQL 告警/IOC 等业务副作用完成后才确认事件；临时故障会由 Agent 保留并自动重传。Server 明确标记为永久无效的事件会先将完整原始事件、拒绝原因和时间追加并 `fsync` 到 Agent 状态目录下权限为 `0600` 的 `dead-letter-events.jsonl`，确认落盘后才移出主队列，便于人工修复和审计。
+## 事件上报与重试
+
+Agent 按队列顺序上传，每批最多 **100 条**，完整 gzip 请求体最多 **1 MiB**，解压后的 JSON 数组最多 **2 MiB**。多条合并超限时自动拆批，后一批无需等待下一次心跳。Server 在处理事件前校验整个请求体、条数和 gzip 校验和。
+
+每个 Agent 同时发送一批，速率上限从每秒 4 批开始，根据确认延迟、失败和积压在每秒 1 至 20 批间调整。积压达到 8,000 条或 32 MiB 时进入高水位，降到 5,000 条且不超过 16 MiB 后退出。队列最多保留 10,000 条。
+
+在“节点管理”展开节点，可查看业务健康、待上传条数和字节数、速率上限、平均确认延迟、连续失败和本次启动以来队满拒收的条数。控制连接断开或心跳满 90 秒后，业务健康显示“待核实”。详见[自适应上传与节点健康验收](docs/reviews/2026-12-12-adaptive-delivery.md)。
+
+启用 ClickHouse 后，Server 在安全事件持久化、MySQL 告警和 IOC 等业务处理完成后才确认事件。Agent 只清除本批已确认的事件。临时故障或回执不完整时保留待确认事件，按带随机间隔的指数退避重试，最长等待一分钟。队列满时拒绝新写入并记录错误，保留已有事件。
+
+单条事件独立编码后仍超限，或 Server 明确判定永久无效时，Agent 会将完整事件、原因和时间追加到状态目录的 `dead-letter-events.jsonl`（权限 `0600`）。只有 `fsync` 成功后才移出主队列。隔离文件写入失败时原件保留，需检查磁盘空间和目录权限。
 
 ## 节点服务能力与协议蜜罐
 
 Agent 在每次 `hello` 和心跳中上报 `pot.<service>` 能力，Server 规范化后持久化到节点记录。进入“蜜罐编排”时必须先选择节点，控制台会展示该节点实际可运行的服务数量，并禁用未支持的目录项；Server 在创建和启动接口再次强制校验，旧客户端尚未上报能力时会要求先升级并上线。
+
+每个节点单独维护蜜罐配置版本。实例或关联模板变更时，Server 在同一事务内保存变更并递增版本。节点收到完整清单后逐项核对，包括停止和删除，全部成功后控制台才显示“已确认”。离线时显示上次确认的版本，旧 Agent 仍可上报实例状态，需升级后才能确认配置。
+
+Agent 在状态目录的 `pot-revision.json` 中记录节点 ID、已接收版本和清单摘要。相同版本可重试，旧版本或同版本不同内容会被拒绝。恢复数据库备份时请核对版本，避免用旧目标覆盖节点上的新配置。
 
 v0.9 首批新增四类协议蜜罐：
 
@@ -170,7 +203,7 @@ MySQL 始终是用户、节点、蜜罐、规则、告警处置和系统配置�
 
 ```bash
 make release-server VERSION=0.24.0 TARGET_OS=linux TARGET_ARCH=amd64
-tar -xzf dist/honeynet-server-0.24.0-linux-amd64.tar.gz
+tar -xzf dist/honeynet-server-0.24.0-linux-amd64.tar.gz -C dist
 cd dist/honeynet-server-0.24.0-linux-amd64
 sudo ./scripts/install-server.sh \
   --mysql-dsn 'honeynet:replace-with-a-strong-password@tcp(127.0.0.1:3306)/honeynet?charset=utf8mb4&parseTime=True&loc=Local' \
@@ -210,6 +243,20 @@ Linux 安装器在覆盖原生 Server/Agent 前会先完成 ClickHouse 迁移与
 > `public_url` 与 `agent_public_url` 必须是其他节点能够访问的地址，分布式部署中不能填写 `localhost`；防火墙需开放管理端口 `8080` 和 Agent mTLS 端口 `8443`。HTTP Console 便于直接部署，但管理登录和安装包下载链路不加密；生产环境建议在条件具备后启用可信 HTTPS。使用私有 Honeynet CA 的新节点还需先安全取得并信任 `ca.crt`，才能校验控制台 HTTPS 下载；禁止用 `curl -k` 绕过校验。内置 Agent 需要监听 22/23/80 等低端口，因此其服务以 root 运行；Server 自身以独立的 `honeynet` 低权限用户运行。
 
 Server、Agent 网关、节点地址上报、攻击事件和被动扫描感知均支持 IPv6。监听地址可配置为 `[::]:8080`、`[::]:8443`，IPv6 URL 必须使用标准方括号形式，例如 `https://[2001:db8::10]:8080` 和 `https://[2001:db8::10]:8443`。节点会同时上报 `public_ips`、`private_ips` 双栈候选并保留兼容字段 `public_ip`；蜜罐实例将 `config.bind` 设置为 `::` 或具体 IPv6 地址即可监听 IPv6，原有 IPv4 配置保持兼容。
+
+### 单机首装验收
+
+仅供同机试运行时，可在首次安装传入 `--local-builtin`（Windows 使用 `-LocalBuiltin`），五个默认实例绑定 `127.0.0.1`，端口为原服务端口加 18000。该选项不会重绑已有实例。节点网关需另行设置 `--agent-listen 127.0.0.1:8443 --agent-public-url https://127.0.0.1:8443`。此时独立节点无法接入。
+
+Linux 完整包在启用管理端 HTTPS、`--skip-clickhouse` 和以上本机配置时，可在解压目录执行下列命令。按提示输入管理员密码。脚本只向回环地址登录，校验证书、双端口、管理接口、连续心跳、五个实例、规则及配置回执和 AI 关闭状态。登录会更新账号的最近登录时间。
+
+```bash
+sudo python3 scripts/check-first-boot.py --version "$VERSION" --console-port 443
+```
+
+`VERSION` 须与安装的二进制版本一致。若用非特权账号直接监听 443，且系统要求绑定低端口的能力，可仅为 Server 单元设置 `AmbientCapabilities=CAP_NET_BIND_SERVICE` 和 `CapabilityBoundingSet=CAP_NET_BIND_SERVICE`。使用内置 CA 时，应通过已确认的管理通道校验证书指纹。
+
+已部署的旧库可用 `scripts/check-migration.sh mysql --defaults-extra-file=/path/to/client.cnf honeynet` 做只读检查，升级后改用 `mysql-after`。新建空库首次启动前没有业务表，只做启动后检查。文件回滚不会撤销数据库迁移，请提前备份并演练恢复。
 
 ## ClickHouse 安全数据分析引擎
 
@@ -318,6 +365,24 @@ YAML 中的 `listen.port` 是模板的默认端口说明，实例最终监听端
 
 Server 是蜜罐实例的唯一控制面：`GET/POST/PUT/DELETE /api/v1/pots` 维护节点、服务、名称、监听端口、配置与目标状态，启动/停止接口改变期望状态；在线 Agent 通过 mTLS WebSocket 接收完整目标态，在本机创建、迁移或关闭真实 TCP/UDP 监听器。节点离线时操作保持为待同步，重连后自动收敛。可在已运行原生 Server/Agent 的开发环境执行 `make smoke-pot-control`，验证创建监听、查询、修改端口、停止、重新启动及删除释放端口的完整链路。
 
+## Web 蜜罐 AI 相关探测防护
+
+**每个实例默认关闭。** 通用 HTTP/HTTPS、自定义 Web 模板和内置静态 Web 模板均可独立启用。Agent 在本地识别重复探测，只对本实例的匹配请求限流，无需启用 AI 威胁分析、配置模型或访问外部服务。
+
+先升级 Server 和目标 Agent，等待节点上报 `web.ai_defense` 能力。管理员或运营人员可在“蜜罐实例”的创建、编辑表单中开启 AI 防御，默认关闭；不支持该能力的节点无法新开启。也可在 `POST /api/v1/pots` 的 `config` 中设置布尔值 `ai_defense`。修改现有实例时，先用 `GET /api/v1/pots/:id` 读取当前配置，再通过 `PUT /api/v1/pots/:id` 提交完整的 `config`，保留原有监听地址、页面等设置。以下示例适用于原配置仅有本机绑定地址的实例。
+
+```json
+{"config":{"bind":"127.0.0.1","ai_defense":true}}
+```
+
+- 设置为 `false` 或从完整配置中移除该字段即可关闭。更新时省略整个 `config` 会保留原配置。Agent 应用变更时重建实例，清空计数。
+- Agent 检查模型接口路径（如 `/v1/models`）、智能体发现路径（如 `/mcp`、`/llms.txt`），以及查询串和请求体各前 8 KiB 中的中英文提示操纵短语。每个请求最多计一次。
+- 同一实例按连接来源 IP 分开计数，忽略 `X-Forwarded-For`。从首次命中起的 30 秒内，第 3 次及后续命中返回 HTTP 429，`Retry-After` 给出剩余秒数。重试不延长窗口，其他请求保持原响应。每个实例最多保存 1,024 个来源窗口，后续命中时清理过期记录，满载时先淘汰最早的窗口。
+- `web.ai_defense` 是系统保留事件名；已有使用该名称的自定义模板应改名。
+- 用 `GET /api/v1/events?event_type=web.ai_defense` 查询防护事件。每个窗口前两次命中记为 `observe`，首次限流记为 `rate_limit`，之后不再重复生成防护事件。事件仅附带信号类别、动作、次数、阈值与时间信息。原有 `web.request` 和模板字段、凭据取证继续生效，包括返回 429 的请求。
+
+这些信号无法证明访问者使用了 AI。普通脚本也可能命中，经过 NAT 或反向代理的访问者可能共享计数。分散来源、低频请求和未命中特征的输入可能漏检。
+
 ## 蜜饵投放与命中检测
 
 在“蜜饵管理”选择节点和类型即可创建蜜饵，Server 经严格配置校验后通过 `cmd.decoy.apply` 下发完整目标态。页面展示等待同步、监控中、被动关联、已停止或部署失败，并记录命中次数、最近命中时间、实际文件路径和错误原因。
@@ -329,6 +394,8 @@ Server 是蜜罐实例的唯一控制面：`GET/POST/PUT/DELETE /api/v1/pots` �
 - 所有 `decoy.*` 事件进入统一事件、WebSocket、审计和默认 critical 告警链路；重复事件上报不会重复累计命中。
 
 原生部署应选择业务环境中不与真实文件冲突的蜜饵路径；本机测试可使用 Agent 状态目录下的独立 `decoys` 子目录。
+
+“云资产与身份标记”用于登记合成标识，默认停用。管理员启用后可以手工导入脱敏记录。匹配时按事件 ID 去重，仅生成站内信息告警。系统不连接云平台或身份系统。
 
 ## 全端口扫描感知
 
@@ -363,15 +430,18 @@ go run ./cmd/agent \
 
 - Agent 先离线验证签名描述符，再通过自己的 mTLS 网关地址下载二进制，随后校验长度与 SHA-256；管理端 URL 不参与签名，可适配各节点不同的可达地址。
 - Linux 在专用可写 `bin` 目录暂存并原子替换；只读 `libexec` 中的稳定守护器监督每次启动，目标无法执行、提前退出、卡死或未完成健康确认时都能在 Agent 进程外恢复旧二进制。
-- Linux 新版本必须在两分钟内通过 mTLS 建立控制连接并收到 `hello.ack`。版本不符、连续启动失败或健康窗口超时会恢复旧二进制；控制台会区分“升级失败”“已自动回滚”和“回滚失败”，并保留节点、版本变化、尝试次数、完成时间与失败原因。
-- Windows Agent 构建仍会签名并提供离线安装，但 0.22 不允许加入远程灰度任务；Windows 稳定服务监督器完成并经过真实 Windows Service E2E 前，不宣称启动失败自动回滚。
+- 替换前记录运行中的蜜罐、配置版本、规则摘要和本地队列自检结果。新版本须在 **两分钟内** 完成 mTLS 握手并重新核对上述业务状态。至少两次经确认的心跳相隔 **30 秒**，期间监听、规则和队列持续符合要求，Agent 才释放备份。重连后重新观察，无流量节点也能完成自检。
+- Server 核对当前任务和尝试次数、实际版本、最新配置回执及规则摘要后才允许扩批。同版本任务复核业务状态，跳过二进制替换。确认超时或启动失败时，Linux 自动恢复备份，控制台保留失败原因和实际恢复版本。
+- Windows Agent 支持签名离线安装。当前服务端会拒绝将 Windows 节点加入远程灰度任务，启动失败自动回滚尚未通过真实 Windows 服务环境验证。
 - 当前波次全部健康并经过观察时间后才推进下一波。任一任务失败时后续波次不会下发；管理员排除问题后可“继续”重试失败任务，或取消剩余任务。
+
+建议先升级 Server，再升级金丝雀节点。详见[配置回执与升级验收](docs/reviews/2026-12-12-delivery-readiness.md)。
 
 升级签名私钥必须随 Server 数据目录备份。若主动轮换该密钥，应先确保现有 Agent 在线接收新公钥，再签名新版本。首次引入在线升级能力、仍从 `/usr/local/bin` 启动的旧 Linux Agent，需要用 0.22 安装包一次性迁移到 `/opt/honeynet-agent/bin` 和稳定守护器单元；迁移完成后的后续 Linux 版本才能完全远程升级。
 
 ## 告警外发
 
-管理员可在“系统管理 → 告警通道”配置 SMTP、Syslog、通用 Webhook、企业微信、钉钉或飞书，并直接发送测试告警。规则的“投递通道”为空时会发送到全部启用通道，也可以为每条规则指定通道。
+管理员可在“系统管理 → 告警通道”配置 SMTP、Syslog、通用 Webhook、企业微信、钉钉或飞书，并直接发送测试告警。规则的“投递通道”为空时只发送到启用的普通通道。SOAR 签名通知默认停用，必须在规则中明确选择。详见[签名、幂等与重试](docs/reviews/2026-12-12-soar.md)。
 
 - 通用 Webhook 发送版本化 `honeynet.alert` JSON；配置密钥后增加 `X-Honeynet-Timestamp` 与 HMAC-SHA256 签名头
 - 邮件支持 STARTTLS、隐式 TLS 和无 TLS 三种模式；Syslog 支持 UDP、TCP 八位字节计数分帧及 TLS
@@ -422,6 +492,8 @@ systemctl restart honeynet-server
 
 控制台“威胁实体 → 攻击来源”显示数据库状态、IPv4/IPv6 手动查询和管理员手动更新入口。自动更新失败不会中断事件入库；状态接口只返回错误摘要，不返回下载地址或解压密码。
 
+少于 10 万条的库会标注覆盖有限。未命中时无法据此判断地址安全。候选库记录数降幅超过一半或可核对的导出时间早于当前库时，更新会保留原库。
+
 ## 双阶段攻击检测规则
 
 Server 启动时读取 `detection.rules_dir` 下的 Yara 规则，将每个规则转换为 Honeynet 的受限跨端格式。当前内置规则库共有 54 个规则块：可等价转换的规则默认启用，带复杂位置/布尔表达式而无法安全等价转换的规则会完整保留并标记“待审核”，不会静默降级。响应模板文件不参与检测，也不会被 Server 或 Agent 执行。
@@ -456,11 +528,11 @@ OEM 配置作为带修订号的单例业务数据保存在 MySQL。文本保存�
 
 ## AI 威胁分析模块
 
-AI 能力位于独立的 `internal/ai` 模块，通过 OpenAI Chat Completions 兼容接口接入 DeepSeek、GLM 或其他模型。配置示例：
+**AI 分析和实例级 AI 防御均默认关闭，开关相互独立。** AI 分析通过 `internal/ai` 接入兼容 OpenAI Chat Completions 的模型。首次配置可保留停用状态。
 
 ```yaml
 ai:
-  enabled: true
+  enabled: false
   provider: "deepseek"
   base_url: "https://your-provider.example/v1"
   api_key: "replace-me"
@@ -469,15 +541,25 @@ ai:
   send_raw_packet: false
 ```
 
-也可使用 `HONEYPOT_AI_ENABLED`、`HONEYPOT_AI_PROVIDER`、`HONEYPOT_AI_BASE_URL`、`HONEYPOT_AI_API_KEY`、`HONEYPOT_AI_MODEL`、`HONEYPOT_AI_TIMEOUT` 和 `HONEYPOT_AI_SEND_RAW_PACKET` 环境变量作为首次启动配置。管理员随后可在“威胁感知 → AI 分析 → 在线配置”中修改并测试连接，无需重启 Server。API Key 使用由 Server 密钥派生的 AES-256-GCM 密钥加密后写入 MySQL，查询接口只返回“是否已配置”，永不回显密钥。默认只向模型发送归一化事件证据与规则检测结论，`send_raw_packet` 明确打开后才会附加原始请求包。
+也可使用 `HONEYPOT_AI_ENABLED`、`HONEYPOT_AI_PROVIDER`、`HONEYPOT_AI_BASE_URL`、`HONEYPOT_AI_API_KEY`、`HONEYPOT_AI_MODEL`、`HONEYPOT_AI_TIMEOUT` 和 `HONEYPOT_AI_SEND_RAW_PACKET` 环境变量作为首次启动配置。管理员随后可在“调查 → AI 研判 → 在线配置”中修改并测试连接，无需重启 Server。API Key 使用由 Server 密钥派生的 AES-256-GCM 密钥加密后写入 MySQL，查询接口只返回“是否已配置”，永不回显密钥。默认只向模型发送归一化事件证据与规则检测结论，`send_raw_packet` 明确打开后才会附加原始请求包。
 
-“威胁感知 → AI 分析”提供单事件自动分析和按来源 IP 聚合的攻击者画像。模型输入被明确标记为不可信攻击证据，结果持久化到 MySQL，并保留提供商、模型、提示证据哈希和失败原因，便于审计。
+“调查 → AI 研判”提供单事件自动分析和按来源 IP 聚合的攻击者画像。模型输入被明确标记为不可信攻击证据，结果持久化到 MySQL，并保留提供商、模型、提示证据哈希和失败原因，便于审计。
 
 AI Agent 采用可审计的 Harness Engineering 闭环：管理员或运营人员先从真实事件中标注恶意/正常样本并选择待优化规则，Server 对样本做确定性分层切分；模型只获得脱敏后的训练集和只读规则/反馈工具，隐藏评估集不会发送给模型。候选规则必须通过受限语法静态校验及隐藏集回放，并达到精准率不低于 80%、召回率不低于 60%、误报率不高于 10% 才进入人工审批。审批与发布是两个独立动作，模型没有线上写权限；发布后复用统一规则下发链路，规则版本血缘、执行轨迹、人工反馈和回滚原因都会持久化。误报、正确命中和漏报反馈可成为下一轮优化证据，但永远作为不可信输入处理。
 
+### Pi 运营简报
+
+管理员和运营人员可从“概览”或“调查 → AI 研判”打开简报，选择值班简报、覆盖核查或投递排查。只有 AI 分析已启用、模型配置完整且用户点击“开始研判”时，简报才调用模型。启用 AI 分析也会影响原有分析功能，请按需配置。
+
+控制台按需加载 [Pi](https://github.com/earendil-works/pi/) 的 Agent 运行时。Server 负责模型调用和权限校验。Pi 可读取本次快照中的覆盖、投递和待确认告警统计。即使单事件分析开启 `send_raw_packet`，简报仍只向模型提供所选主题的汇总数字和研判目标。简报不发送 IP、节点名、请求原文或凭据，模型仅可选择三项只读统计。
+
+每次简报最多两次模型调用。在取证记录中点击高危及紧急、已满一小时的非零数量，可直达对应的待确认队列。记录保留研判时的数字，打开的队列展示当前状态。模型输出仅供参考，简报不会确认告警、修改规则或启停实例。账号新建计划会替换该账号的上个计划，计划有效期为 3 分钟，替换模型配置或轮换密钥后需重新生成。
+
+值班人员可主动将简报建议加入“我的跟进”。点击后使用原快照建立基线，本地定时复核不再调用模型。关闭 AI 时，仍可直接从概览开始跟进。详见[本轮验证与运行边界](docs/reviews/2026-12-12-operations-followup.md)。
+
 ## 源码开发
 
-前端、Server 和 Agent 都直接在宿主机运行；MySQL 可选择使用容器，ClickHouse 默认使用独立容器：
+使用 Go 1.26.5 和 Node.js 22.19.0 或更高版本。在 `web` 目录运行 `npm ci --ignore-scripts` 安装锁定依赖。前端、Server 和 Agent 直接在宿主机运行。MySQL 可选择使用容器，ClickHouse 默认使用独立容器。
 
 ```bash
 docker compose -f deploy/mysql/compose.yaml up -d
@@ -539,11 +621,15 @@ docs/                产品架构设计
 
 ```bash
 go test ./...
-cd web && npm run build
-sh -n scripts/install-server.sh scripts/install-agent.sh scripts/build-release.sh scripts/build-agent-downloads.sh scripts/build-agent-release.sh scripts/build-all-agent-releases.sh
-node scripts/smoke-test.mjs
-node scripts/smoke-sense.mjs
+go test -race ./cmd/... ./internal/...
+go vet ./...
+(cd web && npm ci --ignore-scripts && npm run test:operations)
+make test-release
+./scripts/test-migration-rehearsal.sh
+WITH_CLICKHOUSE=1 ./scripts/test-linux-upgrade.sh
 ```
+
+控制台回归默认使用本机 Chrome，可用 `CHROME_CHANNEL` 指定其他已安装的 Playwright Chromium 通道。测试构建正式前端并启动回环地址上的 Go 服务、SQLite、mTLS Agent 和模拟模型，随后检查独立浏览器场景。截图默认保存在 `output/operations/`。Linux 升级联测需要 Docker 和脚本指定的数据库镜像，测试结束后清理临时容器。
 
 ## 许可证
 

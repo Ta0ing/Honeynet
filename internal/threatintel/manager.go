@@ -21,7 +21,12 @@ import (
 	"time"
 )
 
-const maxArchiveBytes = 128 << 20
+const (
+	maxArchiveBytes = 128 << 20
+	// The existing full-feed acceptance check uses this floor. Smaller
+	// databases are still useful for testing and private deployments.
+	fullFeedRecords = 100_000
+)
 
 var ErrUpdateInProgress = errors.New("intelligence database update already in progress")
 
@@ -39,6 +44,7 @@ type Status struct {
 	Loaded           bool       `json:"loaded"`
 	Updating         bool       `json:"updating"`
 	Source           string     `json:"source"`
+	Limited          bool       `json:"limited,omitempty"`
 	RecordCount      int        `json:"record_count"`
 	IPv4IPv6         bool       `json:"ipv4_ipv6"`
 	LookupMode       string     `json:"lookup_mode,omitempty"`
@@ -91,13 +97,13 @@ func NewManager(cfg Config) (*Manager, error) {
 	if _, err := os.Stat(cfg.DatabasePath); err == nil {
 		database, loadErr := Load(cfg.DatabasePath)
 		if loadErr != nil {
-			manager.status.LastError = loadErr.Error()
+			manager.status.LastError = "离线情报库无法加载，请核对文件格式与完整性"
 		} else {
 			manager.installInMemory(database)
 			manager.loadMetadata()
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		manager.status.LastError = fmt.Sprintf("inspect intelligence database: %v", err)
+		manager.status.LastError = "无法读取离线情报库，请检查文件权限"
 	}
 	return manager, nil
 }
@@ -232,6 +238,18 @@ func (m *Manager) update(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("validate downloaded intelligence database: %w", err)
 	}
+	// A valid encrypted archive may still be a sample or an old export.
+	// Never let it silently erase most of the last known-good coverage.
+	previous := m.Status()
+	if previous.Loaded && database.Count()*2 < previous.RecordCount {
+		return fmt.Errorf("候选情报库从 %d 条降至 %d 条，降幅超过一半，已保留原库", previous.RecordCount, database.Count())
+	}
+	if previous.DatabaseUpdated != nil && !exportedAt.IsZero() && exportedAt.Before(*previous.DatabaseUpdated) {
+		return errors.New("候选情报库的导出时间早于当前版本，已保留原库")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := replaceFile(candidatePath, m.cfg.DatabasePath); err != nil {
 		return err
 	}
@@ -255,7 +273,8 @@ func (m *Manager) download(ctx context.Context, destination io.Writer) error {
 	request.Header.Set("User-Agent", "Honeynet-Server/Threat-Intelligence-Updater")
 	response, err := m.cfg.HTTPClient.Do(request)
 	if err != nil {
-		return fmt.Errorf("download intelligence database: %w", err)
+		// url.Error includes the private share URL and must not reach the status API.
+		return errors.New("下载情报库失败，请检查网络与下载配置")
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
@@ -280,6 +299,7 @@ func (m *Manager) installInMemory(database *Database) {
 	m.statusMu.Lock()
 	m.status.Loaded = true
 	m.status.RecordCount = database.Count()
+	m.status.Limited = database.Count() < fullFeedRecords
 	if database.SlowMode() {
 		m.status.LookupMode = "兼容查询"
 	} else {

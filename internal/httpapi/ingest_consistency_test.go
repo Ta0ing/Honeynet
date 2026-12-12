@@ -102,6 +102,11 @@ func newIngestTestAPI(t *testing.T, eventStore analytics.Store) (*API, *gorm.DB)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return ingestTestAPIForDB(t, db, eventStore), db
+}
+
+func ingestTestAPIForDB(t *testing.T, db *gorm.DB, eventStore analytics.Store) *API {
+	t.Helper()
 	if err := db.AutoMigrate(
 		&store.AttackEvent{}, &store.EventReceipt{}, &store.Decoy{}, &store.Alert{},
 		&store.AlertRule{}, &store.AlertChannel{}, &store.AlertDelivery{}, &store.IOC{},
@@ -116,7 +121,7 @@ func newIngestTestAPI(t *testing.T, eventStore analytics.Store) (*API, *gorm.DB)
 		db: db, hub: NewHub(), alerts: alerting.NewDispatcher(db, ""),
 		detection: &detectionRuntime{matcher: matcher}, analytics: eventStore,
 	}
-	return api, db
+	return api
 }
 
 func ingestRequest(t *testing.T, api *API, nodeID string, event map[string]any) (int, map[string]any) {

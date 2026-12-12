@@ -167,8 +167,8 @@ internal/
 
 1. **安装**：管理员在控制台创建节点 → 获得一次性注册 token 与一键安装命令（`curl …/install.sh | sh -s -- --server … --token …` / Windows PowerShell 对等物）。安装包为静态编译单二进制 + 服务单元（systemd / Windows Service / launchd）。
 2. **注册**：安装命令同时携带一次性 token 与 Server CA SHA-256 指纹。Agent 通过独立的 TLS 1.3 Agent 网关固定 CA 身份后提交 token，Server 签发双向 TLS 客户端证书并立即作废 token。此后一切控制、心跳和事件通信用 mTLS。
-3. **运行**：接收编排指令执行蜜罐启停；30s 心跳；事件实时缓冲、按批（满 100 条或 5s 触发）上报。
-4. **升级**：Server 扫描构建并用持久化 Ed25519 密钥签名规范清单；Agent 在下载前验签，使用自身 mTLS 网关地址下载后复核长度与 SHA-256，备份旧二进制并自替换。新版本必须在两分钟内以目标版本完成 mTLS `hello/hello.ack`，否则自动恢复备份。Linux 使用同目录原子替换，Windows 使用辅助进程配合 SCM 停止/启动服务。
+3. **运行**。Agent 接收完整目标，在启动、入队和成功拆批后持续上传待确认的事件，每 30 秒发送心跳。配置应用后主动上报状态。
+4. **升级**。Server 使用持久化 Ed25519 密钥签名构建清单，Agent 先验签，再经 mTLS 下载并核对长度和 SHA-256。Linux 原子替换并保留备份。两分钟内须重新获取配置和规则，监听与队列自检通过，且同一连接至少两次有效心跳相隔 30 秒。确认通过才释放备份，失败由守护器恢复。Windows 提供签名离线包。
 5. **断网容忍**：事件写入 Agent 本地持久队列，恢复后按序重传；队列达到安全上限时明确拒绝新事件并记录错误，不会静默删除尚未 ACK 的旧取证数据。Server 以事件 ID、ClickHouse 去重令牌和 MySQL receipt 实现幂等。
 
 ### 3.3 WSS 控制协议
@@ -187,19 +187,20 @@ internal/
 | type | 方向 | 说明 |
 |---|---|---|
 | `hello` / `hello.ack` | A→S / S→A | 握手：版本、主机指纹、能力集协商 |
-| `heartbeat` / `heartbeat.ack` | A→S / S→A | 心跳与状态摘要 |
-| `cmd.pot.apply` | S→A | 蜜罐实例编排（声明式全量目标状态，Agent 负责调和，天然幂等） |
+| `heartbeat` / `heartbeat.ack` | A→S / S→A | 运行状态、配置版本、最近命令 ID、监听清单、队列深度及升级证据。ACK 回显心跳 ID |
+| `cmd.pot.apply` | S→A | `node_id`、单调递增的 `revision` 和全量 `pots`。空数组要求删除全部实例 |
+| `cmd.rules.apply` | S→A | 适用于 Agent 的完整规则集、版本及内容摘要 |
 | `cmd.decoy.apply` | S→A | 蜜饵配置下发 |
 | `cmd.sense.apply` | S→A | 声明式扫描感知配置（启停、协议、阈值、窗口、排除项） |
-| `cmd.agent.upgrade` | S→A | 带任务/发布 ID、版本、平台、大小、SHA-256 与 Ed25519 签名的升级指令 |
-| `result` | A→S | 指令回执（`ref_id` + 成功/失败 + 详情） |
+| `cmd.agent.upgrade` | S→A | 带任务 ID、发布 ID、尝试次数、版本、平台、大小、SHA-256 和 Ed25519 签名的升级指令 |
+| `result` | A→S | 蜜罐回执携带 `ref_id`、`node_id`、`revision`、整体结果和逐项结果，空清单也要回执 |
 | `cmd.revoke` | S→A | 节点吊销，Agent 清除凭据并退出 |
 
-关键设计：编排采用**声明式调和**而非命令式操作——Server 下发该节点蜜罐实例的目标全量清单，Agent 对比本地实际状态做 diff（新建/更新/销毁）。网络丢消息、重复下发、乱序均无害。
+Server 在同一事务中更新节点目标和版本，按节点串行发送最新清单。Agent 持久化已接收的最高版本及摘要，拒绝降级和同版本不同内容。Server 只接受当前连接、命令及版本对应的回执。心跳检测到偏差时重新下发完整目标。
 
 ### 3.4 HTTPS 上报接口
 
-- `POST /agent/v1/events:batch`：gzip + JSON 数组，单批上限 100 条 / 1MB。响应含 `ack_ids` 与 `reject`（含原因），Agent 只对 ack 部分清缓存。
+- `POST /agent/v1/events:batch` 接受 gzip 压缩的 JSON 数组，最多 100 条、传输 1 MiB、解压后 2 MiB。客户端按实际字节数拆批，按本批 `ack_ids` 确认。单条独立超限或收到永久拒绝时先持久隔离，其他未确认项保留重试。
 - `GET /agent/v1/updates/:build_id`：仅接受有效节点客户端证书，并校验请求节点 OS/架构与构建匹配；响应禁止公共缓存。
 - `POST /agent/v1/samples`（演进项）：攻击投递的样本文件，multipart 上传，默认关闭，容量与类型白名单受控。
 - 认证：TLS 层校验客户端证书，应用层从 SPIFFE URI/CN 提取节点 ID，并核对 MySQL 中当前有效证书序列号；不再传输长期共享 Token。限流：每节点令牌桶，防失控节点打爆 Server。
@@ -342,7 +343,7 @@ pages:
 |---|---|---|
 | `users` / `roles` / `user_roles` | username, password_hash(bcrypt); role: admin/operator/viewer | RBAC，权限点挂载角色 |
 | `audit_logs` | user_id, action, object, detail(json), ip | 控制台写操作审计 |
-| `nodes` | id, name, group, status, version, ip, os/arch, labels(json), capabilities(json), last_heartbeat_at, certificate_serial/issued_at/expires_at | 状态机字段见 §2.2；能力集用于服务下发门禁，证书序列号用于即时轮换和吊销 |
+| `nodes` | id, name, group, status, version, ip, os/arch, labels(json), capabilities(json), last_heartbeat_at, certificate_serial/issued_at/expires_at, pot_revision, pot_applied_revision, pot_sync_status, pot_sync_error, pot_synced_at, detection_rule_digest | 节点身份、运行能力、目标版本和最近应用回执 |
 | `node_sense_configs` | node_id, enabled, interface, tcp/udp_enabled, distinct_ports, window/cooldown_seconds, excluded_ports, ignored_cidrs, actual_status, counters/error | 扫描感知期望配置与 Agent 实际运行状态 |
 | `node_credentials` | node_id, cert_fingerprint, issued_at, revoked_at | 节点凭据 |
 | `pot_services` | code, name, category, protocol, default_port, depth, config_schema(json) | 90+ 服务目录（随版本内置，可热更新） |
@@ -360,7 +361,7 @@ pages:
 | `intel_feeds` | name, type(csv/stix/taxii), url, schedule, auth | 第三方订阅源 |
 | `agent_releases` / `agent_builds` | version, key_id；os/arch, filename, sha256, signature, size | 已签名 Agent 版本及各平台不可变构建描述 |
 | `upgrade_rollouts` | release_id, strategy, canary_count, batch_size, pause_seconds, current_wave, status | 灰度发布状态机 |
-| `upgrade_tasks` | rollout_id, node_id, build_id, wave, from/target_version, status, attempt, last_error | 节点级升级、确认与回滚审计 |
+| `upgrade_tasks` | rollout_id, node_id, build_id, wave, from/target_version, status, attempt, last_error, confirmed_version, confirmed_pot_revision, confirmed_rule_digest | 节点级升级、业务就绪证据与回滚审计 |
 
 容量预案：ClickHouse `security_events` 是唯一高增长事实表，按月分区并默认保留 365 天；MySQL 只承载低增长业务、处置和迁移游标数据。
 
@@ -401,7 +402,7 @@ Vite + React 18 + TypeScript + Arco Design；构建产物随 Server 原生安装
 
 ### 9.3 实时通道
 
-控制台登录后建立 `/api/v1/ws`（JWT 鉴权）订阅：`alert.new`、`event.new`、`node.status`、`pot.status`、`sense.status`、`upgrade.status`。升级与感知状态事件会使对应 TanStack Query 缓存失效并立即刷新。
+控制台登录后建立 `/api/v1/ws`（JWT 鉴权）订阅：`alert.new`、`event.new`、`node.status`、`node.pots`、`pot.desired`、`pot.status`、`sense.status`、`upgrade.status`。升级与感知状态事件会使对应 TanStack Query 缓存失效并立即刷新。
 
 ### 9.4 状态与工程约定
 

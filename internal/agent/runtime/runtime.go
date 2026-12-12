@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"sync"
 
 	"github.com/honeynet/honeynet/internal/agent/pots"
@@ -15,11 +16,23 @@ import (
 type instance struct {
 	target  protocol.PotTarget
 	service pots.Service
-	status  string
+	done    <-chan struct{}
+	stopErr error
 }
+
+func (i *instance) running() bool {
+	select {
+	case <-i.done:
+		return false
+	default:
+		return i.stopErr == nil
+	}
+}
+
 type Runtime struct {
 	mu        sync.Mutex
 	instances map[string]*instance
+	applied   bool
 	sink      pots.Sink
 	tls       pots.TLSProvider
 	templates string
@@ -55,28 +68,35 @@ func (r *Runtime) Apply(ctx context.Context, targets []protocol.PotTarget) []pro
 		desired[target.ID] = target
 	}
 	results := make([]protocol.PotResult, 0, len(targets))
+	r.applied = true
 	for id, current := range r.instances {
 		target, exists := desired[id]
-		if !exists || target.DesiredStatus != "running" || !sameTarget(current.target, target) {
-			_ = current.service.Stop()
-			delete(r.instances, id)
-			if !exists {
-				continue
-			}
-		}
-	}
-	for _, target := range targets {
-		if target.DesiredStatus != "running" {
-			results = append(results, protocol.PotResult{PotID: target.ID, Status: "stopped", Success: true})
+		if exists && target.DesiredStatus == "running" && current.running() && sameTarget(current.target, target) {
 			continue
 		}
+		if err := current.service.Stop(); err != nil && !errors.Is(err, net.ErrClosed) {
+			current.stopErr = err
+			r.applied = false
+			results = append(results, protocol.PotResult{PotID: id, Status: "error", Error: err.Error()})
+			continue
+		}
+		delete(r.instances, id)
+	}
+	for _, target := range targets {
 		if current := r.instances[target.ID]; current != nil {
-			results = append(results, protocol.PotResult{PotID: target.ID, Status: current.status, Success: true})
+			if current.stopErr == nil {
+				results = append(results, protocol.PotResult{PotID: target.ID, Status: "running", Success: true})
+			}
+			continue
+		}
+		if target.DesiredStatus != "running" {
+			results = append(results, protocol.PotResult{PotID: target.ID, Status: "stopped", Success: true})
 			continue
 		}
 		provider := serviceProvider{tls: r.tls, templates: r.templates}
 		service, err := pots.New(target.Service, provider)
 		unsupported := errors.Is(err, pots.ErrUnsupportedService)
+		var done <-chan struct{}
 		if err == nil {
 			sink := func(event protocol.Event) {
 				event.PotID = target.ID
@@ -86,9 +106,10 @@ func (r *Runtime) Apply(ctx context.Context, targets []protocol.PotTarget) []pro
 				}
 				r.sink(event)
 			}
-			err = service.Start(ctx, target, sink)
+			done, err = pots.StartMonitored(ctx, service, target, sink)
 		}
 		if err != nil {
+			r.applied = false
 			status := "error"
 			if unsupported {
 				status = "unsupported"
@@ -96,10 +117,21 @@ func (r *Runtime) Apply(ctx context.Context, targets []protocol.PotTarget) []pro
 			results = append(results, protocol.PotResult{PotID: target.ID, Status: status, Success: false, Error: err.Error()})
 			continue
 		}
-		r.instances[target.ID] = &instance{target: target, service: service, status: "running"}
+		r.instances[target.ID] = &instance{target: target, service: service, done: done}
 		results = append(results, protocol.PotResult{PotID: target.ID, Status: "running", Success: true})
 	}
 	return results
+}
+
+func (r *Runtime) Ready() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, item := range r.instances {
+		if !item.running() {
+			return false
+		}
+	}
+	return r.applied
 }
 
 func (r *Runtime) Statuses() []map[string]string {
@@ -107,13 +139,18 @@ func (r *Runtime) Statuses() []map[string]string {
 	defer r.mu.Unlock()
 	out := make([]map[string]string, 0, len(r.instances))
 	for id, item := range r.instances {
-		out = append(out, map[string]string{"id": id, "status": item.status})
+		status := "running"
+		if !item.running() {
+			status = "error"
+		}
+		out = append(out, map[string]string{"id": id, "status": status})
 	}
 	return out
 }
 func (r *Runtime) Shutdown() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.applied = false
 	for id, item := range r.instances {
 		_ = item.service.Stop()
 		delete(r.instances, id)

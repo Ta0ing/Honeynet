@@ -16,6 +16,8 @@ const (
 	MaxBodyBytes     = 512 << 10
 )
 
+var ErrReservedEventType = errors.New("web.ai_defense is reserved for the Web listener")
+
 type Document struct {
 	Name   string `yaml:"name" json:"name"`
 	Listen struct {
@@ -135,6 +137,9 @@ func normalize(document *Document) error {
 		page.Capture.EventType = strings.TrimSpace(page.Capture.EventType)
 		if len(fields) > 0 && page.Capture.EventType == "" {
 			page.Capture.EventType = "web.credential"
+		}
+		if page.Capture.EventType == "web.ai_defense" {
+			return fmt.Errorf("pages[%d].capture.event_type: %w", index, ErrReservedEventType)
 		}
 		if page.Capture.EventType != "" && !validEventType(page.Capture.EventType) {
 			return fmt.Errorf("pages[%d].capture.event_type must start with web.", index)

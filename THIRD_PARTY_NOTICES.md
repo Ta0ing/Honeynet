@@ -13,13 +13,14 @@ Versions below are taken from `go.mod`.
 | `github.com/ClickHouse/clickhouse-go/v2` | 2.40.3 | Apache-2.0 |
 | `github.com/gin-contrib/cors` | 1.7.6 | MIT |
 | `github.com/gin-gonic/gin` | 1.10.1 | MIT |
+| `github.com/go-sql-driver/mysql` | 1.8.1 | MPL-2.0 |
 | `github.com/golang-jwt/jwt/v5` | 5.2.2 | MIT |
 | `github.com/google/uuid` | 1.6.0 | BSD-3-Clause |
 | `github.com/gorilla/websocket` | 1.5.3 | BSD-2-Clause |
 | `github.com/ipipdotnet/ipdb-go` | 1.3.3 | Apache-2.0 |
-| `golang.org/x/crypto` | 0.52.0 | BSD-3-Clause |
+| `golang.org/x/crypto` | 0.61.0 | BSD-3-Clause |
 | `golang.org/x/image` | 0.45.0 | BSD-3-Clause |
-| `golang.org/x/sys` | 0.47.0 | BSD-3-Clause |
+| `golang.org/x/sys` | 0.51.0 | BSD-3-Clause |
 | `gopkg.in/yaml.v3` | 3.0.1 | MIT AND Apache-2.0; includes Canonical Ltd. NOTICE |
 | `gorm.io/datatypes` | 1.2.7 | MIT |
 | `gorm.io/driver/mysql` | 1.6.0 | MIT |
@@ -35,6 +36,8 @@ Exact installed versions below are taken from `web/package-lock.json`.
 | Component | Version | License |
 |---|---:|---|
 | `@arco-design/web-react` | 2.66.16 | MIT |
+| [`@earendil-works/pi-agent-core`](https://github.com/earendil-works/pi/tree/v1.10.0/packages/agent) | 1.10.0 | MIT |
+| [`@earendil-works/pi-ai`](https://github.com/earendil-works/pi/tree/v1.10.0/packages/ai) | 1.10.0 | MIT |
 | `@tanstack/react-query` | 5.101.4 | MIT |
 | `axios` | 1.19.0 | MIT |
 | `dayjs` | 1.11.21 | MIT |
@@ -45,8 +48,11 @@ Exact installed versions below are taken from `web/package-lock.json`.
 | `@types/react` | 18.3.31 | MIT |
 | `@types/react-dom` | 18.3.7 | MIT |
 | `@vitejs/plugin-react` | 4.7.0 | MIT |
+| [`playwright-core`](https://github.com/microsoft/playwright/tree/v1.61.1/packages/playwright-core) | 1.61.1 | Apache-2.0 |
 | `typescript` | 5.8.3 | Apache-2.0 |
 | `vite` | 6.4.3 | MIT |
+
+The web build includes [Pi and TypeBox notices](web/public/assets/licenses/pi.txt) at `/assets/licenses/pi.txt`. Playwright runs only in the browser test suite.
 
 The lockfile also contains transitive packages under MIT, Apache-2.0, BSD, ISC, CC-BY-4.0, and other licenses. A distributor must generate and retain the complete notice inventory for the exact lockfile used to build a release.
 

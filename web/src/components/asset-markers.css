@@ -1,0 +1,10 @@
+.asset-markers { color: var(--text-1); line-height: 1.65; overflow-wrap: anywhere; }
+.asset-markers p, .asset-markers small, .marker-heading > span { color: var(--text-2); font-size: 13px; }
+.asset-markers article { padding: 16px 0; border-top: 1px solid var(--border); }
+.asset-markers article small { display: block; margin-top: 4px; }
+.marker-heading, .marker-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.marker-heading, .asset-markers article .marker-tools { justify-content: space-between; }
+.marker-tools:last-child, .asset-markers > .arco-alert + button { margin-top: 14px; }
+.marker-tools button[aria-label] { margin-left: auto; }
+.marker-form > label { display: grid; gap: 5px; margin: 14px 0; }
+.marker-form .marker-tools { justify-content: flex-end; }

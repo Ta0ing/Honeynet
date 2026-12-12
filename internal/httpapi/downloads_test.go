@@ -109,6 +109,16 @@ func TestInstallersConfigureNativeTemplateRoot(t *testing.T) {
 			router.GET(test.path, test.call)
 			recorder := httptest.NewRecorder()
 			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, test.path, nil))
+			script := recorder.Body.String()
+			guard := strings.Index(script, "Server host detected")
+			if guard < 0 || !strings.Contains(script[:guard], "builtin-agent.json") || !strings.Contains(script[:guard], "server.yaml") {
+				t.Fatal("missing protection for hosts with an existing Server")
+			}
+			for _, action := range []string{"mkdir -p ", "systemctl stop ", "New-Item ", "Invoke-WebRequest ", "sc.exe stop "} {
+				if strings.Contains(script[:guard], action) {
+					t.Fatalf("%q ran before checking for a Server installation", action)
+				}
+			}
 			for _, wanted := range test.want {
 				if !strings.Contains(recorder.Body.String(), wanted) {
 					t.Fatalf("installer does not contain %q", wanted)

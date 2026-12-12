@@ -13,13 +13,14 @@ import (
 	"github.com/honeynet/honeynet/internal/analytics"
 	analyticsch "github.com/honeynet/honeynet/internal/analytics/clickhouse"
 	"github.com/honeynet/honeynet/internal/config"
+	"github.com/honeynet/honeynet/internal/consolecert"
 	"github.com/honeynet/honeynet/internal/httpapi"
 	"github.com/honeynet/honeynet/internal/nodepki"
 	"github.com/honeynet/honeynet/internal/platformservice"
 	"github.com/honeynet/honeynet/internal/store"
 )
 
-var version = "0.24.0-dev"
+var version = "0.26.0-dev"
 
 func main() {
 	configPath := flag.String("config", os.Getenv("HONEYPOT_CONFIG"), "path to server YAML configuration")
@@ -93,7 +94,6 @@ func run(ctx context.Context, configPath string) error {
 	if err != nil {
 		return fmt.Errorf("initialize node PKI: %w", err)
 	}
-	runtime := httpapi.NewRuntimeWithAnalytics(ctx, cfg, db, authority, eventStore, analyticsCfg)
 
 	serverLimits := func(addr string, handler http.Handler) *http.Server {
 		return &http.Server{
@@ -103,17 +103,27 @@ func run(ctx context.Context, configPath string) error {
 			MaxHeaderBytes: 1 << 20,
 		}
 	}
-	consoleServer := serverLimits(cfg.Addr, runtime.Console)
-	agentServer := serverLimits(cfg.AgentAddr, runtime.Agent)
+	var consoleTLS *tls.Config
 	consoleCertFile, consoleKeyFile := "", ""
 	if cfg.TLSEnabled {
 		if cfg.UsesExternalConsoleCertificate() {
-			consoleServer.TLSConfig = externalConsoleTLSConfig()
+			consoleTLS = externalConsoleTLSConfig()
 			consoleCertFile, consoleKeyFile = cfg.TLSCertFile, cfg.TLSKeyFile
 		} else {
-			consoleServer.TLSConfig = consoleTLSConfig(authority)
+			consoleTLS = consoleTLSConfig(authority)
 		}
 	}
+	var certificates *consolecert.Manager
+	if terms := cfg.LEAcceptedTerms; terms != "" {
+		certificates, err = consolecert.Attach(consoleTLS, cfg.PublicURL, cfg.PKIDir, terms)
+		if err != nil {
+			return fmt.Errorf("configure public IP TLS: %w", err)
+		}
+	}
+	runtime := httpapi.NewRuntimeWithAnalytics(ctx, cfg, db, authority, eventStore, analyticsCfg, certificates)
+	consoleServer := serverLimits(cfg.Addr, runtime.Console)
+	consoleServer.TLSConfig = consoleTLS
+	agentServer := serverLimits(cfg.AgentAddr, runtime.Agent)
 	agentServer.TLSConfig = authority.ServerTLSConfig()
 	done := make(chan error, 2)
 	go func() {
@@ -124,6 +134,11 @@ func run(ctx context.Context, configPath string) error {
 		done <- consoleServer.ListenAndServe()
 	}()
 	go func() { done <- agentServer.ListenAndServeTLS("", "") }()
+	if certificates != nil {
+		worker, stop := context.WithCancel(ctx)
+		defer stop()
+		go certificates.Run(worker)
+	}
 	consoleScheme := "http"
 	if cfg.TLSEnabled {
 		consoleScheme = "https"

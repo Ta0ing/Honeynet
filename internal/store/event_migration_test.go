@@ -36,6 +36,11 @@ func migrationDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pool.Close() })
 	if err := db.AutoMigrate(&AttackEvent{}, &EventMigrationCheckpoint{}); err != nil {
 		t.Fatal(err)
 	}

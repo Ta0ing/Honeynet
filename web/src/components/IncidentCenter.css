@@ -1,0 +1,38 @@
+.incident-start { margin-top: 14px; }
+.incident-center { color: var(--text-2); line-height: 1.6; overflow-wrap: anywhere; }
+.incident-center .table-panel { container-type: inline-size; }
+.incident-center .arco-empty, .incident-center .arco-spin { padding: 24px; }
+.incident-controls, .incident-scope, .incident-bar, .incident-picked > div {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.incident-controls { flex: none; }
+.incident-bar { background: var(--panel-muted); justify-content: space-between; padding: 14px 18px; }
+.incident-scope { color: var(--text-1); }
+.incident-scope .arco-tag { white-space: normal; max-width: 100%; height: auto; }
+.incident-scope strong { font-family: monospace; font-size: 15px; }
+.incident-meta, .incident-picked, .incident-context { padding: 12px 18px; font-size: 13px; }
+.incident-picked summary { cursor: pointer; color: rgb(var(--primary-6)); }
+.incident-picked > div { margin-top: 8px; }
+.incident-rule { margin-bottom: 8px; }
+.incident-row {
+  display: grid; grid-template-columns: minmax(268px, 1fr) minmax(0, 1.5fr) auto;
+  align-items: center; gap: 12px; padding: 16px 18px; border-top: 1px solid var(--border);
+}
+.incident-row > * { min-width: 0; }
+.incident-row .arco-btn-text { padding-inline: 6px; }
+.incident-row time, .incident-ids { font-size: 13px; font-variant-numeric: tabular-nums; }
+.incident-ids { display: grid; gap: 4px; }
+.incident-center code { color: var(--text-1); font-size: 12px; }
+.incident-check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; padding: 4px; }
+.incident-check input { width: 16px; height: 16px; margin: 0; accent-color: rgb(var(--primary-6)); }
+.incident-entry:has(input:checked) { background: var(--color-primary-light-1); }
+.incident-context { background: var(--panel-muted); }
+@container (max-width: 840px) {
+  .incident-row { grid-template-columns: minmax(0, 1fr); padding: 14px; gap: 8px; }
+  .incident-row > .incident-controls:last-child { justify-content: space-between; }
+  .incident-row .arco-btn-text { padding-inline: 0; height: 36px; }
+  .incident-bar, .incident-meta, .incident-picked, .incident-context { padding: 12px 14px; }
+}
+@media (max-width: 1100px) {
+  .page-header > .incident-controls { flex-shrink: 1; }
+}

@@ -18,6 +18,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/honeynet/honeynet/internal/agentupdate"
 	"github.com/honeynet/honeynet/internal/config"
+	"github.com/honeynet/honeynet/internal/detection"
 	"github.com/honeynet/honeynet/internal/store"
 	"gorm.io/gorm"
 )
@@ -406,69 +407,115 @@ func rolloutWave(index, canaryCount, batchSize int) int {
 	return 1 + (index-canaryCount)/batchSize
 }
 
-type nodeUpgradeReport struct {
-	TaskID        string `json:"task_id"`
-	TargetVersion string `json:"target_version"`
-	Status        string `json:"status"`
-	LastError     string `json:"last_error"`
+type nodeUpgradeReport = agentupdate.Report
+
+// Only a dispatched task can accept feedback. A legacy installer cannot
+// persist the attempt number, so it can only identify an initial attempt.
+func (m *UpgradeManager) activeTask(nodeID string, report nodeUpgradeReport) *gorm.DB {
+	statuses := []string{"deploying", "restarting"}
+	if report.Status == "rolled_back" || report.Status == "rollback_failed" {
+		statuses = append(statuses, "failed")
+	}
+	query := m.db.Model(&store.UpgradeTask{}).
+		Where("id = ? AND node_id = ? AND rollout_id = ? AND status IN ?", report.TaskID, nodeID, report.RolloutID, statuses)
+	if report.Attempt > 0 {
+		query = query.Where("attempt = ?", report.Attempt)
+	} else {
+		query = query.Where("attempt <= 1")
+	}
+	if report.TargetVersion != "" {
+		query = query.Where("target_version = ?", report.TargetVersion)
+	}
+	return query
 }
 
-func (m *UpgradeManager) NodeHeartbeat(nodeID, version string, report *nodeUpgradeReport) {
-	if nodeID == "" || version == "" {
+func (m *UpgradeManager) NodeHeartbeat(nodeID, version string, ready bool, report *nodeUpgradeReport) {
+	if nodeID == "" || version == "" || report == nil || report.TaskID == "" || report.RolloutID == "" || report.TargetVersion == "" {
 		return
 	}
-	now := time.Now()
-	var tasks []store.UpgradeTask
-	m.db.Where("node_id = ? AND target_version = ? AND status IN ?", nodeID, version, []string{"pending", "deploying", "restarting"}).Find(&tasks)
-	for _, task := range tasks {
-		if report != nil && report.TaskID == task.ID {
-			switch report.Status {
-			case "rolled_back", "rollback_failed":
-				m.NodeResult(task.ID, report.Status, false, report.LastError)
-				continue
-			case "awaiting_health", "rolling_back":
-				continue
-			case "healthy":
-			default:
-				continue
-			}
-		} else if task.Status != "pending" {
-			// A remotely installed version is only successful after the Agent
-			// reports its matching update task as healthy. This prevents the
-			// first pre-hello heartbeat from racing the rollback watchdog.
-			continue
+	switch report.Status {
+	case "failed", "rolled_back", "rollback_failed":
+		m.NodeResult(nodeID, version, *report, false)
+		return
+	case "awaiting_health", "rolling_back":
+		if version == report.TargetVersion && report.LastError != "" {
+			m.activeTask(nodeID, *report).Update("last_error", sanitizeUpgradeError(report.LastError))
 		}
-		m.db.Model(&task).Updates(map[string]any{"status": "succeeded", "confirmed_version": version, "completed_at": now, "last_error": ""})
-		m.hub.Broadcast("upgrade.status", gin.H{"rollout_id": task.RolloutID, "task_id": task.ID, "node_id": nodeID, "status": "succeeded"})
+		return
+	case "healthy":
+		if !ready || !report.BusinessReady || version != report.TargetVersion || report.PotRevision <= 0 || report.RuleDigest == "" {
+			return
+		}
+	default:
+		return
 	}
-	if len(tasks) > 0 {
+	var count int64
+	if err := m.activeTask(nodeID, *report).Count(&count).Error; err != nil || count != 1 {
+		return
+	}
+	rules, _, err := loadAgentRules(m.db)
+	if err != nil || report.RuleDigest != detection.Digest(rules) {
+		return
+	}
+	// Check the current committed snapshot in the task update itself. The
+	// observed revision may have changed while the heartbeat was in flight.
+	node := m.db.Model(&store.Node{}).Select("1").
+		Where("id = ? AND version = ? AND status = ?", nodeID, version, "online").
+		Where("pot_revision = ? AND pot_applied_revision = pot_revision AND pot_sync_status = ?", report.PotRevision, "synced")
+	result := m.activeTask(nodeID, *report).Where("EXISTS (?)", node).Updates(map[string]any{
+		"status": "succeeded", "confirmed_version": version, "completed_at": time.Now(), "last_error": "",
+		"confirmed_pot_revision": report.PotRevision, "confirmed_rule_digest": report.RuleDigest,
+	})
+	if result.Error == nil && result.RowsAffected == 1 {
+		m.hub.Broadcast("upgrade.status", gin.H{"rollout_id": report.RolloutID, "task_id": report.TaskID, "node_id": nodeID, "status": "succeeded"})
 		m.notify()
 	}
 }
 
-func (m *UpgradeManager) NodeResult(taskID, reportedStatus string, success bool, message string) {
-	if taskID == "" {
+func (m *UpgradeManager) NodeResult(nodeID, version string, report nodeUpgradeReport, success bool) {
+	if nodeID == "" || report.TaskID == "" || report.RolloutID == "" {
 		return
 	}
 	updates := map[string]any{"status": "restarting", "last_error": ""}
-	if !success {
+	query := m.activeTask(nodeID, report)
+	if success {
+		query = query.Where("status = ?", "deploying")
+		if version != "" {
+			updates["from_version"] = version
+		}
+	} else {
 		status := "failed"
-		if reportedStatus == "rolled_back" || reportedStatus == "rollback_failed" {
-			status = reportedStatus
+		if report.Status == "rolled_back" || report.Status == "rollback_failed" {
+			status = report.Status
+			// A restored older Agent only includes its running version in
+			// hello and heartbeat. The authenticated node row holds that value.
+			if version == "" {
+				var node store.Node
+				if m.db.Select("version").First(&node, "id = ?", nodeID).Error != nil {
+					return
+				}
+				version = node.Version
+			}
+			if status == "rolled_back" {
+				var task store.UpgradeTask
+				if result := m.activeTask(nodeID, report).Select("from_version").Limit(1).Find(&task); result.Error != nil || result.RowsAffected != 1 {
+					return
+				}
+				if version == "" || version != task.FromVersion {
+					status = "rollback_failed"
+					report.LastError = fmt.Sprintf("rollback expected %s, running %s: %s", task.FromVersion, version, report.LastError)
+				}
+			}
+			updates["confirmed_version"] = version
 		}
 		updates["status"] = status
-		updates["last_error"] = sanitizeUpgradeError(message)
-		now := time.Now()
-		updates["completed_at"] = now
+		updates["last_error"] = sanitizeUpgradeError(report.LastError)
+		updates["completed_at"] = time.Now()
 	}
-	allowedStatuses := []string{"deploying", "restarting", "pending"}
-	if !success && (reportedStatus == "rolled_back" || reportedStatus == "rollback_failed") {
-		allowedStatuses = append(allowedStatuses, "failed")
-	}
-	result := m.db.Model(&store.UpgradeTask{}).Where("id = ? AND status IN ?", taskID, allowedStatuses).Updates(updates)
-	if result.RowsAffected > 0 {
-		status := updates["status"]
-		m.hub.Broadcast("upgrade.status", gin.H{"task_id": taskID, "status": status, "error": updates["last_error"]})
+	result := query.Updates(updates)
+	if result.Error == nil && result.RowsAffected == 1 {
+		m.hub.Broadcast("upgrade.status", gin.H{"task_id": report.TaskID, "rollout_id": report.RolloutID, "node_id": nodeID,
+			"status": updates["status"], "error": updates["last_error"]})
 		m.notify()
 	}
 }
@@ -480,6 +527,13 @@ func (m *UpgradeManager) reconcile() {
 	}
 	for i := range rollouts {
 		m.reconcileRollout(&rollouts[i])
+	}
+}
+
+func resetUpgradeTask() map[string]any {
+	return map[string]any{
+		"status": "pending", "started_at": nil, "completed_at": nil, "last_error": "",
+		"confirmed_version": "", "confirmed_pot_revision": 0, "confirmed_rule_digest": "",
 	}
 }
 
@@ -503,6 +557,11 @@ func (m *UpgradeManager) reconcileRollout(rollout *store.UpgradeRollout) {
 		}
 		if task.Status != "succeeded" {
 			allSucceeded = false
+		} else if task.ConfirmedVersion != task.TargetVersion || task.ConfirmedPotRevision <= 0 || task.ConfirmedRuleDigest == "" {
+			// An in-flight wave can include pre-migration version-only success.
+			// Recheck it before expanding. Completed rollouts stay historical.
+			m.db.Model(task).Where("status = ?", "succeeded").Updates(resetUpgradeTask())
+			allSucceeded = false
 		}
 		if task.CompletedAt != nil && task.CompletedAt.After(latestCompletion) {
 			latestCompletion = *task.CompletedAt
@@ -513,23 +572,38 @@ func (m *UpgradeManager) reconcileRollout(rollout *store.UpgradeRollout) {
 			return
 		}
 		var remaining int64
-		m.db.Model(&store.UpgradeTask{}).Where("rollout_id = ? AND wave > ?", rollout.ID, rollout.CurrentWave).Count(&remaining)
+		if err := m.db.Model(&store.UpgradeTask{}).Where("rollout_id = ? AND wave > ?", rollout.ID, rollout.CurrentWave).Count(&remaining).Error; err != nil {
+			return
+		}
 		if remaining == 0 {
 			m.completeRollout(rollout)
 			return
 		}
-		m.db.Model(rollout).Update("current_wave", rollout.CurrentWave+1)
-		m.hub.Broadcast("upgrade.status", gin.H{"rollout_id": rollout.ID, "status": "running", "current_wave": rollout.CurrentWave + 1})
+		next := rollout.CurrentWave + 1
+		if m.db.Model(rollout).Where("status = ? AND current_wave = ?", "running", rollout.CurrentWave).Update("current_wave", next).RowsAffected != 1 {
+			return
+		}
+		m.hub.Broadcast("upgrade.status", gin.H{"rollout_id": rollout.ID, "status": "running", "current_wave": next})
 		m.notify()
 		return
 	}
 	for i := range tasks {
 		task := &tasks[i]
 		if task.Status == "deploying" || task.Status == "restarting" {
-			if task.StartedAt != nil && time.Since(*task.StartedAt) > 10*time.Minute {
+			started := task.CreatedAt
+			if task.StartedAt != nil {
+				started = *task.StartedAt
+			}
+			if time.Since(started) > 10*time.Minute {
 				now := time.Now()
-				m.db.Model(task).Updates(map[string]any{"status": "failed", "last_error": "升级后 10 分钟内未确认目标版本", "completed_at": now})
+				message := "升级后 10 分钟内未确认业务就绪"
+				if task.LastError != "" {
+					message += "，" + task.LastError
+				}
+				m.db.Model(task).Where("status IN ? AND attempt = ?", []string{"deploying", "restarting"}, task.Attempt).
+					Updates(map[string]any{"status": "failed", "last_error": sanitizeUpgradeError(message), "completed_at": now})
 				m.notify()
+				return
 			}
 			continue
 		}
@@ -540,12 +614,6 @@ func (m *UpgradeManager) reconcileRollout(rollout *store.UpgradeRollout) {
 		if m.db.First(&node, "id = ?", task.NodeID).Error != nil {
 			continue
 		}
-		if node.Version == task.TargetVersion {
-			now := time.Now()
-			m.db.Model(task).Updates(map[string]any{"status": "succeeded", "confirmed_version": node.Version, "completed_at": now})
-			m.notify()
-			continue
-		}
 		if !m.agents.Online(node.ID) {
 			continue
 		}
@@ -554,17 +622,28 @@ func (m *UpgradeManager) reconcileRollout(rollout *store.UpgradeRollout) {
 			continue
 		}
 		now := time.Now()
-		result := m.db.Model(task).Where("status = ?", "pending").Updates(map[string]any{"status": "deploying", "attempt": gorm.Expr("attempt + 1"), "started_at": now})
+		attempt := task.Attempt + 1
+		result := m.db.Model(task).Where("status = ?", "pending").Updates(map[string]any{
+			"status": "deploying", "attempt": attempt, "started_at": now, "from_version": node.Version,
+		})
 		if result.RowsAffected != 1 {
 			continue
 		}
 		m.hub.Broadcast("upgrade.status", gin.H{"rollout_id": rollout.ID, "task_id": task.ID, "node_id": node.ID, "status": "deploying"})
 		payload := agentupdate.Command{
-			TaskID: task.ID, RolloutID: rollout.ID, Version: task.TargetVersion, OS: build.OS, Arch: build.Arch,
+			TaskID: task.ID, RolloutID: rollout.ID, Attempt: attempt, Version: task.TargetVersion, OS: build.OS, Arch: build.Arch,
 			URL: "/agent/v1/updates/" + build.ID, SHA256: build.SHA256, Signature: build.Signature, Size: build.Size,
 		}
 		if err := m.agents.SendUpgrade(node.ID, payload); err != nil {
-			m.db.Model(task).Updates(map[string]any{"status": "pending", "last_error": sanitizeUpgradeError(err.Error()), "started_at": nil})
+			// Only the local offline check proves nothing went over the wire.
+			// A failed write may still have delivered the complete command.
+			used := attempt
+			if errors.Is(err, errNodeOffline) {
+				used--
+			}
+			m.db.Model(task).Where("status = ? AND attempt = ?", "deploying", attempt).Updates(map[string]any{
+				"status": "pending", "last_error": sanitizeUpgradeError(err.Error()), "started_at": nil, "attempt": used,
+			})
 		}
 	}
 }
@@ -682,9 +761,7 @@ func (a *API) updateUpgradeRolloutStatus(status string) gin.HandlerFunc {
 		}
 		updates := map[string]any{"status": status}
 		if status == "running" {
-			a.db.Model(&store.UpgradeTask{}).Where("rollout_id = ? AND status IN ?", c.Param("id"), []string{"failed", "rolled_back", "rollback_failed"}).Updates(map[string]any{
-				"status": "pending", "started_at": nil, "completed_at": nil, "last_error": "",
-			})
+			a.db.Model(&store.UpgradeTask{}).Where("rollout_id = ? AND status IN ?", c.Param("id"), []string{"failed", "rolled_back", "rollback_failed"}).Updates(resetUpgradeTask())
 		}
 		if status == "cancelled" {
 			now := time.Now()

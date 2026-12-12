@@ -84,13 +84,3 @@ func readLine(reader *bufio.Reader) (string, error) {
 	line, err := reader.ReadString('\n')
 	return strings.TrimSpace(strings.Trim(line, "\x00\r\n")), err
 }
-func acceptLoop(ctx context.Context, listener net.Listener, handler func(net.Conn)) {
-	go func() { <-ctx.Done(); _ = listener.Close() }()
-	for {
-		conn, err := listener.Accept()
-		if err != nil {
-			return
-		}
-		go handler(conn)
-	}
-}

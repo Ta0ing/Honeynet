@@ -73,7 +73,8 @@ func TestInstallConfirmAndRollback(t *testing.T) {
 			defer server.Close()
 			manager := &Manager{StateDir: filepath.Join(dir, "state"), CurrentVersion: "1.0.0", PublicKey: signer.PublicKey(), DownloadBaseURL: server.URL, ExecutablePath: current}
 			command := Command{TaskID: "task-1", RolloutID: "rollout-1", Version: descriptor.Version, OS: descriptor.OS, Arch: descriptor.Arch, URL: "/agent/v1/updates/test", SHA256: descriptor.SHA256, Signature: signature, Size: descriptor.Size}
-			if err := manager.Install(context.Background(), server.Client(), command); !errors.Is(err, ErrRestartRequired) {
+			baseline := Health{PotRevision: 1, RunningPots: []string{"pot-1"}, RuleDigest: "rules", QueueReady: true}
+			if err := manager.Install(context.Background(), server.Client(), command, baseline); !errors.Is(err, ErrRestartRequired) {
 				t.Fatalf("install returned %v", err)
 			}
 			installed, err := os.ReadFile(current)
@@ -85,10 +86,23 @@ func TestInstallConfirmAndRollback(t *testing.T) {
 				if err := started.CheckStartup(); err != nil {
 					t.Fatal(err)
 				}
-				if err := started.ConfirmHealthy(); err != nil {
+				if err := started.ObserveHealth(baseline, time.Now(), nil); err != nil {
 					t.Fatal(err)
 				}
-				if state := started.Status(); state == nil || state.Status != "healthy" {
+				state := started.Status()
+				if state == nil || state.Status != "awaiting_health" || state.Baseline == nil || state.Baseline.PotRevision != 1 {
+					t.Fatalf("expected pending update with baseline, got %#v", state)
+				}
+				if _, err := os.Stat(state.BackupPath); err != nil {
+					t.Fatalf("backup released during observation: %v", err)
+				}
+				if err := started.ObserveHealth(baseline, time.Now().Add(-ObservationWindow), nil); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.Stat(state.BackupPath); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("confirmed backup removal: %v", err)
+				}
+				if state := started.Status(); state == nil || state.Status != "healthy" || !state.BusinessReady {
 					t.Fatalf("unexpected update state: %#v", state)
 				}
 				return
@@ -114,5 +128,82 @@ func TestInstallConfirmAndRollback(t *testing.T) {
 				t.Fatalf("old binary was not restored: %v %q", err, restored)
 			}
 		})
+	}
+}
+
+func TestHealthBaselineRequiresFreshRulesQueueAndCompletePotSet(t *testing.T) {
+	base := Health{PotRevision: 8, RunningPots: []string{"one", "two"}, RuleDigest: "rules", QueueReady: true}
+	for _, tc := range []struct {
+		name   string
+		change func(*Health)
+	}{
+		{"missing snapshot", func(h *Health) { h.RunningPots = nil }},
+		{"stale revision", func(h *Health) { h.PotRevision-- }},
+		{"missing listener", func(h *Health) { h.RunningPots = []string{"one"} }},
+		{"wrong listener", func(h *Health) { h.RunningPots = []string{"one", "other"} }},
+		{"missing rules", func(h *Health) { h.RuleDigest = "" }},
+		{"changed unverified rules", func(h *Health) { h.RuleDigest = "changed" }},
+		{"queue failure", func(h *Health) { h.QueueReady = false }},
+	} {
+		check := base
+		tc.change(&check)
+		if err := check.Check(&base); err == nil {
+			t.Errorf("%s passed readiness", tc.name)
+		}
+	}
+	changed := Health{PotRevision: 9, RunningPots: []string{}, RuleDigest: "changed", RuleDigestVerified: true, QueueReady: true}
+	if err := changed.Check(&base); err != nil {
+		t.Fatalf("verified new targets were rejected: %v", err)
+	}
+	if err := changed.Check(nil); err != nil {
+		t.Fatalf("legacy installer without baseline: %v", err)
+	}
+}
+
+func TestLateObservationCannotCancelRollback(t *testing.T) {
+	dir := t.TempDir()
+	manager := &Manager{StateDir: dir, CurrentVersion: "2"}
+	state := State{TaskID: "task", RolloutID: "rollout", TargetVersion: "2", PreviousVersion: "1",
+		Status: "awaiting_health", HealthDeadline: time.Now().Add(-time.Second),
+		BackupPath: filepath.Join(dir, "backup"), ExecutablePath: filepath.Join(dir, "agent"), LastError: "listener failed"}
+	if err := os.WriteFile(state.BackupPath, []byte("old"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.saveState(state); err != nil {
+		t.Fatal(err)
+	}
+	healthy := Health{PotRevision: 1, RunningPots: []string{}, RuleDigest: "digest", QueueReady: true}
+	done := make(chan error, 1)
+	go func() { done <- manager.ObserveHealth(healthy, time.Now().Add(-ObservationWindow), nil) }()
+	if err := manager.WaitForHealth(t.Context()); !errors.Is(err, ErrRollbackRequired) {
+		t.Fatalf("deadline lost to confirmation: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := manager.Status(); got.Status != "rolling_back" || got.BusinessReady {
+		t.Fatalf("late observation released update: %+v", got)
+	}
+}
+
+func TestInterruptedRollbackCannotRestartForever(t *testing.T) {
+	dir := t.TempDir()
+	manager := &Manager{StateDir: dir, CurrentVersion: "2"}
+	state := State{TaskID: "task", PreviousVersion: "1", TargetVersion: "2", Status: "rolling_back", RollbackAttempts: 1,
+		BackupPath: filepath.Join(dir, "backup"), ExecutablePath: filepath.Join(dir, "agent")}
+	if err := os.WriteFile(state.BackupPath, []byte("unexpected version"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.saveState(state); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.CheckStartup(); !errors.Is(err, ErrRollbackRequired) {
+		t.Fatalf("did not resume interrupted rollback: %v", err)
+	}
+	if err := manager.CheckStartup(); err != nil {
+		t.Fatal(err)
+	}
+	if got := manager.Status(); got.Status != "rollback_failed" || got.TaskID != "task" || got.RollbackAttempts != 2 {
+		t.Fatalf("unbounded or unreported rollback: %+v", got)
 	}
 }

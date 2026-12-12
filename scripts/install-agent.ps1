@@ -1,18 +1,15 @@
+[CmdletBinding(DefaultParameterSetName = 'Install')]
 param(
-  [Parameter(Mandatory = $true)][string]$Server,
-  [Parameter(Mandatory = $true)][string]$AgentURL,
-  [Parameter(Mandatory = $true)][string]$CASHA256,
-  [Parameter(Mandatory = $true)][string]$NodeID,
-  [Parameter(Mandatory = $true)][string]$Token,
-  [switch]$NoStart
+  [Parameter(Mandatory = $true, ParameterSetName = 'Install')][string]$Server,
+  [Parameter(Mandatory = $true, ParameterSetName = 'Install')][string]$AgentURL,
+  [Parameter(Mandatory = $true, ParameterSetName = 'Install')][string]$CASHA256,
+  [Parameter(Mandatory = $true, ParameterSetName = 'Install')][string]$NodeID,
+  [Parameter(Mandatory = $true, ParameterSetName = 'Install')][string]$Token,
+  [Parameter(ParameterSetName = 'Install')][switch]$NoStart,
+  [Parameter(Mandatory = $true, ParameterSetName = 'Validate')][switch]$ValidateOnly
 )
 
 $ErrorActionPreference = "Stop"
-$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
-if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-  throw "Run this installer from an Administrator PowerShell."
-}
-
 function Remove-HoneynetAgentService {
   & sc.exe query HoneynetAgent 2>$null | Out-Null
   if ($LASTEXITCODE -ne 0) { return }
@@ -31,6 +28,23 @@ $sourceBin = Join-Path $packageRoot "bin\honeynet-agent.exe"
 $sourceTemplates = Join-Path $packageRoot "templates\web\services"
 foreach ($required in @($sourceBin, (Join-Path $sourceTemplates "config.json"))) {
   if (-not (Test-Path $required -PathType Leaf)) { throw "Incomplete Agent package: missing $required" }
+}
+
+if ($env:ProgramData) {
+  $serverData = Join-Path $env:ProgramData "Honeynet"
+  if ((Test-Path -LiteralPath (Join-Path $serverData 'server.yaml')) -or
+      (Test-Path -LiteralPath (Join-Path $serverData 'builtin-agent.json'))) {
+    throw 'Honeynet Server host detected. Use the Server installer to manage the built-in Agent.'
+  }
+}
+if ($PSCmdlet.ParameterSetName -eq 'Validate') {
+  Write-Output 'Windows Agent package validated'
+  return
+}
+
+$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  throw "Run this installer from an Administrator PowerShell."
 }
 
 $prefix = Join-Path $env:ProgramFiles "HoneynetAgent"
@@ -56,7 +70,11 @@ $command = '"' + $bin + '" --config "' + $config + '"'
 & sc.exe create HoneynetAgent binPath= $command start= auto DisplayName= "Honeynet Agent" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Failed to register HoneynetAgent" }
 & sc.exe failure HoneynetAgent reset= 86400 actions= restart/5000/restart/5000/restart/5000 | Out-Null
-if (-not $NoStart) { & sc.exe start HoneynetAgent | Out-Null }
+if ($LASTEXITCODE -ne 0) { throw "Failed to configure HoneynetAgent recovery" }
+if (-not $NoStart) {
+  & sc.exe start HoneynetAgent | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "Failed to start HoneynetAgent" }
+}
 
 Write-Host "Honeynet Agent installed for node $NodeID"
 Write-Host "Status: Get-Service HoneynetAgent"

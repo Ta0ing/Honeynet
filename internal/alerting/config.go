@@ -42,11 +42,14 @@ type SyslogConfig struct {
 }
 
 func SupportedTypes() []string {
-	return []string{"webhook", "email", "syslog", "wecom", "dingtalk", "feishu"}
+	return []string{"webhook", SOAR, "email", "syslog", "wecom", "dingtalk", "feishu"}
 }
 
 func ValidateChannel(channel store.AlertChannel) error {
 	switch channel.Type {
+	case SOAR:
+		_, err := parseSOAR(channel)
+		return err
 	case "webhook":
 		var cfg WebhookConfig
 		if err := decode(channel.Config, &cfg); err != nil {
@@ -103,6 +106,11 @@ func ValidateChannel(channel store.AlertChannel) error {
 }
 
 func RedactedConfig(channelType string, raw json.RawMessage) json.RawMessage {
+	if channelType == SOAR {
+		// Fail closed on unexpected or damaged stored fields.
+		data, _ := json.Marshal(soarConfig{URL: Mask, Secret: Mask})
+		return data
+	}
 	values := map[string]any{}
 	if json.Unmarshal(raw, &values) != nil {
 		return json.RawMessage("{}")
@@ -175,7 +183,7 @@ func validateHTTPURL(raw string) error {
 
 func secretKeys(channelType string) []string {
 	switch channelType {
-	case "webhook":
+	case "webhook", SOAR:
 		return []string{"url", "secret"}
 	case "wecom", "dingtalk", "feishu":
 		return []string{"webhook_url", "secret"}

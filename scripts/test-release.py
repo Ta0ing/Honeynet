@@ -1,0 +1,127 @@
+"""Exercise release entry points and inspect artifacts without running an installer."""
+import hashlib
+import os
+from pathlib import Path
+import re
+import subprocess
+import tarfile
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parent.parent
+VERSION = "0.0.0-release-check"
+
+
+def digest(path):
+    value = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            value.update(block)
+    return value.hexdigest()
+
+
+def verify_binary(path, platform, arch):
+    # go version -m reads metadata without executing the cross-compiled file.
+    info = subprocess.check_output(["go", "version", "-m", path], text=True)
+    for setting in ("GOOS=" + platform, "GOARCH=" + arch, "CGO_ENABLED=0", "-trimpath=true"):
+        if "\tbuild\t" + setting + "\n" not in info:
+            raise ValueError(f"{path.name}: missing {setting}")
+
+
+def check_package(work, kind, platform, arch):
+    script = "build-agent-release.sh" if kind == "agent" else "build-release.sh"
+    args = [VERSION, platform, arch]
+    if kind == "server-only":
+        args.append(kind)
+    subprocess.run([ROOT / "scripts" / script, *args], cwd=ROOT, check=True)
+    windows = platform == "windows"
+    basename = f"honeynet-{kind}-{VERSION}-{platform}-{arch}"
+    archive = work / (basename + (".zip" if windows else ".tar.gz"))
+    if Path(f"{archive}.sha256").read_text() != f"{digest(archive)}  {archive.name}\n":
+        raise ValueError(f"Invalid SHA-256 for {archive.name}")
+
+    exe, ext = (".exe", ".ps1") if windows else ("", ".sh")
+    binaries = {}
+    required = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+    if kind != "agent":
+        required += ["web/dist/index.html", "configs/server.example.yaml", "scripts/install-server" + ext,
+                     "docs/reviews/2026-12-12-production-ops.md", "docs/reviews/2026-12-12-backup.md"]
+        binaries["bin/honeynet-server" + exe] = (platform, arch)
+        if not windows:
+            required += ["scripts/lib/network.sh", "deploy/systemd/honeynet-server.service",
+                         "deploy/systemd/honeynet-pi.service", "deploy/systemd/20-pi-local.conf",
+                         "deploy/clickhouse/init/bootstrap.sh", "scripts/install-clickhouse.sh",
+                         "scripts/migrate-clickhouse.sh", "scripts/smoke-clickhouse.sh", "scripts/check-migration.sh",
+                         "scripts/uninstall-clickhouse.sh", "migrations/clickhouse/002_event_rollups.sql"]
+    if kind == "server" and not windows:
+        required += ["scripts/check-first-boot.py", "scripts/backup-honeynet.sh", "scripts/verify-backup.sh",
+                     "deploy/systemd/honeynet-backup.service", "deploy/systemd/honeynet-backup.timer"]
+    if kind == "server-only":
+        required.append("SERVER_ONLY")
+    else:
+        required.append("templates/web/services/config.json")
+        binaries["bin/honeynet-agent" + exe] = (platform, arch)
+        if not windows:
+            binaries["bin/honeynet-agent-guard"] = (platform, arch)
+        if kind == "agent":
+            required.append("scripts/install-agent" + ext)
+            if not windows:
+                required.append("deploy/systemd/honeynet-node-agent.service")
+        else:
+            required += ["downloads/honeypot-templates-server" + suffix for suffix in (".zip", ".tar.gz")]
+            for target in ("386", "amd64", "arm", "arm64", "loong64"):
+                for name in ("agent", "agent-guard"):
+                    binaries[f"downloads/honeynet-{name}-linux-{target}"] = ("linux", target)
+            for target in ("386", "amd64"):
+                binaries[f"downloads/honeynet-agent-windows-{target}.exe"] = ("windows", target)
+
+    with (zipfile.ZipFile(archive) if windows else tarfile.open(archive)) as package:
+        names = package.namelist() if windows else package.getnames()
+        members = {name[len(basename) + 1:] for name in names if name.startswith(basename + "/")}
+        missing = (set(required) | set(binaries)) - members
+        if missing:
+            raise ValueError(f"{archive.name} incomplete: {sorted(missing)}")
+        if kind == "server-only" and any(name.startswith(("bin/honeynet-agent", "templates/", "downloads/")) for name in members):
+            raise ValueError("Agent assets in a server-only build")
+        if windows and package.testzip() is not None:
+            raise ValueError("ZIP integrity check failed")
+        if not windows:
+            for name in binaries.keys() | {path for path in required if path.endswith((".sh", ".py"))}:
+                if not package.getmember(f"{basename}/{name}").mode & 0o111:
+                    raise ValueError(f"Missing executable mode: {name}")
+        for name, (target_os, target_arch) in binaries.items():
+            key = f"{basename}/{name}"
+            with (package.open(key) if windows else package.extractfile(key)) as stream:
+                scratch = work / "binary"
+                scratch.write_bytes(stream.read())
+            verify_binary(scratch, target_os, target_arch)
+    print(f"Verified {archive.name} ({len(binaries)} binaries)", flush=True)
+    return digest(archive)
+
+
+def check_defaults():
+    for name in ("configs/server.example.yaml", "scripts/install-server.sh", "scripts/install-server.ps1"):
+        content = (ROOT / name).read_text()
+        if not re.search(r'(?m)^(?:\s*echo ")?ai:"?\n(?:\s*echo ")?  enabled: false"?$', content):
+            raise ValueError(f"AI analysis is not disabled in {name}")
+        if "  send_raw_packet: false" not in content:
+            raise ValueError(f"Raw packet sharing is not disabled in {name}")
+
+
+if __name__ == "__main__":
+    check_defaults()
+    with tempfile.TemporaryDirectory(prefix="honeynet release ") as temp:
+        work = Path(temp).resolve()
+        os.environ["HONEYPOT_RELEASE_DIR"] = str(work)
+        for args in (["bad/path"], ["a" * 65], [VERSION, "windows", "arm64"]):
+            result = subprocess.run([ROOT / "scripts/build-release.sh", *args], cwd=ROOT)
+            if result.returncode != 2 or any(work.iterdir()):
+                raise ValueError(f"Invalid release arguments accepted: {args}")
+        check_package(work, "server", "linux", "amd64")
+        check_package(work, "server-only", "windows", "amd64")
+        check_package(work, "agent", "linux", "arm64")
+        first = check_package(work, "agent", "windows", "amd64")
+        if first != check_package(work, "agent", "windows", "amd64"):
+            raise ValueError("Repeated Windows Agent builds are not byte-identical")
+        if list(work.glob(".honeynet-build.*")):
+            raise ValueError("Release left staging files behind")

@@ -1,16 +1,19 @@
 {
   "name": "honeynet-console",
   "private": true,
-  "version": "0.24.0",
+  "version": "0.26.0",
   "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "npm run lint && vite build",
-    "lint": "tsc --noEmit -p tsconfig.app.json --pretty false && tsc --noEmit -p tsconfig.node.json --pretty false"
+    "lint": "tsc --noEmit -p tsconfig.app.json --pretty false && tsc --noEmit -p tsconfig.node.json --pretty false",
+    "test:operations": "npm run build && node scripts/test-operations.mjs"
   },
   "dependencies": {
     "@arco-design/web-react": "^2.66.5",
+    "@earendil-works/pi-agent-core": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
     "@tanstack/react-query": "^5.81.5",
     "axios": "^1.10.0",
     "dayjs": "^1.11.13",
@@ -23,7 +26,11 @@
     "@types/react": "^18.3.23",
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^4.5.2",
+    "playwright-core": "1.61.1",
     "typescript": "~5.8.3",
     "vite": "^6.3.5"
+  },
+  "engines": {
+    "node": ">=22.19.0"
   }
 }

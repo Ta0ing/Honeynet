@@ -1,0 +1,59 @@
+.overview-page { max-width: 1600px; margin: 0 auto; }
+.overview-warning { margin-bottom: 16px; }
+.overview-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 24px; }
+.overview-metric { text-align: left; padding: 20px 24px; background: var(--panel-bg); color: var(--text-1); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; transition: border-color .15s; }
+.overview-metric:hover, .overview-metric:focus-visible { border-color: #165dff; }
+.overview-metric > span { display: flex; justify-content: space-between; color: var(--text-2); font-size: 13px; }
+.overview-metric > span svg { color: var(--text-3); }
+.overview-metric strong { display: block; font-size: 34px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -1px; line-height: 1.5; margin: 6px 0; }
+.overview-metric small { color: var(--text-3); }
+.overview-metric.needs-attention strong { color: #d25f3d; }
+.overview-focus > .arco-col { display: flex; }
+.overview-alerts, .overview-deployment { flex: 1; min-width: 0; min-height: 310px; box-shadow: none; }
+.overview-alerts .arco-card-body { padding: 8px 20px 16px; }
+.overview-queues { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.overview-alerts .overview-queues a { color: var(--text-2); font-weight: 400; font-size: 13px; white-space: nowrap; }
+.overview-queues b { font-variant-numeric: tabular-nums; margin-left: 2px; font-weight: 600; }
+@media (max-width: 600px) {
+  .overview-alerts .arco-card-header { flex-wrap: wrap; height: auto; min-height: 46px; padding-block: 10px; gap: 6px; }
+  .overview-alerts .arco-card-header-title { flex: none; }
+  .overview-alerts .arco-card-header-extra { min-width: 0; margin: 0; }
+  .overview-queues { gap: 4px 12px; }
+}
+.overview-alert-title { display: flex; flex-direction: column; gap: 5px; padding: 3px 0; }
+.overview-state { width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px 0; border: 0; border-bottom: 1px solid var(--border-soft); background: transparent; text-align: left; color: var(--text-1); cursor: pointer; }
+.overview-state > div { flex: 1; min-width: 0; }
+.overview-state strong { display: block; font-size: 14px; font-weight: 500; }
+.overview-state small { display: block; color: var(--text-3); margin-top: 6px; }
+.overview-state > svg { color: var(--text-3); }
+.overview-state-dot { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 100%; background: var(--text-3); }
+.overview-state-dot.attention { background: #d25f3d; }
+.overview-alerts a { color: var(--text-1); font-weight: 500; overflow-wrap: anywhere; text-decoration: none; }
+.overview-alerts a:hover, .overview-alerts a:focus-visible, .overview-state:hover strong, .overview-state:focus-visible strong { color: rgb(var(--primary-6)); }
+.overview-deployment .overview-state:last-of-type { border-bottom: 0; }
+.overview-trend { display: flex; height: 220px; gap: 24px; align-items: flex-end; padding: 10px 20px 0; }
+.overview-trend-column { flex: 1; display: flex; align-items: center; flex-direction: column; height: 100%; gap: 10px; min-width: 0; }
+.overview-trend-column > span { color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.overview-trend-track { width: 100%; flex: 1; display: flex; align-items: flex-end; justify-content: center; border-bottom: 1px solid var(--border); }
+.overview-trend-track i { display: block; width: min(100%, 44px); background: #7496d2; border-radius: 3px 3px 0 0; }
+.overview-trend-column > small { color: var(--text-3); font-size: 12px; }
+.overview-chart-caption { color: var(--text-3); font-size: 12px; margin-top: 20px; }
+.overview-chart-placeholder { height: 220px; display: grid; place-items: center; color: var(--text-3); }
+@media (max-width: 767px) {
+  .overview-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+  .overview-metric { padding: 16px; }
+  .overview-metric strong { font-size: 28px; }
+  .overview-trend { gap: 10px; padding-left: 0; padding-right: 0; height: 180px; }
+  .overview-alerts, .overview-deployment { min-height: 0; }
+  .overview-alerts .arco-card-body { padding: 8px; }
+}
+.overview-mobile-alerts { display: none; }
+@media (max-width: 767px) {
+  .overview-desktop-alerts { display: none; }
+  .overview-mobile-alerts { display: block; padding: 0 8px; }
+  .overview-mobile-alerts article { padding: 16px 0; border-bottom: 1px solid var(--border-soft); }
+  .overview-mobile-alerts article:last-child { border-bottom: 0; }
+  .overview-mobile-alerts article > div { display: flex; gap: 8px; align-items: flex-start; line-height: 1.7; }
+  .overview-mobile-alerts article a { font-size: 13px; }
+  .overview-mobile-alerts article small { display: block; margin-top: 8px; font-size: 12px; color: var(--text-3); }
+}

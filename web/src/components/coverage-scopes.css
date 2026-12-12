@@ -1,0 +1,37 @@
+.coverage-scopes, .scope-editor { color: var(--text-1); line-height: 1.6; overflow-wrap: anywhere; }
+.scope-tools, .scope-heading, .scope-open, .coverage-scopes > ul > li { display: flex; gap: 12px; align-items: center; }
+.scope-tools { flex-wrap: wrap; }
+.coverage-scopes > .scope-tools { margin-bottom: 16px; }
+.scope-refresh { margin-left: auto; }
+.coverage-scopes p, .scope-editor p, .scope-name span, .scope-count span {
+  font-size: 13px; color: var(--text-2); margin: 10px 0 14px;
+}
+.scope-heading, .scope-listeners { border-radius: 6px; padding: 16px; background: var(--panel-muted); }
+.scope-listeners strong { font-weight: 600; margin-right: 12px; }
+.scope-listeners span, .scope-listeners div, .scope-import, .scope-finding { font-size: 13px; color: var(--text-2); }
+.scope-listeners div { margin-top: 4px; }
+.scope-name { min-width: 0; flex: 1; }
+.scope-count { text-align: right; font-variant-numeric: tabular-nums; }
+.scope-name strong, .scope-count strong, .scope-editor > strong { font-size: 16px; font-weight: 600; }
+.scope-name span, .scope-count span, .coverage-scopes a { display: block; margin: 2px 0 0; }
+.coverage-scopes > ul { list-style: none; padding: 0; margin: 10px 0 16px; }
+.coverage-scopes > ul > li { justify-content: space-between; padding: 14px 0; border-bottom: 1px solid var(--border); }
+.scope-finding { flex-shrink: 0; text-align: right; }
+.scope-finding time { margin-left: 8px; color: var(--text-2); font-size: 12px; }
+.scope-finding .scope-ok { color: rgb(var(--success-8)); }
+.coverage-scopes a { font-size: 13px; text-decoration: none; }
+.coverage-scopes a:hover, .coverage-scopes a:focus-visible { text-decoration: underline; }
+.scope-open { width: 100%; color: inherit; text-align: left; cursor: pointer; padding: 0; border: 0; background: transparent; }
+.coverage-scopes a, .scope-open:hover strong, .scope-open:focus-visible strong { color: rgb(var(--primary-7)); }
+.coverage-scopes small { display: block; margin-top: 16px; color: var(--text-3); }
+.scope-editor label { display: grid; gap: 6px; margin-top: 16px; }
+.scope-editor .scope-tools { justify-content: flex-end; margin-top: 16px; }
+.scope-import { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 10px; }
+@media (max-width: 480px) {
+  .scope-open, .scope-tools, .scope-heading { gap: 6px; }
+  .coverage-scopes > ul > li { align-items: flex-start; flex-wrap: wrap; gap: 4px 10px; }
+  .scope-heading, .scope-listeners { padding: 12px; }
+  .scope-finding { text-align: left; width: 100%; }
+  .scope-finding a, .scope-finding time { display: inline-block; margin-left: 8px; }
+  .scope-listeners span { display: block; }
+}

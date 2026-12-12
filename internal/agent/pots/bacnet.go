@@ -23,11 +23,7 @@ func (s *BACnetService) Start(ctx context.Context, target protocol.PotTarget, si
 		return err
 	}
 	s.conn = conn
-	go func() {
-		<-ctx.Done()
-		_ = conn.Close()
-	}()
-	go s.serve(conn, target, sink)
+	go serveListener(ctx, conn, func() { s.serve(conn, target, sink) })
 	return nil
 }
 

@@ -1,39 +1,97 @@
-import { Button, Card, Grid, Progress, Skeleton, Space, Table, Tag, Typography } from '@arco-design/web-react';
-import { IconBug, IconCloud, IconDesktop, IconExclamationCircle, IconExperiment, IconRefresh } from '@arco-design/web-react/icon';
-import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { Alert, Button, Card, Empty, Grid, Space, Table, Typography } from '@arco-design/web-react';
+import { IconArrowRight, IconDesktop, IconRefresh } from '@arco-design/web-react/icon';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from 'react-router-dom';
 import { api, formatTime } from '../api';
+import EventInsights from '../components/EventInsights';
+import PiBriefing from '../components/PiBriefing';
+import Followups from '../components/Followups';
+import CoverageScopes from '../components/CoverageScopes';
+import OperationsCheck from '../components/OperationsCheck';
 import PageHeader from '../components/PageHeader';
-import { usePlatformBranding } from '../branding';
+import RiskTag from '../components/RiskTag';
+import './dashboard.css';
 
-const colors = ['#165dff', '#00b42a', '#722ed1', '#ff7d00', '#f53f3f', '#14c9c9', '#3491fa'];
+type Summary = {
+  nodes: number | null; online_nodes: number | null; pots: number | null; running_pots: number | null;
+  events_24h: number | null; new_alerts: number | null; unsettled_pots?: number | null;
+  urgent_alerts?: number | null; aging_alerts?: number | null;
+  metrics_available?: Record<string, boolean>; observed_at?: string; server_healthy?: boolean;
+};
+type PendingAlert = { id: string; event_id?: string; title: string; level: string; source_ip: string; created_at: string };
+const alertRoute = (row: PendingAlert) => '/alerts?status=new' + (row.event_id ? `&event_id=${encodeURIComponent(row.event_id)}` : '');
+type DayCount = { day: string; count: number };
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const branding = usePlatformBranding().data!;
-  const summary = useQuery<any>({ queryKey: ['dashboard', 'summary'], queryFn: () => api.get('/dashboard/summary'), refetchInterval: 30_000 });
-  const trends = useQuery<any[]>({ queryKey: ['dashboard', 'trends'], queryFn: () => api.get('/dashboard/trends?days=7') });
-  const top = useQuery<any[]>({ queryKey: ['dashboard', 'top'], queryFn: () => api.get('/dashboard/top-attackers') });
-  const data = summary.data || {};
-  const max = Math.max(...(trends.data || []).map((item) => item.count), 1);
-  const nodeHealth = data.nodes ? Math.round((data.online_nodes || 0) / data.nodes * 100) : 100;
-  const potHealth = data.pots ? Math.round((data.running_pots || 0) / data.pots * 100) : 100;
-  const cards = [
-    ['在线节点', data.online_nodes ?? 0, `/ ${data.nodes ?? 0}`, <IconCloud />, 'blue'],
-    ['在线蜜罐', data.running_pots ?? 0, `/ ${data.pots ?? 0}`, <IconExperiment />, 'green'],
-    ['24h 攻击', data.events_24h ?? 0, '次', <IconBug />, 'purple'],
-    ['未确认告警', data.new_alerts ?? 0, '条', <IconExclamationCircle />, 'orange'],
+  const client = useQueryClient();
+  const summary = useQuery<Summary>({ queryKey: ['dashboard', 'summary'], queryFn: () => api.get('/dashboard/summary'), refetchInterval: 30_000 });
+  const trends = useQuery<DayCount[]>({ queryKey: ['dashboard', 'trends'], queryFn: () => api.get('/dashboard/trends?days=7'), refetchInterval: 30_000 });
+  const alerts = useQuery<{ items: PendingAlert[] }>({ queryKey: ['alerts', 'dashboard'], queryFn: () => api.get('/alerts?status=new&page_size=5'), refetchInterval: 30_000 });
+  const data = summary.data;
+  const available = (key: keyof Summary) => !summary.isError && data?.[key] != null && data?.metrics_available?.[key] !== false;
+  const count = (key: keyof Summary) => available(key) ? Number(data?.[key]).toLocaleString('zh-CN') : summary.isPending ? '…' : '—';
+  const unavailable = summary.isError || (data && Object.values(data.metrics_available || {}).includes(false));
+  const unsettledKnown = available('unsettled_pots');
+  const needsCheck = unsettledKnown && !!data?.unsettled_pots;
+  const potState = !available('pots') || !available('running_pots') ? '蜜罐状态暂不可用'
+    : !data?.pots ? '尚未创建蜜罐'
+    : !unsettledKnown ? '配置状态待确认'
+    : needsCheck ? `${data.unsettled_pots} 个实例待核实` : '实例与配置记录一致';
+  const latest = summary.dataUpdatedAt ? formatTime(new Date(summary.dataUpdatedAt).toISOString()) : '等待首次读取';
+  const observedAt = data?.observed_at ? new Date(data.observed_at).getTime() : summary.dataUpdatedAt || Date.now();
+  const dayCounts = new Map((trends.data || []).map((item) => [item.day.slice(0, 10), Number(item.count)]));
+  // The API currently groups days at UTC midnight. Keep labels in the same time basis.
+  const days = Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(observedAt); day.setUTCDate(day.getUTCDate() - 6 + index);
+    const key = day.toISOString().slice(0, 10);
+    return { day: key, count: dayCounts.get(key) || 0 };
+  });
+  const max = Math.max(...days.map((item) => item.count), 1);
+  const eventRange = new URLSearchParams({ from: new Date(observedAt - 24 * 60 * 60_000).toISOString(), to: new Date(observedAt).toISOString() });
+  const metrics = [
+    { key: 'new_alerts' as const, label: '待确认告警', note: '全部待确认', route: '/alerts?status=new', urgent: available('new_alerts') && Number(data?.new_alerts) > 0 },
+    { key: 'events_24h' as const, label: '近 24 小时事件', note: '事件记录数', route: `/events?${eventRange}`, urgent: false },
+    { key: 'online_nodes' as const, label: '在线节点', note: available('nodes') ? `共 ${count('nodes')} 个节点` : '节点总数未知', route: '/nodes', urgent: false },
+    { key: 'running_pots' as const, label: '运行中蜜罐', note: available('pots') ? `共 ${count('pots')} 个实例` : '实例总数未知', route: '/pots?actual_status=running', urgent: false },
   ];
-  return <>
-    <PageHeader title="首页" description="节点、蜜罐、攻击链与威胁实体的统一运行视图" extra={<Space><Button icon={<IconRefresh />} loading={summary.isFetching} onClick={() => summary.refetch()}>刷新</Button><Button type="primary" icon={<IconDesktop />} onClick={() => navigate('/screen')}>进入大屏</Button></Space>} />
-    <Card className="runtime-strip" bordered={false}><Space split={<span className="runtime-divider" />} size={24}><Tag color="arcoblue">{branding.system_name} {(branding.system_version || data.version) ? `${/^v/i.test(branding.system_version || data.version) ? '' : 'v'}${branding.system_version || data.version}` : '版本读取中'}</Tag><span><i className={`status-dot ${summary.isError ? 'status-error' : 'status-ok'}`} />Server {summary.isError ? '状态异常' : '运行正常'}</span><span>双引擎 <b>业务数据 + 安全分析</b></span><span>网络栈 <b>{data.ipv6_capable ? 'IPv4 + IPv6' : 'IPv4'}</b></span><span>IP 定位 <b>{data.geoip_enabled ? 'IPIP 城市库' : '未启用'}</b></span><span>实时通道 <b>WebSocket</b></span><span>Agent 通信 <b>mTLS 1.3</b></span></Space></Card>
-    <Grid.Row gutter={16} className="dashboard-row">
-      <Grid.Col xs={24} xl={9}><Card title="节点与蜜罐状态" className="status-overview panel-card"><div className="status-gauges"><div className="status-gauge"><div className="gauge-ring"><Progress type="circle" showText={false} percent={nodeHealth} color="#165dff" /><b>{data.online_nodes || 0}/{data.nodes || 0}</b></div><span>在线节点</span></div><div className="status-gauge"><div className="gauge-ring"><Progress type="circle" showText={false} percent={potHealth} color="#00b42a" /><b>{data.running_pots || 0}/{data.pots || 0}</b></div><span>在线蜜罐</span></div></div></Card></Grid.Col>
-      <Grid.Col xs={24} xl={15}><Card title="攻击链" className="attack-chain-card panel-card"><div className="attack-chain"><button onClick={() => navigate('/intel')}><span>攻击 IP</span><b>{top.data?.length || 0}</b><small>威胁实体</small></button><i /><button onClick={() => navigate('/scanners')}><span>扫描</span><b>{data.events_24h || 0}</b><small>探测行为</small></button><i /><button onClick={() => navigate('/events')}><span>攻击</span><b>{data.events_24h || 0}</b><small>交互事件</small></button><i /><button onClick={() => navigate('/alerts')}><span>告警</span><b>{data.new_alerts || 0}</b><small>待处置</small></button></div></Card></Grid.Col>
+  const refresh = () => { void summary.refetch(); void alerts.refetch(); void trends.refetch(); void client.invalidateQueries({ queryKey: ['operations'] }); };
+  return <div className="overview-page">
+    <PageHeader title="概览" description={`最近读取 · ${latest}${summary.isFetching && !summary.isPending ? ' · 更新中' : ''}`} extra={<Space wrap><PiBriefing /><Button icon={<IconRefresh />} loading={summary.isFetching || trends.isFetching || alerts.isFetching} onClick={refresh}>刷新</Button><Button icon={<IconDesktop />} onClick={() => navigate('/screen')}>大屏</Button></Space>} />
+    {unavailable && <Alert type="warning" content="部分指标暂不可用。破折号表示未知；恢复后将自动更新。" className="overview-warning" />}
+    <div className="overview-metrics">{metrics.map((item) => <button className={`overview-metric${item.urgent ? ' needs-attention' : ''}`} key={item.key} onClick={() => navigate(item.route)}>
+      <span>{item.label}<IconArrowRight /></span><strong>{count(item.key)}</strong><small>{available(item.key) ? item.note : summary.isPending ? '正在读取' : '暂不可用'}</small>
+    </button>)}</div>
+    <Grid.Row className="overview-focus" align="stretch" gutter={16}>
+      <Grid.Col xs={24} xl={16}><Card title="待确认告警" className="panel-card overview-alerts" extra={
+        <nav className="overview-queues" aria-label="筛选待确认告警">
+          {available('urgent_alerts') && !!data?.urgent_alerts &&
+            <Link to="/alerts?status=new&focus=urgent">高危及紧急 <b>{count('urgent_alerts')}</b></Link>}
+          {available('aging_alerts') && !!data?.aging_alerts &&
+            <Link to="/alerts?status=new&focus=aging">已满一小时 <b>{count('aging_alerts')}</b></Link>}
+          <Button type="text" size="small" onClick={() => navigate('/alerts?status=new')}>查看全部 <IconArrowRight /></Button>
+        </nav>
+      }>
+        {alerts.isError ? <Alert type="warning" content="告警暂不可用，请稍后刷新。" /> : <><div className="overview-desktop-alerts"><Table rowKey="id" loading={alerts.isPending} pagination={false} data={alerts.data?.items || []} noDataElement={<Empty description="暂无待确认告警" />} scroll={{ x: 480 }} columns={[
+          { title: '级别', dataIndex: 'level', width: 74, render: (value: string) => <RiskTag value={value} /> },
+          { title: '告警', dataIndex: 'title', render: (value: string, row: PendingAlert) => <div className="overview-alert-title"><Link to={alertRoute(row)}>{value}</Link><Typography.Text type="secondary">{row.source_ip || '来源未知'}</Typography.Text></div> },
+          { title: '触发时间', dataIndex: 'created_at', width: 170, render: formatTime },
+        ]} /></div><div className="overview-mobile-alerts">{alerts.isPending ? <p>正在读取告警…</p> : alerts.data?.items.length ? alerts.data.items.map((row) => <article key={row.id}><div><RiskTag value={row.level} /><Link to={alertRoute(row)}>{row.title}</Link></div><small>{row.source_ip || '来源未知'} · {formatTime(row.created_at)}</small></article>) : <Empty description="暂无待确认告警" />}</div></>}
+      </Card></Grid.Col>
+      <Grid.Col xs={24} xl={8}><Card title="防护巡检" className="panel-card overview-deployment"
+        extra={<Space size={2}><CoverageScopes /><Followups /></Space>}>
+        <OperationsCheck />
+        <button className="overview-state" onClick={() => navigate(needsCheck ? '/pots?unsettled=1' : '/pots')}><span className={`overview-state-dot ${needsCheck ? 'attention' : ''}`} /><div><strong>{potState}</strong><small>核对运行状态和配置版本回执</small></div><IconArrowRight /></button>
+      </Card></Grid.Col>
     </Grid.Row>
-    <Grid.Row gutter={16}>{cards.map(([label, value, suffix, icon, color]) => <Grid.Col xs={24} sm={12} xl={6} key={String(label)}><Card className={`metric-card metric-${color}`}><div className="metric-icon">{icon}</div><Typography.Text type="secondary">{label}</Typography.Text><div className="metric-value">{summary.isLoading ? <Skeleton text={{ rows: 1 }} /> : <>{value}<small>{suffix}</small></>}</div></Card></Grid.Col>)}</Grid.Row>
-    <Grid.Row gutter={16} className="dashboard-row"><Grid.Col xs={24} xl={16}><Card title="攻击趋势" extra={<Tag color="green">最近 7 天</Tag>} className="panel-card"><div className="trend-chart">{(trends.data || []).length === 0 ? <div className="empty-chart">暂未捕获攻击事件</div> : trends.data!.map((item, index) => <div className="trend-column" key={item.day}><span className="trend-count">{item.count}</span><div className="trend-bar" style={{ height: `${Math.max(item.count / max * 180, 4)}px`, background: colors[index] }} /><label>{item.day.slice(5, 10)}</label></div>)}</div></Card></Grid.Col>
-      <Grid.Col xs={24} xl={8}><Card title="黑客画像" className="panel-card"><div className="attacker-summary"><IconBug /><b>{top.data?.length || 0}</b><span>近七日活跃攻击来源</span></div><div className="mini-attacker-list">{(top.data || []).slice(0, 4).map((item, index) => <div key={item.src_ip}><span className="rank">{index + 1}</span><Typography.Text code>{item.src_ip}</Typography.Text><Tag color="red">{item.count}</Tag></div>)}</div></Card></Grid.Col></Grid.Row>
-    <Card title="TOP 攻击源（近 7 天）" className="panel-card"><Table rowKey="src_ip" pagination={false} data={top.data || []} columns={[{ title: '排名', render: (_, __, index) => <span className="rank">{index + 1}</span>, width: 80 }, { title: '来源 IP', dataIndex: 'src_ip', render: (value) => <Typography.Text code>{value}</Typography.Text> }, { title: '归属地', dataIndex: 'geo', render: (value) => value || '未知位置' }, { title: '事件次数', dataIndex: 'count', render: (value) => <Tag color="red">{value}</Tag> }, { title: '威胁判定', render: () => <Tag color="orange">待研判</Tag> }, { title: '最近活动', dataIndex: 'last_seen', render: formatTime }]} /></Card>
-  </>;
+    <EventInsights observedAt={summary.isPending ? null : summary.isError ? undefined : data?.observed_at} />
+    <Card title="事件趋势" className="panel-card" extra={<Typography.Text type="secondary">最近 7 天 · UTC</Typography.Text>}>
+      {trends.isError ? <Alert type="warning" content="趋势查询暂不可用，请稍后刷新。" /> : trends.isPending ? <div className="overview-chart-placeholder">正在读取事件趋势…</div> : <>
+        <div className="overview-trend" role="img" aria-label={`近七天事件记录数：${days.map((item) => `${item.day} ${item.count} 条`).join('；')}`}>
+          {days.map((item) => <div className="overview-trend-column" key={item.day}><span>{item.count.toLocaleString('zh-CN')}</span><div className="overview-trend-track"><i style={{ height: `${item.count / max * 100}%` }} /></div><small>{item.day.slice(5)}</small></div>)}
+        </div>
+        <div className="overview-chart-caption">按事件发生时间统计。同一请求可能形成多条事件记录。</div>
+      </>}
+    </Card>
+  </div>;
 }

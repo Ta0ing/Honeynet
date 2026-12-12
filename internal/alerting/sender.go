@@ -31,6 +31,9 @@ func NewSender() *Sender {
 }
 
 func (s *Sender) Send(ctx context.Context, channel store.AlertChannel, message Message) error {
+	if channel.Type == SOAR {
+		return s.sendSOAR(ctx, channel, message)
+	}
 	if err := ValidateChannel(channel); err != nil {
 		return err
 	}

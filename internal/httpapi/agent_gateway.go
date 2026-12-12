@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -25,27 +27,61 @@ type AgentEnvelope struct {
 	Payload json.RawMessage `json:"payload"`
 }
 
+type agentSocket interface {
+	SetWriteDeadline(time.Time) error
+	WriteJSON(any) error
+	Close() error
+}
+
 type agentConnection struct {
-	nodeID     string
-	generation uint64
-	conn       *websocket.Conn
-	writeMu    sync.Mutex
+	nodeID             string
+	generation         uint64
+	conn               agentSocket
+	writeMu            sync.Mutex
+	handshaking        bool
+	bootstrapDone      bool
+	observedAt         time.Time // observedAt and observedRules are protected by the registry lock
+	observedRules      bool
+	trend              queueTrend
+	canObserve         bool       // protected by the registry lock
+	check              *nodeCheck // check and lastCheck are protected by the registry lock
+	lastCheck          time.Time
+	status             string
+	pots               potDelivery
+	rules              ruleDelivery
+	supportsPotReceipt bool
 }
 
 func (c *agentConnection) write(messageType string, payload any) error {
+	return c.writeWithID(uuid.NewString(), messageType, payload)
+}
+
+func (c *agentConnection) writeWithID(id, messageType string, payload any) error {
+	return c.writeContext(context.Background(), id, messageType, payload)
+}
+
+func (c *agentConnection) writeContext(ctx context.Context, id, messageType string, payload any) error {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	envelope := AgentEnvelope{ID: uuid.NewString(), Type: messageType, TS: time.Now().Unix(), Payload: data}
+	envelope := AgentEnvelope{ID: id, Type: messageType, TS: time.Now().Unix(), Payload: data}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	if end, ok := ctx.Deadline(); ok && end.Before(deadline) {
+		deadline = end
+	}
+	_ = c.conn.SetWriteDeadline(deadline)
 	return c.conn.WriteJSON(envelope)
 }
 
 type AgentGateway struct {
 	mu              sync.RWMutex
+	nodeLocks       sync.Map
 	connections     map[string]*agentConnection
 	generations     map[string]uint64
 	nextGeneration  uint64
@@ -55,6 +91,15 @@ type AgentGateway struct {
 	upgrades        *UpgradeManager
 	updatePublicKey string
 	updateKeyID     string
+}
+
+// Serialize one node's connection changes, observations and snapshots without
+// holding the entire gateway registry while waiting for storage or a socket.
+func (g *AgentGateway) lockNode(nodeID string) func() {
+	value, _ := g.nodeLocks.LoadOrStore(nodeID, &sync.Mutex{})
+	lock := value.(*sync.Mutex)
+	lock.Lock()
+	return lock.Unlock
 }
 
 var errNodeOffline = errors.New("node is offline")
@@ -95,33 +140,15 @@ func (g *AgentGateway) Serve(c *gin.Context) {
 	if err != nil {
 		return
 	}
-	client := &agentConnection{nodeID: node.ID, conn: conn}
-	g.mu.Lock()
-	g.nextGeneration++
-	client.generation = g.nextGeneration
-	if old := g.connections[node.ID]; old != nil {
-		_ = old.conn.Close()
-	}
-	g.connections[node.ID] = client
-	g.generations[node.ID] = client.generation
-	g.mu.Unlock()
-	// Register cleanup before the first write. A peer can disappear immediately
-	// after the HTTP upgrade; without this defer, a failed hello.ack would leave
-	// a stale connection in the registry and keep the node falsely online.
+	client := &agentConnection{nodeID: node.ID, conn: conn, handshaking: true}
+	// Cleanup must cover failure of the first hello.ack as well.
 	defer func() {
 		_ = conn.Close()
 		g.connectionClosed(client)
 	}()
-
-	now := time.Now()
-	g.db.Model(&node).Updates(map[string]any{"status": "online", "last_heartbeat_at": now})
-	addressNode, _ := updateNodeAddressReport(g.db, node.ID, observedIP, nil)
-	g.console.Broadcast("node.status", gin.H{"id": node.ID, "status": "online", "last_heartbeat_at": now, "ip": addressNode.IP, "public_ip": addressNode.PublicIP, "public_ips": addressNode.PublicIPs, "private_ips": addressNode.PrivateIPs, "address_mode": addressNode.AddressMode})
-	if err := client.write("hello.ack", gin.H{"node_id": node.ID, "heartbeat_interval": 30, "server_time": now.Unix(), "update_public_key": g.updatePublicKey, "update_key_id": g.updateKeyID}); err != nil {
+	if err := g.openSession(client, observedIP); err != nil {
 		return
 	}
-	_ = g.SendDetectionRules(node.ID)
-	_ = g.SendPotApply(node.ID)
 	_ = g.SendDecoyApply(node.ID)
 	_ = g.SendSenseApply(node.ID)
 
@@ -132,49 +159,120 @@ func (g *AgentGateway) Serve(c *gin.Context) {
 		if err := conn.ReadJSON(&message); err != nil {
 			return
 		}
-		switch message.Type {
-		case "heartbeat":
-			g.handleHeartbeat(node.ID, message)
+		if g.receive(client, message) {
+			_ = g.SendPotApply(client.nodeID)
+		}
+		if message.Type == "heartbeat" {
 			_ = client.write("heartbeat.ack", gin.H{"ref_id": message.ID, "server_time": time.Now().Unix()})
-		case "hello":
-			g.handleHello(node.ID, message)
-		case "result":
-			g.handleResult(node.ID, message)
 		}
 	}
+}
+
+// Keep a concurrent edit from sending a snapshot before hello and rules.
+// Retain the previous apply error until a new target or receipt supersedes it.
+func (g *AgentGateway) openSession(client *agentConnection, observedIP string) error {
+	id := client.nodeID
+	unlock := g.lockNode(id)
+	defer unlock()
+	g.mu.Lock()
+	g.nextGeneration++
+	client.generation = g.nextGeneration
+	old := g.connections[id]
+	g.connections[id] = client
+	g.generations[id] = client.generation
+	if old != nil {
+		old.finishCheck(nil)
+	}
+	g.mu.Unlock()
+	if old != nil {
+		_ = old.conn.Close()
+	}
+
+	now := time.Now()
+	if err := g.db.Model(&store.Node{}).Where("id = ?", id).
+		Updates(map[string]any{"status": "online", "last_heartbeat_at": now, "pot_sync_status": "pending", "health_observation": nil, "queued_events": 0}).Error; err != nil {
+		return err
+	}
+	client.status = "online"
+	addressNode, _ := updateNodeAddressReport(g.db, id, observedIP, nil)
+	addressNode.ID, addressNode.Status, addressNode.LastHeartbeatAt = id, client.status, &now
+	g.console.Broadcast("node.status", g.nodeView(addressNode, now).heartbeatMessage())
+	if err := client.write("hello.ack", gin.H{"node_id": id, "heartbeat_interval": 30, "server_time": now.Unix(), "update_public_key": g.updatePublicKey, "update_key_id": g.updateKeyID}); err != nil {
+		return err
+	}
+	if err := g.sendDetectionRulesLocked(client); err != nil {
+		return err
+	}
+	client.handshaking = false
+	_ = g.sendPotApplyLocked(client) // Heartbeats retry a missing initial snapshot.
+	return nil
+}
+
+// Pin the generation until all writes based on this message have committed.
+// Any requested resend runs after releasing the node lock.
+func (g *AgentGateway) receive(client *agentConnection, message AgentEnvelope) bool {
+	unlock := g.lockNode(client.nodeID)
+	defer unlock()
+	g.mu.RLock()
+	current := g.connections[client.nodeID] == client && g.generations[client.nodeID] == client.generation
+	g.mu.RUnlock()
+	if !current {
+		return false
+	}
+	switch message.Type {
+	case "heartbeat":
+		return g.handleHeartbeat(client, message)
+	case protocol.ObservationReply:
+		g.handleObservation(client, message)
+	case "hello":
+		g.handleHello(client, message)
+	case "result":
+		g.handleResult(client, message)
+	}
+	return false
 }
 
 // connectionClosed gives a transient network break a short reconnect grace
 // period. The generation check is the important part: an old socket, or an
 // earlier disconnect timer, can never mark a newer connection offline.
 func (g *AgentGateway) connectionClosed(client *agentConnection) {
+	unlock := g.lockNode(client.nodeID)
 	g.mu.Lock()
 	if g.connections[client.nodeID] != client {
 		g.mu.Unlock()
+		unlock()
 		return
 	}
 	delete(g.connections, client.nodeID)
+	client.finishCheck(nil)
 	generation := client.generation
 	grace := g.disconnectGrace
 	g.mu.Unlock()
+	// Invalidate service health immediately without changing presence until
+	// the reconnect grace elapses.
+	if grace > 0 && g.console != nil && client.status != "" {
+		g.console.Broadcast("node.status", disconnectedNode(client.nodeID, client.status).statusMessage())
+	}
+	unlock()
 
 	markOffline := func() {
 		// Keep the connectivity decision, persisted status and notification in
 		// the same critical section. Otherwise a replacement connection could be
 		// registered after the check but before the old timer writes "offline".
-		g.mu.Lock()
+		unlock := g.lockNode(client.nodeID)
+		defer unlock()
+		g.mu.RLock()
 		stillDisconnected := g.connections[client.nodeID] == nil && g.generations[client.nodeID] == generation
+		g.mu.RUnlock()
 		if !stillDisconnected || g.db == nil {
-			g.mu.Unlock()
 			return
 		}
 		result := g.db.Model(&store.Node{}).
 			Where("id = ? AND status IN ?", client.nodeID, []string{"online", "degraded"}).
-			Update("status", "offline")
+			Updates(map[string]any{"status": "offline", "health_observation": nil, "queued_events": 0})
 		if result.Error == nil && result.RowsAffected == 1 && g.console != nil {
-			g.console.Broadcast("node.status", gin.H{"id": client.nodeID, "status": "offline"})
+			g.console.Broadcast("node.status", disconnectedNode(client.nodeID, "offline").statusMessage())
 		}
-		g.mu.Unlock()
 	}
 	if grace <= 0 {
 		markOffline()
@@ -183,34 +281,65 @@ func (g *AgentGateway) connectionClosed(client *agentConnection) {
 	time.AfterFunc(grace, markOffline)
 }
 
-func (g *AgentGateway) SendDetectionRules(nodeID string) error {
+func loadAgentRules(db *gorm.DB) ([]detection.Rule, int64, error) {
 	var items []store.DetectionRule
-	if err := g.db.Where("enabled = ? AND agent_enabled = ? AND validation_error = ''", true, true).Order("rule_key ASC").Find(&items).Error; err != nil {
-		return err
+	if err := db.Where("enabled = ? AND agent_enabled = ? AND validation_error = ''", true, true).Order("rule_key ASC").Find(&items).Error; err != nil {
+		return nil, 0, err
 	}
 	rules := make([]detection.Rule, 0, len(items))
 	var revision int64
 	for _, item := range items {
 		rule, err := detectionProtocolRule(item)
 		if err != nil {
-			return err
+			return nil, 0, err
 		}
 		rules = append(rules, rule)
 		if item.Revision > revision {
 			revision = item.Revision
 		}
 	}
+	return rules, revision, nil
+}
+
+// Rule revisions can stay unchanged when a lower-revision rule is removed.
+// Correlate the digest of the full Agent ruleset with this socket's command.
+type ruleDelivery struct {
+	refID    string
+	digest   string
+	revision int64
+	count    int
+	verified bool
+}
+
+func (g *AgentGateway) SendDetectionRules(nodeID string) error {
+	unlock := g.lockNode(nodeID)
+	defer unlock()
 	g.mu.RLock()
 	client := g.connections[nodeID]
 	g.mu.RUnlock()
 	if client == nil {
 		return errNodeOffline
 	}
-	if err := client.write("cmd.rules.apply", gin.H{"revision": revision, "rules": rules}); err != nil {
+	return g.sendDetectionRulesLocked(client)
+}
+
+func (g *AgentGateway) sendDetectionRulesLocked(client *agentConnection) error {
+	rules, revision, err := loadAgentRules(g.db)
+	if err != nil {
 		return err
 	}
-	g.db.Model(&store.Node{}).Where("id = ?", nodeID).Updates(map[string]any{"detection_rule_status": "pending", "detection_rule_error": ""})
-	return nil
+	target := ruleDelivery{refID: uuid.NewString(), digest: detection.Digest(rules), revision: revision, count: len(rules)}
+	// A repeated command may have exactly the same digest. Even then, wait
+	// for a heartbeat following the new receipt before reporting readiness.
+	g.mu.Lock()
+	client.rules = target
+	client.observedRules = false
+	g.mu.Unlock()
+	if err := g.db.Model(&store.Node{}).Where("id = ?", client.nodeID).
+		Updates(map[string]any{"detection_rule_status": "pending", "detection_rule_error": ""}).Error; err != nil {
+		return err
+	}
+	return client.writeWithID(target.refID, "cmd.rules.apply", gin.H{"revision": revision, "rules": rules, "digest": target.digest})
 }
 
 func (g *AgentGateway) BroadcastDetectionRules() {
@@ -225,28 +354,24 @@ func (g *AgentGateway) BroadcastDetectionRules() {
 	}
 }
 
-func (g *AgentGateway) handleHello(nodeID string, message AgentEnvelope) {
+func (g *AgentGateway) handleHello(client *agentConnection, message AgentEnvelope) {
+	nodeID := client.nodeID
 	var payload struct {
 		Version      string   `json:"version"`
 		OS           string   `json:"os"`
 		Arch         string   `json:"arch"`
 		Capabilities []string `json:"capabilities"`
-		RuleRevision int64    `json:"rule_revision"`
-		RuleCount    int      `json:"rule_count"`
 	}
 	if json.Unmarshal(message.Payload, &payload) != nil {
 		return
 	}
+	client.supportsPotReceipt = client.supportsPotReceipt || slices.Contains(payload.Capabilities, protocol.PotReceiptCapability)
+	g.mu.Lock()
+	client.canObserve = slices.Contains(payload.Capabilities, protocol.ObservationCapability)
+	g.mu.Unlock()
 	updates := map[string]any{
 		"version": payload.Version, "os": payload.OS, "arch": payload.Arch,
-		"capabilities":            normalizeCapabilities(payload.Capabilities),
-		"detection_rule_revision": payload.RuleRevision, "detection_rule_count": payload.RuleCount,
-	}
-	serverRevision, _, _ := detectionRuleSetStatus(g.db, true)
-	if payload.RuleRevision == serverRevision {
-		updates["detection_rule_status"] = "synced"
-	} else {
-		updates["detection_rule_status"] = "stale"
+		"capabilities": normalizeCapabilities(payload.Capabilities),
 	}
 	if g.db.Model(&store.Node{}).Where("id = ?", nodeID).Updates(updates).Error != nil {
 		return
@@ -254,55 +379,51 @@ func (g *AgentGateway) handleHello(nodeID string, message AgentEnvelope) {
 	g.console.Broadcast("node.capabilities", gin.H{"id": nodeID, "capabilities": json.RawMessage(updates["capabilities"].(datatypes.JSON))})
 }
 
-func (g *AgentGateway) handleHeartbeat(nodeID string, message AgentEnvelope) {
+func (g *AgentGateway) handleHeartbeat(client *agentConnection, message AgentEnvelope) bool {
+	nodeID := client.nodeID
 	var payload struct {
-		Version      string                `json:"version"`
-		IP           string                `json:"ip"`
-		IPs          []string              `json:"ips"`
-		OS           string                `json:"os"`
-		Arch         string                `json:"arch"`
-		Capabilities []string              `json:"capabilities"`
-		Healthy      bool                  `json:"healthy"`
-		QueuedEvents int                   `json:"queued_events"`
-		RuleRevision int64                 `json:"rule_revision"`
-		RuleCount    int                   `json:"rule_count"`
-		Upgrade      *nodeUpgradeReport    `json:"upgrade"`
-		Sense        *protocol.SenseStatus `json:"sense"`
-		Pots         []struct {
-			ID     string `json:"id"`
-			Status string `json:"status"`
-		} `json:"pots"`
-		Decoys []protocol.DecoyStatus `json:"decoys"`
+		Version      string   `json:"version"`
+		IP           string   `json:"ip"`
+		IPs          []string `json:"ips"`
+		OS           string   `json:"os"`
+		Arch         string   `json:"arch"`
+		Capabilities []string `json:"capabilities"`
+		observationPayload
+		Upgrade *nodeUpgradeReport     `json:"upgrade"`
+		Sense   *protocol.SenseStatus  `json:"sense"`
+		Decoys  []protocol.DecoyStatus `json:"decoys"`
 	}
-	if json.Unmarshal(message.Payload, &payload) != nil {
-		return
-	}
-	status := "online"
-	if !payload.Healthy {
-		status = "degraded"
+	if json.Unmarshal(message.Payload, &payload) != nil || payload.ObservationRef != "" {
+		return false
 	}
 	now := time.Now()
-	updates := map[string]any{"version": payload.Version, "os": payload.OS, "arch": payload.Arch, "status": status, "last_heartbeat_at": now, "queued_events": payload.QueuedEvents, "detection_rule_revision": payload.RuleRevision, "detection_rule_count": payload.RuleCount}
-	serverRevision, _, _ := detectionRuleSetStatus(g.db, true)
-	if payload.RuleRevision == serverRevision {
-		updates["detection_rule_status"] = "synced"
-		updates["detection_rule_error"] = ""
-	} else {
-		updates["detection_rule_status"] = "stale"
-	}
-	if payload.Capabilities != nil {
-		updates["capabilities"] = normalizeCapabilities(payload.Capabilities)
-	}
-	g.db.Model(&store.Node{}).Where("id = ?", nodeID).Updates(updates)
 	reportedIPs := payload.IPs
 	if payload.IP != "" {
 		reportedIPs = append(append([]string(nil), reportedIPs...), payload.IP)
 	}
 	addressNode, _ := updateNodeAddressReport(g.db, nodeID, "", reportedIPs)
-	for _, pot := range payload.Pots {
-		if pot.ID != "" && pot.Status != "" {
-			g.db.Model(&store.PotInstance{}).Where("id = ? AND node_id = ?", pot.ID, nodeID).Update("actual_status", pot.Status)
-		}
+	client.supportsPotReceipt = client.supportsPotReceipt || slices.Contains(payload.Capabilities, protocol.PotReceiptCapability)
+	resend, verified := g.checkPotHeartbeat(client, addressNode, payload.PotRevision, payload.PotRefID, payload.Pots)
+	healthy := payload.Healthy != nil && *payload.Healthy
+	status := "online"
+	if !healthy {
+		status = "degraded"
+	}
+	updates := map[string]any{
+		"version": payload.Version, "os": payload.OS, "arch": payload.Arch, "status": status,
+		"last_heartbeat_at": now,
+	}
+	if payload.Capabilities != nil {
+		updates["capabilities"] = normalizeCapabilities(payload.Capabilities)
+		g.mu.Lock()
+		client.canObserve = slices.Contains(payload.Capabilities, protocol.ObservationCapability)
+		g.mu.Unlock()
+	}
+	addressNode.ID, addressNode.Status, addressNode.LastHeartbeatAt = nodeID, status, &now
+	fresh, rulesVerified := g.recordObservation(g.db, client, addressNode, now, payload.observationPayload, verified, updates)
+	if fresh != nil {
+		client.status = status
+		g.console.Broadcast("node.status", fresh.heartbeatMessage())
 	}
 	for _, decoy := range payload.Decoys {
 		g.updateDecoyStatus(nodeID, decoy)
@@ -310,24 +431,94 @@ func (g *AgentGateway) handleHeartbeat(nodeID string, message AgentEnvelope) {
 	if payload.Sense != nil {
 		g.updateSenseStatus(nodeID, *payload.Sense)
 	}
-	g.console.Broadcast("node.status", gin.H{"id": nodeID, "status": status, "last_heartbeat_at": now, "ip": addressNode.IP, "public_ip": addressNode.PublicIP, "public_ips": addressNode.PublicIPs, "private_ips": addressNode.PrivateIPs, "address_mode": addressNode.AddressMode})
-	if g.upgrades != nil {
-		g.upgrades.NodeHeartbeat(nodeID, payload.Version, payload.Upgrade)
+	if g.upgrades != nil && payload.Upgrade != nil {
+		// Shared upload backpressure must not trigger per-node rollbacks.
+		ready := healthy && verified && payload.PotRevision == payload.Upgrade.PotRevision &&
+			rulesVerified && client.rules.digest == payload.Upgrade.RuleDigest
+		g.upgrades.NodeHeartbeat(nodeID, payload.Version, ready, payload.Upgrade)
 	}
+	return resend
 }
 
-func (g *AgentGateway) handleResult(nodeID string, message AgentEnvelope) {
+type observationPayload struct {
+	ObservationRef string                   `json:"observation_ref"`
+	Healthy        *bool                    `json:"healthy"`
+	QueuedEvents   *int                     `json:"queued_events"`
+	Delivery       *protocol.DeliveryStatus `json:"delivery"`
+	RuleRevision   *int64                   `json:"rule_revision"`
+	RuleCount      *int                     `json:"rule_count"`
+	PotRevision    int64                    `json:"pot_revision"`
+	PotRefID       string                   `json:"pot_ref_id"`
+	Pots           []potObservation         `json:"pots"`
+}
+
+// An observation records telemetry only. The caller owns all control effects.
+func (g *AgentGateway) recordObservation(db *gorm.DB, client *agentConnection, node store.Node, now time.Time, payload observationPayload, verified bool, updates map[string]any) (*nodeView, bool) {
+	obs := nodeObservation{At: now.UTC(), Healthy: payload.Healthy}
+	if verified {
+		obs.PotRevision = payload.PotRevision
+	} else if d := &client.pots; d.received && d.refID != "" && d.refID == payload.PotRefID && d.revision == payload.PotRevision {
+		for _, p := range payload.Pots {
+			if d.desired[p.ID] == "running" && (p.Status == "error" || p.Status == "unsupported" || p.Error != "") {
+				obs.PotRevision, obs.ListenerFailed = d.revision, true
+				break
+			}
+		}
+	}
+	// Preserve the upgrade protocol's zero defaults. A health estimate needs
+	// explicit values, even for an empty rule set.
+	var revision int64
+	var count int
+	if payload.RuleRevision != nil {
+		revision = *payload.RuleRevision
+	}
+	if payload.RuleCount != nil {
+		count = *payload.RuleCount
+	}
+	rules := client.rules
+	rulesVerified := rules.verified && revision == rules.revision && count == rules.count
+	if rulesVerified && payload.RuleRevision != nil && payload.RuleCount != nil {
+		obs.RuleDigest = rules.digest
+	}
+	queued := 0
+	if payload.QueuedEvents != nil && *payload.QueuedEvents >= 0 && *payload.QueuedEvents <= protocol.QueueCapacity {
+		queued = *payload.QueuedEvents
+		if payload.Delivery.ValidFor(queued) {
+			obs.Delivery = payload.Delivery
+		}
+	}
+	obs.Forecast = client.trend.observe(now, queued, obs.Delivery)
+	raw, _ := json.Marshal(obs)
+	updates["queued_events"], updates["health_observation"] = queued, datatypes.JSON(raw)
+	result := db.Model(&store.Node{}).Where("id = ?", node.ID).Updates(updates)
+	// Fence even an unsuccessful write: the previous row no longer represents
+	// the last heartbeat on this connection.
+	g.mu.Lock()
+	client.observedAt, client.observedRules = now, obs.RuleDigest != ""
+	g.mu.Unlock()
+	if result.Error == nil && result.RowsAffected == 1 {
+		node.QueuedEvents, node.HealthObservation = queued, raw
+		view := g.nodeView(node, time.Now())
+		return &view, rulesVerified
+	}
+	client.trend = queueTrend{}
+	return nil, false
+}
+
+func (g *AgentGateway) handleResult(client *agentConnection, message AgentEnvelope) {
+	nodeID := client.nodeID
 	var payload struct {
-		Operation   string                `json:"operation"`
+		protocol.PotReceipt
+		RolloutID   string                `json:"rollout_id"`
+		Attempt     int                   `json:"attempt"`
+		Version     string                `json:"version"`
 		TaskID      string                `json:"task_id"`
 		PotID       string                `json:"pot_id"`
 		DecoyID     string                `json:"decoy_id"`
 		Status      string                `json:"status"`
-		Success     bool                  `json:"success"`
-		Error       string                `json:"error"`
 		ManagedPath string                `json:"managed_path"`
-		Revision    int64                 `json:"revision"`
 		RuleCount   int                   `json:"rule_count"`
+		Digest      string                `json:"digest"`
 		Sense       *protocol.SenseStatus `json:"sense"`
 	}
 	if json.Unmarshal(message.Payload, &payload) != nil {
@@ -335,25 +526,43 @@ func (g *AgentGateway) handleResult(nodeID string, message AgentEnvelope) {
 	}
 	if payload.Operation == "upgrade" {
 		if g.upgrades != nil {
-			g.upgrades.NodeResult(payload.TaskID, payload.Status, payload.Success, payload.Error)
+			g.upgrades.NodeResult(nodeID, payload.Version, nodeUpgradeReport{
+				TaskID: payload.TaskID, RolloutID: payload.RolloutID, Attempt: payload.Attempt,
+				Status: payload.Status, LastError: payload.Error,
+			}, payload.Success)
 		}
 		return
 	}
 	if payload.Operation == "rules" {
-		now := time.Now()
-		status := "error"
-		if payload.Success {
-			serverRevision, _, _ := detectionRuleSetStatus(g.db, true)
-			if payload.Revision == serverRevision {
-				status = "synced"
-			} else {
-				status = "stale"
-			}
+		target := &client.rules
+		if payload.RefID == "" || payload.RefID != target.refID {
+			return
 		}
-		g.db.Model(&store.Node{}).Where("id = ?", nodeID).Updates(map[string]any{
-			"detection_rule_revision": payload.Revision, "detection_rule_count": payload.RuleCount,
-			"detection_rule_status": status, "detection_rule_synced_at": now, "detection_rule_error": payload.Error,
-		})
+		status := "synced"
+		switch {
+		case !payload.Success || payload.Error != "":
+			status = "error"
+		case payload.Revision != target.revision || payload.RuleCount != target.count:
+			status = "stale"
+		case payload.Digest == "":
+			// Older Agents report revision/count without proof of content.
+			status = "pending"
+		case payload.Digest != target.digest:
+			status = "stale"
+		}
+		updates := map[string]any{"detection_rule_status": status, "detection_rule_error": controlError(payload.Error)}
+		if status == "synced" || status == "pending" {
+			updates["detection_rule_revision"], updates["detection_rule_count"] = payload.Revision, payload.RuleCount
+			updates["detection_rule_digest"] = payload.Digest
+		}
+		if status == "synced" {
+			updates["detection_rule_synced_at"] = time.Now()
+		}
+		if err := g.db.Model(&store.Node{}).Where("id = ?", nodeID).Updates(updates).Error; err != nil {
+			return
+		}
+		target.refID = ""
+		target.verified = status == "synced"
 		g.console.Broadcast("node.rules", gin.H{"id": nodeID, "revision": payload.Revision, "revision_text": strconv.FormatInt(payload.Revision, 10), "rule_count": payload.RuleCount, "status": status, "error": payload.Error})
 		return
 	}
@@ -381,24 +590,21 @@ func (g *AgentGateway) handleResult(nodeID string, message AgentEnvelope) {
 		g.updateDecoyStatus(nodeID, protocol.DecoyStatus{ID: payload.DecoyID, Status: status, ManagedPath: payload.ManagedPath, LastError: payload.Error})
 		return
 	}
-	if payload.PotID == "" {
-		return
+	if payload.Operation == "pot" {
+		g.acceptPotReceipt(client, payload.PotReceipt)
+	} else if payload.Operation == "" && payload.PotID != "" && !client.supportsPotReceipt {
+		g.acceptLegacyPotResult(client, payload.RefID, protocol.PotResult{
+			PotID: payload.PotID, Status: payload.Status, Success: payload.Success, Error: payload.Error,
+		})
 	}
-	status := payload.Status
-	if !payload.Success && status != "unsupported" {
-		status = "error"
-	}
-	if status != "" {
-		g.db.Model(&store.PotInstance{}).Where("id = ? AND node_id = ?", payload.PotID, nodeID).Update("actual_status", status)
-	}
-	g.console.Broadcast("pot.status", gin.H{"id": payload.PotID, "node_id": nodeID, "status": status, "error": payload.Error})
 }
 
 func (g *AgentGateway) SendUpgrade(nodeID string, payload any) error {
 	g.mu.RLock()
 	client := g.connections[nodeID]
+	ready := client != nil && client.bootstrapDone
 	g.mu.RUnlock()
-	if client == nil {
+	if !ready {
 		return errNodeOffline
 	}
 	return client.write("cmd.agent.upgrade", payload)
@@ -464,24 +670,6 @@ func (g *AgentGateway) updateDecoyStatus(nodeID string, status protocol.DecoySta
 	g.console.Broadcast("decoy.status", gin.H{"id": status.ID, "node_id": nodeID, "status": status.Status, "managed_path": updates["managed_path"], "error": status.LastError})
 }
 
-func (g *AgentGateway) SendPotApply(nodeID string) error {
-	var pots []store.PotInstance
-	if err := g.db.Preload("Template").Where("node_id = ?", nodeID).Order("created_at").Find(&pots).Error; err != nil {
-		return err
-	}
-	targets := make([]protocol.PotTarget, 0, len(pots))
-	for _, pot := range pots {
-		targets = append(targets, potProtocolTarget(pot))
-	}
-	g.mu.RLock()
-	client := g.connections[nodeID]
-	g.mu.RUnlock()
-	if client == nil {
-		return nil
-	}
-	return client.write("cmd.pot.apply", gin.H{"revision": time.Now().UnixNano(), "pots": targets})
-}
-
 func potProtocolTarget(pot store.PotInstance) protocol.PotTarget {
 	config := map[string]any{}
 	if len(pot.Config) > 0 {
@@ -527,13 +715,18 @@ func (g *AgentGateway) Online(nodeID string) bool {
 }
 
 func (g *AgentGateway) Revoke(nodeID string) {
+	unlock := g.lockNode(nodeID)
 	g.mu.Lock()
 	client := g.connections[nodeID]
 	delete(g.connections, nodeID)
+	if client != nil {
+		client.finishCheck(nil)
+	}
 	// Invalidate a pending disconnect timer from the revoked connection.
 	g.nextGeneration++
 	g.generations[nodeID] = g.nextGeneration
 	g.mu.Unlock()
+	unlock()
 	if client != nil {
 		_ = client.write("cmd.revoke", map[string]string{"reason": "node credential rotated or revoked"})
 		_ = client.conn.Close()

@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Button, Form, Input, Message, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from '@arco-design/web-react';
+import { Button, Form, Input, Message, Modal, Popconfirm, Select, Space, Switch, Tag, Typography } from '@arco-design/web-react';
 import { IconDelete, IconPlus } from '@arco-design/web-react/icon';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { api, errorMessage, formatTime } from '../api';
 import PageHeader from '../components/PageHeader';
-import { useAuth } from '../store';
+import AssetMarkers from '../components/AssetMarkers';
+import { LoadError, NodeAssetList, useNodeAssets } from './NodeAssets';
 
 const typeName: Record<string, string> = { credential: '凭据蜜饵', file: '文件蜜饵', network: '网络蜜饵' };
 const statusName: Record<string, string> = {
@@ -14,6 +15,21 @@ const statusColor: Record<string, string> = { pending: 'orange', monitoring: 'gr
 
 function defaultToken() {
   return `honeynet-${crypto.randomUUID().replaceAll('-', '')}`;
+}
+
+function defaultPath(os?: string) {
+  return os === 'windows' ? 'C:\\ProgramData\\Honeynet\\decoys\\quarterly-report.txt' : '/var/lib/honeynet/decoys/quarterly-report.txt';
+}
+
+function DecoyStatus({ row }: { row: any }) {
+  return <div>
+    <Tag color={statusColor[row.actual_status] || 'gray'}>{statusName[row.actual_status] || row.actual_status || '未知'}</Tag>
+    {row.last_error && <><br/><Typography.Text type="error">{row.last_error}</Typography.Text></>}
+  </div>;
+}
+
+function DecoyTarget({ row }: { row: any }) {
+  return <Typography.Text code>{row.managed_path || row.config?.path || row.config?.token || '—'}</Typography.Text>;
 }
 
 function buildConfig(value: any) {
@@ -38,11 +54,8 @@ export default function Decoys() {
   const [visible, setVisible] = useState(false);
   const [selectedType, setSelectedType] = useState('file');
   const [form] = Form.useForm();
-  const qc = useQueryClient();
-  const role = useAuth((state) => state.user?.role);
-  const query = useQuery<any>({ queryKey: ['decoys'], queryFn: () => api.get('/decoys?page_size=100') });
-  const nodes = useQuery<any>({ queryKey: ['nodes', 'options'], queryFn: () => api.get('/nodes?page_size=200') });
-  const refresh = () => qc.invalidateQueries({ queryKey: ['decoys'] });
+  const assets = useNodeAssets('decoys', visible);
+  const { canManage, nodeSelect, options, focusID, target, refresh } = assets;
   const create = useMutation({
     mutationFn: (value: any) => api.post('/decoys', {
       node_id: value.node_id, name: value.name, type: value.type, status: 'enabled', config: buildConfig(value),
@@ -64,31 +77,50 @@ export default function Decoys() {
     onError: (error) => Message.error(errorMessage(error)),
   });
   const open = () => {
+    if (!canManage || (focusID && !target)) return;
     setSelectedType('file');
     form.setFieldsValue({
-      name: '', node_id: undefined, type: 'file', path: '/var/lib/honeynet/decoys/quarterly-report.txt',
+      name: '', node_id: target?.id, type: 'file', path: defaultPath(target?.os),
       marker: 'honeynet-decoy', content: '', mode: '0644', create_parent: true, monitor_existing: false,
       username: 'backup_service', password: `Backup-${Date.now()}`, token: defaultToken(), description: '',
     });
     setVisible(true);
   };
+  const enabled = (row: any) => canManage
+    ? <Switch size="small" aria-label={`启用${row.name}`} checked={row.status === 'enabled'} onChange={(value) => toggle(row, value)} />
+    : <span>{row.status === 'enabled' ? '已启用' : '已禁用'}</span>;
+  const removeButton = (row: any) => <Popconfirm title="确认删除该蜜饵？Agent 创建且未被修改的文件会被清理。" onOk={() => remove.mutate(row.id)}>
+    <Button type="text" status="danger" aria-label="删除蜜饵" icon={<IconDelete/>}/>
+  </Popconfirm>;
   const columns: any[] = [
     { title: '蜜饵名称', dataIndex: 'name', render: (value: string, record: any) => <div><Typography.Text bold>{value}</Typography.Text><br/><Tag color="purple">{typeName[record.type] || record.type}</Tag></div> },
     { title: '部署节点', render: (_: unknown, record: any) => record.node?.name || record.node_id },
-    { title: '部署目标', render: (_: unknown, record: any) => <Typography.Text code>{record.managed_path || record.config?.path || record.config?.token || '—'}</Typography.Text> },
-    { title: '运行状态', render: (_: unknown, record: any) => <div><Tag color={statusColor[record.actual_status] || 'gray'}>{statusName[record.actual_status] || record.actual_status || '未知'}</Tag>{record.last_error && <><br/><Typography.Text type="error">{record.last_error}</Typography.Text></>}</div> },
-    { title: '命中', render: (_: unknown, record: any) => <div><Typography.Text bold>{record.hit_count || 0}</Typography.Text><br/><Typography.Text type="secondary">{record.last_hit_at ? formatTime(record.last_hit_at) : '尚未命中'}</Typography.Text></div> },
-    { title: '创建时间', dataIndex: 'created_at', render: formatTime },
-    { title: '启用', render: (_: unknown, record: any) => <Switch size="small" checked={record.status === 'enabled'} disabled={role === 'viewer'} onChange={(value) => toggle(record, value)} /> },
-    { title: '操作', render: (_: unknown, record: any) => role !== 'viewer' && <Popconfirm title="确认删除该蜜饵？Agent 创建且未被修改的文件会被清理。" onOk={() => remove.mutate(record.id)}><Button type="text" status="danger" icon={<IconDelete/>}/></Popconfirm> },
+    { title: '部署目标', width: 255, render: (_: unknown, row: any) => <DecoyTarget row={row} /> },
+    { title: '运行状态', render: (_: unknown, row: any) => <DecoyStatus row={row} /> },
+    { title: '命中', width: 178, render: (_: unknown, record: any) => <div><Typography.Text bold>{record.hit_count ?? '—'}</Typography.Text><br/><Typography.Text type="secondary">{record.last_hit_at ? formatTime(record.last_hit_at) : record.hit_count === 0 ? '尚未命中' : '时间未知'}</Typography.Text></div> },
+    { title: '创建时间', width: 178, dataIndex: 'created_at', render: formatTime },
+    { title: '启用', width: 90, render: (_: unknown, row: any) => enabled(row) },
+    ...(canManage ? [{ title: '操作', width: 75, render: (_: unknown, row: any) => removeButton(row) }] : []),
   ];
   return <>
-    <PageHeader title="蜜饵管理" description="文件与凭据蜜饵由 Agent 安全投放并监控；网络蜜饵通过唯一 Token 与攻击事件被动关联" extra={role !== 'viewer' && <Button type="primary" icon={<IconPlus/>} onClick={open}>创建蜜饵</Button>} />
-    <div className="table-panel"><Table rowKey="id" loading={query.isLoading} data={query.data?.items || []} columns={columns} pagination={false} /></div>
-    <Modal title="创建蜜饵" visible={visible} style={{ width: 680 }} onCancel={() => setVisible(false)} onOk={() => form.validate().then(create.mutate)} confirmLoading={create.isPending}>
+    <PageHeader title="蜜饵管理" description="核对文件、凭据和网络蜜饵的运行状态与命中记录。"
+      extra={<Space wrap><AssetMarkers />{canManage && <Button type="primary" icon={<IconPlus/>} disabled={Boolean(focusID && !target)} onClick={open}>创建蜜饵</Button>}</Space>} />
+    <NodeAssetList assets={assets} columns={columns} width={1080} mobileRow={(row) => <>
+      <div className="node-asset-line"><Typography.Text bold>{row.name}</Typography.Text><DecoyStatus row={row} /></div>
+      <div>{typeName[row.type] || row.type} · {row.node?.name || row.node_id}</div>
+      <DecoyTarget row={row} />
+      <div>命中 {row.hit_count ?? '—'} 次{row.last_hit_at && ` · 最近 ${formatTime(row.last_hit_at)}`}</div>
+      <div className="node-asset-line"><Typography.Text type="secondary">{formatTime(row.created_at)} 创建</Typography.Text>
+        <Space>{enabled(row)}{canManage && removeButton(row)}</Space>
+      </div>
+    </>} />
+    <Modal title="创建蜜饵" visible={visible && canManage} style={{ width: 680 }} onCancel={() => setVisible(false)} onOk={() => form.validate().then(create.mutate)} confirmLoading={create.isPending}>
       <Form form={form} layout="vertical">
+        {options.isError && <LoadError message="节点选项暂不可用。" retry={() => options.refetch()} />}
         <Form.Item label="蜜饵名称" field="name" rules={[{ required: true }]}><Input placeholder="例如：生产数据库备份凭据" /></Form.Item>
-        <Form.Item label="部署节点" field="node_id" rules={[{ required: true }]}><Select onChange={(nodeID) => { const node = (nodes.data?.items || []).find((item: any) => item.id === nodeID); form.setFieldValue('path', node?.os === 'windows' ? 'C:\\ProgramData\\Honeynet\\decoys\\quarterly-report.txt' : '/var/lib/honeynet/decoys/quarterly-report.txt'); }} options={(nodes.data?.items || []).map((node: any) => ({ label: `${node.name} (${node.status})`, value: node.id }))} /></Form.Item>
+        <Form.Item label="部署节点" field="node_id" rules={[{ required: true }]}>
+          <Select {...nodeSelect} onChange={(id) => form.setFieldValue('path', defaultPath(nodeSelect.onChange(id)?.os))} />
+        </Form.Item>
         <Form.Item label="蜜饵类型" field="type" rules={[{ required: true }]}><Select onChange={(value) => { setSelectedType(value); form.setFieldValue('mode', value === 'credential' ? '0600' : '0644'); }} options={Object.entries(typeName).map(([value, label]) => ({ value, label }))} /></Form.Item>
         {selectedType === 'network' ? <>
           <Form.Item label="唯一关联 Token" field="token" rules={[{ required: true }]} extra="将该 Token 嵌入虚假 URL、连接串或文档；它出现在节点攻击事件中时自动产生 decoy.network 高危事件"><Input /></Form.Item>

@@ -58,13 +58,7 @@ func (s *ElasticsearchService) Start(ctx context.Context, target protocol.PotTar
 			return context.WithValue(ctx, localAddressKey{}, conn.LocalAddr())
 		},
 	}
-	go func() { _ = s.server.Serve(listener) }()
-	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = s.server.Shutdown(shutdownCtx)
-	}()
+	go serveHTTP(ctx, listener, s.server)
 	return nil
 }
 

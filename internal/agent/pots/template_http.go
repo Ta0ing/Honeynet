@@ -23,7 +23,7 @@ type TemplateHTTPService struct {
 	server   *http.Server
 }
 
-func (s *TemplateHTTPService) Start(_ context.Context, target protocol.PotTarget, sink Sink) error {
+func (s *TemplateHTTPService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
 	if target.Template == nil || target.Template.YAML == "" {
 		return errors.New("web template configuration is required")
 	}
@@ -36,8 +36,9 @@ func (s *TemplateHTTPService) Start(_ context.Context, target protocol.PotTarget
 		return err
 	}
 	s.listener = listener
+	defense := newAIDefense(target.Config)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.handle(w, r, target, document, sink)
+		s.handle(w, r, target, document, sink, defense)
 	})
 	s.server = &http.Server{
 		Handler:           http.MaxBytesHandler(handler, 128<<10),
@@ -48,11 +49,11 @@ func (s *TemplateHTTPService) Start(_ context.Context, target protocol.PotTarget
 			return context.WithValue(ctx, localAddressKey{}, connection.LocalAddr())
 		},
 	}
-	go func() { _ = s.server.Serve(listener) }()
+	go serveHTTP(ctx, listener, s.server)
 	return nil
 }
 
-func (s *TemplateHTTPService) handle(w http.ResponseWriter, request *http.Request, target protocol.PotTarget, document webtemplate.Document, sink Sink) {
+func (s *TemplateHTTPService) handle(w http.ResponseWriter, request *http.Request, target protocol.PotTarget, document webtemplate.Document, sink Sink, defense *aiDefense) {
 	defer request.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(request.Body, maxTemplateRequestBody+1))
 	truncated := len(raw) > maxTemplateRequestBody
@@ -96,6 +97,9 @@ func (s *TemplateHTTPService) handle(w http.ResponseWriter, request *http.Reques
 		}
 	}
 
+	if defense.limit(w, request, raw, sink) {
+		return
+	}
 	w.Header().Set("Server", "nginx")
 	if page == nil {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

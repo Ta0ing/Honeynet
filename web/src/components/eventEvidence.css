@@ -1,0 +1,120 @@
+.alert-message {
+  display: grid;
+  gap: 5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.alert-message .arco-typography-secondary {
+  font-size: 13px;
+  color: var(--text-2);
+}
+.alert-queue .arco-table-td { overflow-wrap: anywhere; }
+.alert-row-actions, .evidence-investigate, .evidence-privacy, .evidence-heading, .event-hit-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.alert-row-actions { white-space: nowrap; }
+.alert-row-actions .arco-btn { padding-inline: 6px; }
+.alert-row-actions .alert-ack { color: var(--text-2); margin-left: auto; }
+.arco-drawer.evidence-drawer { background: var(--panel-bg); }
+.evidence-drawer .detection-hit { display: grid; gap: 6px; background: var(--panel-muted); border-color: var(--border); }
+.evidence-drawer .detection-hit .arco-typography { margin: 0; }
+.evidence-heading, .evidence-privacy { justify-content: space-between; }
+.evidence-heading h5 { margin: 0; }
+.evidence-heading { flex-wrap: wrap; margin-bottom: 12px; }
+.evidence-drawer .arco-drawer-close-icon { top: 8px; right: 12px; }
+.evidence-drawer .detail-row > :first-child, .event-hit-label .arco-tag { flex-shrink: 0; }
+.evidence-drawer .detail-row > :last-child { min-width: 0; text-align: right; }
+.evidence-drawer .event-detail, .evidence-error, .event-hit-label { overflow-wrap: anywhere; }
+.evidence-drawer .request-packet { overflow-wrap: anywhere; }
+.evidence-drawer .arco-tag { max-width: 100%; white-space: normal; height: auto; }
+.evidence-investigate { flex-wrap: wrap; margin-top: 16px; }
+.evidence-privacy {
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  background: var(--panel-muted);
+  color: var(--text-2);
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 22px 0 12px;
+}
+.evidence-privacy .arco-btn { background: var(--panel-bg); color: var(--text-1); border: 1px solid var(--border); }
+.evidence-loading { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 50px 0; color: var(--text-2); }
+.evidence-error .arco-btn { margin-top: 16px; }
+.evidence-list-row { display: grid; gap: 10px; padding: 16px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.evidence-list-row > * { min-width: 0; }
+.evidence-row-head, .evidence-row-origin { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--text-2); }
+.evidence-row-head > :last-child { margin-left: auto; }
+.evidence-row-origin { line-height: 1.55; }
+.evidence-row-origin .arco-typography { min-width: 0; }
+.event-filters.filter-bar { display: grid; grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 12px; }
+.event-filter-grid { display: grid; grid-template-columns: minmax(252px, 1.55fr) repeat(4, minmax(120px, 1fr)); gap: 12px; }
+.event-filter-grid > *, .event-source-filter .arco-input-group-wrapper { min-width: 0; }
+.event-source-filter, .event-filter-actions { display: flex; align-items: center; gap: 10px; }
+.event-source-filter .arco-checkbox { white-space: nowrap; }
+.event-filter-actions { flex-wrap: wrap; }
+.event-filter-actions .arco-typography { margin-left: auto; color: var(--text-2); font-size: 13px; }
+.event-filter-actions .arco-picker-range { max-width: 100%; }
+.event-range { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; color: var(--text-2); font-size: 13px; margin: 16px 0 8px; overflow-wrap: anywhere; }
+.event-browser .arco-table-td { overflow-wrap: anywhere; }
+.event-mobile-group summary { color: var(--text-1); padding: 16px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; cursor: pointer; }
+.event-mobile-group summary div { font-size: 13px; color: var(--text-2); margin: 8px 0 0 16px; }
+.event-mobile-group[open] summary { background: var(--panel-muted); }
+.event-request-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: 13px; }
+@media (max-width: 1120px) {
+  .event-filter-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .event-source-filter { grid-column: span 2; }
+}
+@media (max-width: 820px) {
+  .event-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .event-filters.filter-bar { padding: 12px; }
+  .event-filter-actions .arco-picker-range { width: 100%; }
+  .event-filter-actions .arco-picker-range input { font-size: 12px; }
+  .event-filter-actions .arco-picker-suffix { display: none; }
+  .event-filter-actions .arco-typography { font-size: 12px; }
+  .evidence-drawer .arco-drawer-content { padding: 16px; }
+  .evidence-drawer .detail-row { flex-direction: row; align-items: center; gap: 12px; }
+  .evidence-drawer .detail-row > :last-child { font-size: 12px; }
+  .evidence-drawer .evidence-heading h5 { font-size: 16px; }
+  .evidence-drawer .normalized-fields > div { grid-template-columns: 92px minmax(0, 1fr); }
+  .evidence-drawer .normalized-fields span { font-size: 13px; }
+  .alert-row-actions { justify-content: space-between; }
+  .alert-row-actions .arco-btn { padding-inline: 0; height: 38px; }
+}
+.event-target-fields {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr) minmax(0, 1.5fr);
+  color: var(--text-2);
+  font-size: 13px;
+}
+.event-target-fields > * { min-width: 0; }
+.event-target-condition {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 4px 2px 10px;
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.event-target-condition .arco-btn { color: var(--text-2); flex-shrink: 0; }
+.event-target-condition code {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: middle;
+  color: var(--text-1);
+  font-size: 12px;
+}
+.event-filter-actions .arco-btn[aria-expanded="false"] { color: var(--text-2); }
+@media (max-width: 820px) {
+  .event-target-fields { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .event-target-fields > span { font-size: 12px; }
+  .event-filter-actions .arco-btn[aria-expanded] { padding-inline: 6px; }
+  .event-target-condition { font-size: 12px; }
+  .event-target-condition .arco-btn { width: 28px; height: 28px; }
+}

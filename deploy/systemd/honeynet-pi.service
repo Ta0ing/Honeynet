@@ -1,0 +1,45 @@
+[Unit]
+Description=Honeynet Pi local briefing model
+After=local-fs.target
+StartLimitIntervalSec=15min
+StartLimitBurst=3
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/honeynet-pi
+Environment=LD_LIBRARY_PATH=/opt/honeynet-pi
+LoadCredential=pi.key:/etc/honeynet/pi.key
+ExecStart=/opt/honeynet-pi/llama-server --offline --host 127.0.0.1 --port 55410 \
+    --model /opt/honeynet-pi/model.gguf --alias qwen2.5-1.5b-instruct --api-key-file %d/pi.key \
+    --ctx-size 2048 --parallel 1 --threads 1 --threads-batch 1 --predict 256 --seed 42 \
+    --no-webui --no-slots --no-cache-prompt --log-disable
+Restart=on-failure
+RestartSec=30s
+TimeoutStopSec=30s
+Nice=10
+CPUQuota=90%
+MemoryHigh=1250M
+MemoryMax=1450M
+TasksMax=48
+OOMScoreAdjust=500
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
