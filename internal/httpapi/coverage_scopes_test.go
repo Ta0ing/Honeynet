@@ -224,28 +224,42 @@ func TestCoverageScopeEvidence(t *testing.T) {
 	var s store.CoverageScope
 	operationsRequest(t, router, "POST", scopesPath, `{"name":"Office","cidr":"10.0.0.0/24","addresses":["10.0.0.1","10.0.0.2"]}`, 201, &s)
 	path := scopesPath + "/" + s.ID
-	check := func(want string) {
+	check := func(want string) scopeDetail {
 		t.Helper()
-		var data struct{ Items []scopeAddress }
+		var data scopeDetail
 		operationsRequest(t, router, "GET", path, "", 200, &data)
 		if len(data.Items) != 2 || data.Items[0].Status != want || data.Items[1].Status != "candidate" {
 			t.Fatalf("want %s and candidate, got %+v", want, data.Items)
 		}
+		return data
 	}
 	must(h.db.Model(&store.Node{}).Where("id = ?", h.nodeID).Updates(map[string]any{
 		"ip": "10.0.0.1", "address_mode": "custom", "private_ips": encodeNodeIPs([]string{"10.0.0.1", "10.0.0.2"}),
 	}).Error)
-	var missing scopeDetail
-	operationsRequest(t, router, "GET", path, "", 200, &missing)
-	if missing.Listeners.Unknown != 1 || missing.Items[0].Reason != "unknown_bind" || missing.Scope.Confirmed != 0 {
-		t.Fatalf("absent bind treated as a known listener: %+v", missing)
-	}
-	for _, bind := range []string{"0.0.0.0", "::", "10.0.0.2", "10.0.0.1"} {
-		must(h.db.Model(&store.PotInstance{}).Where("id = ?", h.potID).Update("config", fmt.Sprintf(`{"bind":%q}`, bind)).Error)
-		if bind != "10.0.0.1" {
-			check("no_binding")
+	checkBind := func(raw any, counts scopeListeners, reason string) {
+		t.Helper()
+		must(h.db.Model(&store.PotInstance{}).Where("id = ?", h.potID).Update("config", raw).Error)
+		status := "no_binding"
+		if counts.Unverified > 0 {
+			status = "unverified"
+		}
+		data := check(status)
+		if data.Listeners != counts || data.Scope.Confirmed != 0 ||
+			data.Items[0].Reason != reason || data.Items[0].Matches != 0 {
+			t.Fatalf("unexpected bind evidence for %v: %+v", raw, data)
 		}
 	}
+	for _, raw := range []any{nil, `null`, `[]`, `{"bind":null}`, `{"bind":42}`, `{"bind":"invalid"}`} {
+		checkBind(raw, scopeListeners{Unknown: 1}, "unknown_bind")
+	}
+	if h.db.Dialector.Name() == "sqlite" { // MySQL rejects malformed JSON on write.
+		checkBind(`{"bind":"10.0.0.1"}trailing`, scopeListeners{Unknown: 1}, "unknown_bind")
+	}
+	for _, raw := range []string{`{}`, `{"title":"Portal"}`, `{"bind":"0.0.0.0"}`, `{"bind":"::"}`} {
+		checkBind(raw, scopeListeners{Wildcard: 1}, "wildcard")
+	}
+	checkBind(`{"bind":"10.0.0.2"}`, scopeListeners{Explicit: 1}, "")
+	must(h.db.Model(&store.PotInstance{}).Where("id = ?", h.potID).Update("config", `{"bind":"10.0.0.1"}`).Error)
 	check("confirmed")
 	other := store.Node{Base: store.NewBase(), Name: "other", IP: "10.0.0.1"}
 	must(h.db.Create(&other).Error)
@@ -255,6 +269,7 @@ func TestCoverageScopeEvidence(t *testing.T) {
 	beat["pot_revision"] = 99
 	h.receive("heartbeat", beat)
 	check("unverified")
+	checkBind(`{}`, scopeListeners{Unverified: 1}, "pots_unverified")
 	must(h.db.Model(&store.Node{}).Where("id = ?", h.nodeID).Update("status", "offline").Error)
 	check("offline")
 	must(h.db.Migrator().DropTable(&store.Decoy{}))

@@ -211,10 +211,17 @@ func matchScopeAddresses(tx *gorm.DB, nodes []nodePosture, owners map[netip.Addr
 		}
 	}
 
-	// Read only the bind key from config. No listener probes or CIDR expansion.
-	bindColumn := "CASE WHEN json_valid(config) THEN json_extract(config, '$.bind') END"
+	// Match the Agent's listenAddress default only for a missing key in a
+	// valid object. Return just the bind, leaving null or malformed data unknown.
+	bindColumn := `CASE WHEN json_valid(config) THEN CASE
+		WHEN json_type(config) = 'object' AND json_type(config, '$.bind') IS NULL THEN '0.0.0.0'
+		WHEN json_type(config, '$.bind') = 'text' THEN json_extract(config, '$.bind')
+		END END`
 	if tx.Dialector.Name() == "mysql" {
-		bindColumn = "JSON_UNQUOTE(JSON_EXTRACT(config, '$.bind'))"
+		bindColumn = `CASE WHEN JSON_VALID(config) THEN CASE
+			WHEN JSON_TYPE(config) = 'OBJECT' AND JSON_CONTAINS_PATH(config, 'one', '$.bind') = 0 THEN '0.0.0.0'
+			WHEN JSON_TYPE(JSON_EXTRACT(config, '$.bind')) = 'STRING' THEN JSON_UNQUOTE(JSON_EXTRACT(config, '$.bind'))
+			END END`
 	}
 	rows, err := tx.Model(&store.PotInstance{}).Select("node_id, desired_status, actual_status, " + bindColumn).
 		Where("desired_status = 'running' OR actual_status = 'running'").Rows()

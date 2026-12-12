@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-VERSION=${1:-0.26.0-dev}
+VERSION=${1:-0.26.1-dev}
 TARGET_OS=${2:-linux}
 TARGET_ARCH=${3:-amd64}
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

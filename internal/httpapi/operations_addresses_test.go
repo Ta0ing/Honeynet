@@ -40,9 +40,9 @@ func TestAddressBriefingAndFollowups(t *testing.T) {
 	}).Error)
 	// All commands go to the in-memory agent socket. Each change requires a
 	// full observation of the current revision before a bind can be counted.
-	apply := func(bind string) {
+	apply := func(config string) {
 		t.Helper()
-		h.request("PUT", "/pots/"+h.potID, fmt.Sprintf(`{"config":{"bind":%q}}`, bind), 200)
+		h.request("PUT", "/pots/"+h.potID, `{"config":`+config+`}`, 200)
 		command, receipt := h.latest()
 		h.receive("result", receipt)
 		var observed []potObservation
@@ -55,7 +55,7 @@ func TestAddressBriefingAndFollowups(t *testing.T) {
 	for i := range 5 {
 		h.request("POST", "/pots", fmt.Sprintf(`{"node_id":%q,"service_code":"http","port":%d,"name":"private-test","desired_status":"running","config":{"bind":"127.0.0.1"}}`, h.nodeID, 8100+i), 201)
 	}
-	apply("0.0.0.0")
+	apply(`{}`) // Agent default: wildcard, never a specific business address.
 	router := operationsRouter(h.api, &AuthUser{ID: operator.ID, Role: operator.Role})
 	post := func(path, body string, status int, target any) string {
 		t.Helper()
@@ -115,7 +115,7 @@ func TestAddressBriefingAndFollowups(t *testing.T) {
 	}
 	counts := brief()
 	if len(counts) != 11 || counts["运行已核实节点"] != 1 || counts["仅本机监听实例"] != 5 || counts["通配监听实例"] != 1 ||
-		counts["指定 IP 监听实例"] != 0 || counts["授权业务 IP（去重）"] != 0 || len(report.Recommendations) != 0 ||
+		counts["指定 IP 监听实例"] != 0 || counts["监听地址不明实例"] != 0 || counts["授权业务 IP（去重）"] != 0 || len(report.Recommendations) != 0 ||
 		!strings.Contains(report.Summary, "暂无授权清单，业务 IP 覆盖未核实") {
 		t.Fatalf("missing inventory confused with a failure or success: %+v", report)
 	}
@@ -132,7 +132,7 @@ func TestAddressBriefingAndFollowups(t *testing.T) {
 		len(report.Recommendations) != 1 || report.Recommendations[0].Path != "/dashboard?check=addresses" {
 		t.Fatalf("wildcard mistaken for a business address: %+v", report)
 	}
-	apply("192.0.2.77")
+	apply(`{"bind":"192.0.2.77"}`)
 	path = start()
 	if len(follow.Baseline) != 6 || follow.Baseline[5].Value != 2 {
 		t.Fatal("follow-up did not freeze original gap")

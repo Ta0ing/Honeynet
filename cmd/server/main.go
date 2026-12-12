@@ -20,7 +20,7 @@ import (
 	"github.com/honeynet/honeynet/internal/store"
 )
 
-var version = "0.26.0-dev"
+var version = "0.26.1-dev"
 
 func main() {
 	configPath := flag.String("config", os.Getenv("HONEYPOT_CONFIG"), "path to server YAML configuration")

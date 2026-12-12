@@ -67,8 +67,12 @@ def exercise(root):
         write(tools / command, STUB, 0o755)
 
     # Rewrite only the temporary copy. The shipped script accepts no root override.
+    mounts = root / "mountinfo"
+    write(mounts)
+
     def prepare(script):
         source = (SCRIPTS / script).read_text()
+        source = source.replace("/proc/self/mountinfo", str(mounts))
         for prefix in ("/opt/honeynet", "/etc/honeynet", "/etc/systemd", "/var/lib/honeynet", "/var/tmp"):
             source = source.replace(prefix, str(root) + prefix)
         path = package / "scripts" / script
@@ -143,8 +147,48 @@ def exercise(root):
     output = run("--admin-password", "different")
     assert not recovery.exists() and (config / "server.yaml").read_text() == seeded
     assert all(secret not in output for secret in credentials.splitlines()[2:5])
+
+    # Staging must fail before the first stop. An interrupted switch, however,
+    # restores both the original templates and the original downloads.
+    prefix = root / "opt/honeynet"
+    template = Path("templates/web/services/config.json")
+    download = Path("downloads/agent")
+    write(prefix / download, "old")
+    write(prefix / "downloads/private", "keep", 0o600)
+    write(package / template, "updated")
+    write(package / download, "updated", 0o600)
+    for linked in (prefix, prefix / "templates", prefix / "templates/web"):
+        outside = root / "external"
+        linked.rename(outside)
+        linked.symlink_to(outside, target_is_directory=True)
+        run(unit="builtin-agent", error="linked runtime path")
+        assert "stop " not in commands.read_text() and (prefix / template).read_text() == ""
+        linked.unlink()
+        outside.rename(linked)
+    for mount in (prefix, prefix / "templates/web/services"):
+        write(mounts, f"42 21 8:1 / {mount} rw - ext4 /dev/fixture rw\n")
+        run(unit="builtin-agent", error="mounted runtime tree")
+        assert "stop " not in commands.read_text()
+    write(mounts, f"42 21 8:1 / {prefix}-other rw - ext4 /dev/fixture rw\n")
+    invalid = package / "downloads/nested"
+    invalid.mkdir()
+    run(unit="builtin-agent", error="native services were not stopped")
+    assert "stop " not in commands.read_text() and not list(prefix.glob(".honeynet-assets.*"))
+    assert (prefix / template).read_text() == "" and (prefix / download).read_text() == "old"
+    invalid.rmdir()
+    run(unit="builtin-agent", fail=True, error="restoring the previous")
+    assert (prefix / template).read_text() == "" and (prefix / download).read_text() == "old"
+    assert not list(prefix.glob(".honeynet-assets.*"))
     run("--no-start", unit="builtin-agent")
     assert (config / "server.yaml").read_text() == seeded and "start " not in commands.read_text()
+    assert (prefix / template).read_text() == (prefix / download).read_text() == "updated"
+    assert (prefix / download).stat().st_mode & 0o777 == 0o644
+    assert (prefix / "downloads/private").read_text() == "keep"
+    assert (prefix / "downloads/private").stat().st_mode & 0o777 == 0o600
+    assert commands.read_text().count("daemon-reload") == 1
+    assert "enable --no-reload honeynet-server.service" in commands.read_text()
+    assert "enable --no-reload honeynet-agent.service" in commands.read_text()
+    assert not list(prefix.glob(".honeynet-assets.*"))
     run("--server-only", unit="agent", fail=True, error="restoring the previous")
     assert "honeynet-agent.service" not in commands.read_text()
     assert (config / "server.yaml").read_text() == seeded and not recovery.exists()

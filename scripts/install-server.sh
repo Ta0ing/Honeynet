@@ -305,6 +305,27 @@ if [ -n "$IPIP_DB" ] && [ ! -f "$IPIP_DB" ]; then
   exit 2
 fi
 
+# Rollback restores a whole tree. A linked parent or a nested mount would
+# let replacement reach data that the snapshot cannot restore.
+check_runtime_paths() {
+  for path in "$@"; do
+    if [ -L "$path" ]; then
+      echo "Cannot safely replace linked runtime path: $path" >&2
+      exit 1
+    fi
+  done
+}
+check_runtime_paths "$PREFIX" "$PREFIX/bin" "$PREFIX/web" "$PREFIX/web/dist" \
+  "$PREFIX/rules" "$PREFIX/rules/builtin" "$PREFIX/downloads" "$PREFIX/scripts"
+if [ "$ENABLE_BUILTIN" -eq 1 ]; then
+  check_runtime_paths "$PREFIX/agent" "$PREFIX/agent/bin" "$PREFIX/agent/libexec" \
+    "$PREFIX/templates" "$PREFIX/templates/web" "$PREFIX/templates/web/services"
+fi
+if [ -r /proc/self/mountinfo ] && ! awk -v root="$PREFIX" '$5 == root || index($5, root "/") == 1 { exit 1 }' /proc/self/mountinfo; then
+  echo "Cannot safely restore a mounted runtime tree: $PREFIX" >&2
+  exit 1
+fi
+
 HOST_IP=$(honeynet_detect_host_ip)
 HOST_URL=$(honeynet_format_url_host "${HOST_IP:-127.0.0.1}")
 if [ -z "$PUBLIC_URL" ]; then
@@ -460,6 +481,21 @@ fi
 # configuration, systemd, startup, or health-check failure restores the old
 # native Server/Agent tree and their previous running state.
 INSTALL_BACKUP=$(mktemp -d /var/tmp/honeynet-server-upgrade.XXXXXX)
+PREPARED=
+abort_preparation() {
+  status=$?
+  trap - EXIT INT TERM HUP
+  echo "Server preparation failed; native services were not stopped." >&2
+  [ -z "$PREPARED" ] || rm -rf "$PREPARED"
+  rm -rf "$INSTALL_BACKUP"
+  if [ "$ENABLE_CLICKHOUSE" -eq 1 ]; then
+    restore_clickhouse_install
+    rm -rf "$CLICKHOUSE_BACKUP"
+  fi
+  exit "$status"
+}
+trap abort_preparation EXIT
+trap 'exit 1' INT TERM HUP
 PREFIX_EXISTED=0
 SERVER_WAS_RUNNING=0
 AGENT_WAS_RUNNING=0
@@ -514,10 +550,33 @@ if [ -d "$THREAT_INTEL_STATE" ]; then
   cp -a "$THREAT_INTEL_STATE" "$INSTALL_BACKUP/threat-intelligence-state"
 fi
 
+# Keep the large payload outside the stop window. On upgrades, stage on
+# the installed filesystem so normal cutover only renames these files.
+stage_parent=$INSTALL_BACKUP
+if [ "$PREFIX_EXISTED" -eq 1 ]; then stage_parent=$PREFIX; fi
+PREPARED=$(mktemp -d "$stage_parent/.honeynet-assets.XXXXXX")
+if [ "$ENABLE_BUILTIN" -eq 1 ]; then
+  check_runtime_paths "$PACKAGE_ROOT/templates/web/services"
+  cp -R "$PACKAGE_ROOT/templates/web/services" "$PREPARED/services"
+fi
+if [ -d "$PACKAGE_ROOT/downloads" ]; then
+  # Releases contain flat, regular downloads. Never replace the directory
+  # itself: additional operator-supplied files must survive an upgrade.
+  check_runtime_paths "$PACKAGE_ROOT/downloads"
+  cp -R "$PACKAGE_ROOT/downloads" "$PREPARED/downloads"
+  if [ -n "$(find "$PREPARED/downloads" -mindepth 1 ! -type f -print -quit)" ]; then
+    echo "Expected only regular files in the release downloads directory." >&2
+    exit 1
+  fi
+  find "$PREPARED/downloads" -type f -exec chmod 0644 {} +
+fi
+chown -R root:root "$PREPARED"
+
 rollback_server_install() {
   status=$?
   trap - EXIT INT TERM HUP
   echo "Honeynet Server installation failed; restoring the previous native runtime." >&2
+  rm -rf "$PREPARED"
   if [ "$ENABLE_BUILTIN" -eq 1 ]; then systemctl stop honeynet-agent.service >/dev/null 2>&1 || true; fi
   systemctl stop honeynet-server.service >/dev/null 2>&1 || true
   if [ "$PREFIX_EXISTED" -eq 1 ] && [ -d "$INSTALL_BACKUP/prefix" ]; then
@@ -616,15 +675,17 @@ if [ "$ENABLE_BUILTIN" -eq 1 ]; then
   install -d -m 0755 "$PREFIX/agent/bin" "$PREFIX/agent/libexec"
   install -m 0755 "$PACKAGE_ROOT/bin/honeynet-agent" "$BUILTIN_AGENT_BIN"
   install -m 0755 "$PACKAGE_ROOT/bin/honeynet-agent-guard" "$BUILTIN_AGENT_GUARD"
-  rm -rf "$PREFIX/templates/web/services"
-  cp -R "$PACKAGE_ROOT/templates/web/services" "$PREFIX/templates/web/"
+  if [ -d "$PREFIX/templates/web/services" ]; then
+    mv "$PREFIX/templates/web/services" "$PREPARED/old-services"
+  fi
+  mv "$PREPARED/services" "$PREFIX/templates/web/"
 fi
-if [ -d "$PACKAGE_ROOT/downloads" ]; then
-  cp -R "$PACKAGE_ROOT/downloads/." "$PREFIX/downloads/"
-  find "$PREFIX/downloads" -type d -exec chmod 0755 {} +
-  find "$PREFIX/downloads" -type f -exec chmod 0644 {} +
+if [ -d "$PREPARED/downloads" ]; then
+  for file in "$PREPARED/downloads"/* "$PREPARED/downloads"/.[!.]* "$PREPARED/downloads"/..?*; do
+    [ ! -f "$file" ] || mv "$file" "$PREFIX/downloads/"
+  done
 fi
-chown -R root:root "$PREFIX"
+chown -R root:root "$PREFIX/bin" "$PREFIX/web" "$PREFIX/rules"
 
 install -d -m 0750 -o root -g honeynet "$CONFIG_DIR"
 if [ "$ENABLE_BUILTIN" -eq 1 ]; then
@@ -740,11 +801,11 @@ install -m 0644 "$PACKAGE_ROOT/deploy/systemd/honeynet-server.service" /etc/syst
 if [ "$ENABLE_BUILTIN" -eq 1 ]; then
   install -m 0644 "$PACKAGE_ROOT/deploy/systemd/honeynet-agent.service" "$AGENT_UNIT"
 fi
-systemctl daemon-reload
-systemctl enable honeynet-server.service >/dev/null
+systemctl enable --no-reload honeynet-server.service >/dev/null
 if [ "$ENABLE_BUILTIN" -eq 1 ] && [ -f "$AGENT_CONFIG" ]; then
-  systemctl enable honeynet-agent.service >/dev/null
+  systemctl enable --no-reload honeynet-agent.service >/dev/null
 fi
+systemctl daemon-reload
 
 if [ "$START_SERVICES" -eq 1 ]; then
   if [ "$NEW_CONFIG" -eq 1 ] && [ "$BOOTSTRAP_SAVED" -eq 0 ]; then save_bootstrap; fi
@@ -784,6 +845,7 @@ fi
 
 trap - EXIT INT TERM HUP
 if [ "$BOOTSTRAP_SAVED" -eq 1 ]; then rm -f "$BOOTSTRAP"; fi
+rm -rf "$PREPARED"
 rm -rf "$INSTALL_BACKUP"
 [ ! -n "$CLICKHOUSE_BACKUP" ] || rm -rf "$CLICKHOUSE_BACKUP"
 
