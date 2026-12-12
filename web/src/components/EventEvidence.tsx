@@ -19,7 +19,7 @@ function detectionSourceLabel(value: string) {
 }
 
 const fieldLabels: Record<string, string> = {
-  interaction_id: '交互编号', step: '步骤', turn: '交互轮次', retry_after_seconds: '限流剩余秒数',
+  interaction_id: '交互编号', step: '步骤', turn: '交互轮次', retry_after_seconds: '响应时剩余秒数',
   stage: '页面阶段', page: '页码', source: '来源', reason: '原因', status: '状态',
   signals: '命中信号', action: '动作', hits: '窗口内命中', threshold: '限流阈值', window_seconds: '统计窗口（秒）',
   method: '请求方法', path: '请求路径', host: 'Host', scheme: '协议', user_agent: 'User-Agent', headers: '请求头', body: '请求正文',

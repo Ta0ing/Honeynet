@@ -69,6 +69,9 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await trail.scrollIntoViewIfNeeded();
   assert.ok(await trail.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await trail.getByText('实例限流 · 当时剩余 24 秒', { exact: true }).waitFor();
+  const list = trail.locator('ol');
+  assert.ok(await list.evaluate(el => el.scrollHeight === el.clientHeight));
   await page.screenshot({ path: output + '/interaction-390.png' });
   await trail.getByText('查看告警 (1)').click();
   await page.getByText('仅显示此交互步骤触发的告警').waitFor();
@@ -77,9 +80,24 @@ try {
   await page.getByText('查看全部告警', { exact: true }).click();
   await page.waitForURL('**/alerts*');
   assert.ok(!new URL(page.url()).searchParams.has('related_event'));
+  for (let i = 7; i <= 64; i++) {
+    steps.push({ ...steps[0], step: i, turn: i - 3, event_id: id(i) });
+  }
+  for (const [width, step] of [[320, 64], [390, 32], [1440, 63]]) {
+    await page.setViewportSize({ width, height: 840 });
+    await page.goto(base + '/events?event_id=' + id(step));
+    const current = list.locator('li[aria-current="step"]');
+    await current.getByText(`第 ${step - 3} 轮 · 业务概览`, { exact: true }).waitFor();
+    assert.ok(await current.evaluate(el => {
+      const row = el.getBoundingClientRect(), parent = el.parentElement;
+      const box = parent.getBoundingClientRect();
+      return parent.scrollHeight > parent.clientHeight && parent.scrollWidth <= parent.clientWidth + 1 &&
+        row.top >= box.top - 1 && row.bottom <= box.bottom + 1;
+    }), `selected step ${step} outside the list at ${width}px`);
+  }
   assert.ok(requests.every(q => !q.query.include_sensitive && q.method === 'GET'));
   assert.deepEqual(errors, []);
-  console.log('PASS interaction evidence, safe navigation, delivery vs acknowledgment, failure recovery and mobile layout');
+  console.log('PASS interaction evidence, safe navigation, delivery vs acknowledgment, failure recovery and selected steps at 320/390/1440px');
 } finally {
   await browser.close();
 }

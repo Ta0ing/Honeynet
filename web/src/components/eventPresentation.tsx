@@ -28,7 +28,7 @@ const reasons = new Map([
 ]);
 
 export function interactionSummary(step: { action?: string; hits?: number; retry_after_seconds?: number; turn?: number; stage?: string; page?: number; source?: string; reason?: string }) {
-  if (step.action === 'rate_limit') return `实例限流 · 剩余 ${Number(step.retry_after_seconds) || 0} 秒`;
+  if (step.action === 'rate_limit') return `实例限流 · 当时剩余 ${Number(step.retry_after_seconds) || 0} 秒`;
   if (step.action === 'observe') return `探测信号 · 第 ${Number(step.hits) || 0} 次`;
   const page = step.stage === 'history' ? ` · 第 ${Number(step.page) || 1} 页` : '';
   const reason = step.source === 'fallback' ? ' · ' + (reasons.get(step.reason || '') || '本地模拟') : '';

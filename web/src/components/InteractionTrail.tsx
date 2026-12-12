@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { Alert, Button, Spin, Tag, Typography } from '@arco-design/web-react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useLocation } from 'react-router-dom';
@@ -24,6 +25,16 @@ export default function InteractionTrail({ eventID }: { eventID: string }) {
     retry: false, gcTime: 0, refetchOnWindowFocus: false,
   });
   const view = query.data;
+  const selected = useRef<HTMLLIElement>(null);
+  useLayoutEffect(() => {
+    // Keep the selected step in view without moving the drawer or the page.
+    const row = selected.current, list = row?.parentElement;
+    if (!row || !list || list.scrollHeight <= list.clientHeight) return;
+    const top = row.offsetTop, bottom = top + row.offsetHeight;
+    if (top < list.scrollTop || bottom > list.scrollTop + list.clientHeight) {
+      list.scrollTop = top - (list.clientHeight - row.offsetHeight) / 2;
+    }
+  }, [eventID, view?.items, query.isError]);
   const reload = <Button size="mini" type="text" loading={query.isFetching} onClick={() => query.refetch()}>刷新</Button>;
   if (query.isError) return <Alert type="warning" content="暂时无法核对本次交互" action={reload} />;
   if (!view) return <Spin />;
@@ -45,7 +56,7 @@ export default function InteractionTrail({ eventID }: { eventID: string }) {
     <ol>{items.map((step) => {
       const current = step.event_id === eventID;
       const title = interactionSummary(step);
-      return <li key={step.event_id} aria-current={current ? 'step' : undefined}>
+      return <li key={step.event_id} ref={current ? selected : undefined} aria-current={current ? 'step' : undefined}>
         <time dateTime={step.ts}>{new Date(step.ts).toLocaleTimeString('zh-CN', { hour12: false })}</time>
         <div>{current ? <strong>{title}</strong>
           : <Link to={stepLink(step.event_id)} replace state={location.state}>{title}</Link>}
