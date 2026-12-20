@@ -25,11 +25,21 @@ func StartMonitored(ctx context.Context, service Service, target protocol.PotTar
 }
 
 func serveListener(ctx context.Context, socket io.Closer, serve func()) {
-	stop := context.AfterFunc(ctx, func() { _ = socket.Close() })
-	defer stop()
-	if done, ok := ctx.Value(listenerDoneKey{}).(chan struct{}); ok {
-		defer close(done)
-	}
+	closed := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = socket.Close()
+		close(closed)
+	})
+	defer func() {
+		// Accept can return before Close releases the port. If cancellation
+		// started the callback, join it before signaling either kind of caller.
+		if !stop() {
+			<-closed
+		}
+		if done, ok := ctx.Value(listenerDoneKey{}).(chan struct{}); ok {
+			close(done)
+		}
+	}()
 	serve()
 }
 

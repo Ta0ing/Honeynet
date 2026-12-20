@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/honeynet/honeynet/internal/agent/protocol"
@@ -101,16 +102,58 @@ func TestHTTPInterruptedBody(t *testing.T) {
 
 func TestHTTPImmediateRebind(t *testing.T) {
 	setDecoyModel(t, "", "", "")
-	p := target("http", freePort(t))
-	for range 10 {
+	p := target("http", 0)
+	for i := range 10 {
 		svc := &HTTPService{}
 		if err := svc.Start(t.Context(), p, nil); err != nil {
-			t.Fatal(err)
+			t.Fatalf("start %d: %v", i+1, err)
+		}
+		if i == 0 {
+			p.Port = svc.listener.Addr().(*net.TCPAddr).Port
 		}
 		if err := svc.Stop(); err != nil {
 			t.Fatal(err)
 		}
 	}
+}
+
+type delayedListenerClose struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (c delayedListenerClose) Close() error {
+	close(c.started) // Accept can wake before the socket has been released.
+	<-c.release
+	return nil
+}
+
+func TestServeListenerWaitsForClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		done, returned := make(chan struct{}), make(chan struct{})
+		ctx = context.WithValue(ctx, listenerDoneKey{}, done)
+		socket := delayedListenerClose{started: make(chan struct{}), release: make(chan struct{})}
+		go func() {
+			defer close(returned)
+			serveListener(ctx, socket, func() { <-socket.started })
+		}()
+		cancel()
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Error("monitor reported completion before Close returned")
+		default:
+		}
+		select {
+		case <-returned:
+			t.Error("serving goroutine returned before Close finished")
+		default:
+		}
+		close(socket.release)
+		<-returned
+		<-done
+	})
 }
 
 func TestHTTPShutdownJoinsHandlers(t *testing.T) {
