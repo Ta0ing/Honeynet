@@ -308,7 +308,7 @@ pages:
   "node_id": "...", "pot_id": "...", "service": "ssh",
   "event_type": "ssh.credential | ssh.session | web.request | web.credential | port.scan | decoy.file | ...",
   "ts": 1754800000,
-  "src": { "ip": "1.2.3.4", "port": 51234, "geo": "...", "asn": "..." },
+  "src": { "ip": "192.0.2.41", "port": 51234, "geo": "...", "asn": "..." },
   "dst": { "ip": "10.0.0.8", "port": 22 },
   "payload": { },          // 服务特定结构：凭据、命令序列、HTTP 请求/响应、样本哈希
   "raw_ref": "...",        // 完整原始载荷的对象存储/表引用（大载荷外置）

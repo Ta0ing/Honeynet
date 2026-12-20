@@ -3,6 +3,7 @@
 package threatintel
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -28,6 +29,7 @@ func TestPublisherArchiveAgainstSDK(t *testing.T) {
 	if archive == "" || password == "" {
 		t.Fatal("set HONEYPOT_TEST_THREAT_INTEL_ARCHIVE and HONEYPOT_THREAT_INTEL_ARCHIVE_PASSWORD")
 	}
+	hits := publisherHits(t)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, archive) }))
 	defer srv.Close()
 	cfg := Config{Enabled: true, DatabasePath: filepath.Join(t.TempDir(), "intelligence.db"), DownloadURL: srv.URL, ArchivePassword: password, HTTPClient: srv.Client(), AllowLimitedFeed: true}
@@ -48,7 +50,11 @@ func TestPublisherArchiveAgainstSDK(t *testing.T) {
 		t.Fatal("installed feed did not survive restart")
 	}
 	t.Logf("records=%d limited=%v export=%s", status.RecordCount, status.Limited, status.DatabaseUpdated.Format("2006-01-02 15:04"))
-	checkSDK(t, fresh.database.Load(), []string{"13.196.249.206", "62.210.142.161", "192.0.2.254", "2001:db8::1"})
+	db := fresh.database.Load()
+	if !publisherHitsMatch(db, hits) {
+		t.Fatal("reloaded archive missed a known hit or returned an unexpected result")
+	}
+	checkSDK(t, db, []string{hits[0].ip, hits[1].ip, publisherMiss, "2001:db8::1"})
 	if status.Limited {
 		cfg.AllowLimitedFeed = false
 		cfg.DatabasePath = filepath.Join(t.TempDir(), "server.db")
@@ -145,16 +151,20 @@ func checkSDK(t *testing.T, d *Database, ips []string) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	args := append([]string{"testdata/reference.py", d.Path()}, ips...)
-	cmd := exec.CommandContext(ctx, "python3", args...)
+	input, err := json.Marshal(map[string]any{"database": d.Path(), "queries": ips})
+	if err != nil {
+		t.Fatal("cannot encode SDK input")
+	}
+	cmd := exec.CommandContext(ctx, "python3", "testdata/reference.py")
+	cmd.Stdin = bytes.NewReader(input)
 	// The reference only needs the extracted database, never the ZIP password.
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "PYTHONPATH=" + os.Getenv("PYTHONPATH"), "PYTHONDONTWRITEBYTECODE=1"}
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("Python reference failed (install intelligence-db 1.0.2 and cryptography): %v", err)
+		t.Fatal("Python reference failed (requires intelligence-db 1.0.2 and cryptography)")
 	}
 	if err = json.Unmarshal(out, &reference); err != nil {
-		t.Fatal(err)
+		t.Fatal("invalid SDK response")
 	}
 	s := reference.Stats
 	if s.Total != d.Count() || s.Slow != d.SlowMode() || s.Size != d.SlowKeySize() || !s.Stream || len(reference.Matches) != len(ips) {

@@ -25,6 +25,7 @@
 - [IPIP Go SDK](https://github.com/ipipdotnet/ipdb-go) v1.3.3 自带的城市库完成查询。该样本不代表当前生产定位精度。
 - 长亭压缩包的导出时间为 2026-12-12 07:30，库内只有 2 条记录。使用 [intelligence-db](https://test.pypi.org/project/intelligence-db/) 1.0.2 验证两个索引映射和四次查询，均一致，四次均未命中。另用合成 IPv4、IPv6 数据验证两次命中。保留 10 万条以上的全量验收门槛，未将样本安装到生产。
 - [对照测试](../../internal/threatintel/sdk_integration_test.go)读取 `HONEYPOT_TEST_THREAT_INTEL_ARCHIVE` 和 `HONEYPOT_THREAT_INTEL_ARCHIVE_PASSWORD`。通过安全方式提供环境变量，在隔离 Python 环境准备上述 SDK 后运行 `go test -tags intelligence_integration -count=1 ./internal/threatintel`。全量库另用 `HONEYPOT_TEST_THREAT_INTEL_DB` 指向解压后的文件。
+- 两项实库测试都需将 `HONEYPOT_TEST_THREAT_INTEL_HITS_FILE` 指向仓库外、仅测试者可读的本地 JSON 文件。为所测库版本独立核实两条不同的 IPv4 命中，按数组提供两个对象，每个对象包含 `ip`（字符串）、`level`（整数）、`labels` 和 `behaviors`（有序字符串数组）。两条均须命中且结果完全一致。请勿提交、上传或记录该文件及其内容。默认回归使用合成数据，无需实库或 SDK。
 
 ## 发布记录
 

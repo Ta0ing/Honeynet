@@ -16,10 +16,11 @@ def project(record):
             "behaviors": values.get("behaviors") or []}
 
 
+request = json.load(sys.stdin)
 with redirect_stdout(io.StringIO()):
-    database = IntelligenceDB(sys.argv[1])
+    database = IntelligenceDB(request["database"])
     stats = database.get_stats()
-    matches = [project(database.query_item(ip)) for ip in sys.argv[2:]]
+    matches = [project(database.query_item(ip)) for ip in request["queries"]]
 
 # Even a sample without a published hit can be checked in its entirety. Only
 # a digest of the sorted index and the queried records leave this process.
