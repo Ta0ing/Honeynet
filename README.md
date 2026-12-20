@@ -2,7 +2,7 @@
 
 Honeynet 是一套蜜网与欺骗防御平台。你可以在 Linux 或 Windows 节点上部署蜜罐和蜜饵，从告警回看一次访问的交互轨迹，再核对哪些业务地址已有监听、哪些节点仍在积压事件。
 
-[下载 v0.28.1](https://github.com/Ta0ing/Honeynet/releases/tag/v0.28.1) · [操作手册](docs/guide.md) · [更新记录](CHANGELOG.md) · [安全反馈](SECURITY.md) · [非商业许可](LICENSE)
+v0.28.2（未发布） · [下载 v0.28.1](https://github.com/Ta0ing/Honeynet/releases/tag/v0.28.1) · [操作手册](docs/guide.md) · [更新记录](CHANGELOG.md) · [安全反馈](SECURITY.md) · [非商业许可](LICENSE)
 
 ![Honeynet 控制台概览，展示待确认告警、事件分布和防护巡检](docs/screenshots/overview.png)
 
@@ -24,7 +24,7 @@ Honeynet 是一套蜜网与欺骗防御平台。你可以在 Linux 或 Windows �
 
 ## Linux 单机试运行
 
-以下步骤适用于全新的 Linux amd64 主机。准备 systemd、Bash、curl、Python 3 和[已建库的 MySQL 8](docs/guide.md#准备数据库)。从 [GitHub Releases](https://github.com/Ta0ing/Honeynet/releases/tag/v0.28.1) 下载全量包和同名的 `.sha256` 文件，放在同一目录。请使用发布附件，GitHub 自动生成的源码压缩包不含编译好的程序。
+以下步骤以已发布的 v0.28.1 为例，适用于全新的 Linux amd64 主机。准备 systemd、Bash、curl、Python 3 和[已建库的 MySQL 8](docs/guide.md#准备数据库)。从 [GitHub Releases](https://github.com/Ta0ing/Honeynet/releases/tag/v0.28.1) 下载全量包和同名的 `.sha256` 文件，放在同一目录。请使用发布附件，GitHub 自动生成的源码压缩包不含编译好的程序。
 
 在该目录运行以下命令。校验通过后，按提示输入 MySQL 连接串。示例跳过 ClickHouse，将控制台、节点网关和五个初始蜜罐都绑定到本机回环地址。
 
@@ -95,7 +95,7 @@ Honeynet 是一套蜜网与欺骗防御平台。你可以在 Linux 或 Windows �
 ```bash
 npm --prefix web ci --ignore-scripts
 make test
-make release-server VERSION=0.28.1 TARGET_OS=linux TARGET_ARCH=amd64
+make release-server VERSION=0.28.2-dev TARGET_OS=linux TARGET_ARCH=amd64
 ```
 
 产物位于 `dist/`。本地开发、独立 Agent 构建和浏览器回归见[开发与验证](docs/guide.md#开发与验证)。

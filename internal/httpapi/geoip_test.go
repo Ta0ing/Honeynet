@@ -16,7 +16,7 @@ func (s stubGeoResolver) Lookup(string) (geoip.Result, error) { return s.result,
 
 func TestEventLocationPrefersServerIPIPResult(t *testing.T) {
 	api := &API{geoIP: stubGeoResolver{result: geoip.Result{Geo: "中国 / 山东 / 济南", ASN: "AS4837"}}}
-	location, asn := api.eventLocation("202.194.98.103", "节点提供的位置", "AS1")
+	location, asn := api.eventLocation("203.0.113.1", "节点提供的位置", "AS1")
 	if location != "中国 / 山东 / 济南" || asn != "AS4837" {
 		t.Fatalf("eventLocation() = %q, %q", location, asn)
 	}

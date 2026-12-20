@@ -1,4 +1,5 @@
 """Exercise release entry points and inspect artifacts without running an installer."""
+import argparse
 import hashlib
 import os
 from pathlib import Path
@@ -10,6 +11,50 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = "0.0.0-release-check"
+
+
+def check_release_docs():
+    """Exercise the shared staging and archive steps without Go, npm or a network."""
+    excluded = "2026-12-12-intel-readiness.md"
+    reviews = {"sample/docs/reviews/" + p.name for p in (ROOT / "docs/reviews").glob("2026-12-12-*.md")}
+    # A source archive already omits this file.
+    reviews.discard("sample/docs/reviews/" + excluded)
+    reviews.add("sample/docs/reviews/2026-12-13-model.md")
+    for platform, version, ref in (("linux", VERSION, "master"), ("windows", "0.0.0", "v0.0.0")):
+        with tempfile.TemporaryDirectory(prefix="release docs ") as tmp:
+            subprocess.run(["sh", "-ec", """
+                SCRIPT_DIR=$1 OUTPUT=$2 TARGET_OS=$3 VERSION=$4
+                . "$SCRIPT_DIR/lib/release.sh"
+                WORK=$OUTPUT/work NAME=sample
+                mkdir -p "$WORK/$NAME"
+                copy_release_docs "$WORK/$NAME"
+                publish_release
+            """, "check-docs", ROOT / "scripts", tmp, platform, version], check=True)
+            windows = platform == "windows"
+            archive = Path(tmp) / ("sample.zip" if windows else "sample.tar.gz")
+            with (zipfile.ZipFile(archive) if windows else tarfile.open(archive)) as package:
+                names = package.namelist() if windows else package.getnames()
+
+                def read(name):
+                    with (package.open(name) if windows else package.extractfile(name)) as stream:
+                        return stream.read()
+
+                actual = {n for n in names if n.startswith("sample/docs/reviews/") and n.endswith(".md")}
+                if actual != reviews or any(excluded in n for n in names):
+                    raise ValueError("Unexpected packaged reviews")
+                for image in (ROOT / "docs/screenshots").glob("*.png"):
+                    if read("sample/docs/screenshots/" + image.name) != image.read_bytes():
+                        raise ValueError("Changed packaged screenshot")
+                pages = {n: read(n).decode("utf-8") for n in names if n.endswith(".md")}
+                if any(excluded in text for text in pages.values()):
+                    raise ValueError("Excluded review still linked from packaged documentation")
+                if "导出时间发生倒退时保留原库。" not in pages["sample/docs/guide.md"]:
+                    raise ValueError("Missing surrounding guide text")
+                if "情报库区分格式可读" not in pages["sample/docs/reviews/2026-12-12-honeynet.md"]:
+                    raise ValueError("Missing surrounding review text")
+                terminal = pages["sample/docs/reviews/2026-12-12-simulated-terminal.md"]
+                if f"github.com/Ta0ing/Honeynet/blob/{ref}/internal/" not in terminal:
+                    raise ValueError("Incorrect source link in packaged documentation")
 
 
 def digest(path):
@@ -126,6 +171,12 @@ def check_defaults():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--docs-only", action="store_true", help="check packaged documentation offline")
+    args = parser.parse_args()
+    check_release_docs()
+    if args.docs_only:
+        raise SystemExit(0)
     check_defaults()
     with tempfile.TemporaryDirectory(prefix="honeynet release ") as temp:
         work = Path(temp).resolve()

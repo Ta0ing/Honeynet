@@ -13,7 +13,7 @@ import (
 	"github.com/honeynet/honeynet/internal/platformservice"
 )
 
-var version = "0.28.1-dev"
+var version = "0.28.2-dev"
 
 func main() {
 	configPath := flag.String("config", agentconfig.DefaultPath(), "path to agent configuration")

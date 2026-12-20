@@ -8,6 +8,8 @@ import (
 	ipdb "github.com/ipipdotnet/ipdb-go"
 )
 
+const cityTestIPv4 = "192.0.2.7"
+
 type fakeCityDatabase struct {
 	info  *ipdb.CityInfo
 	err   error
@@ -22,7 +24,7 @@ func (f *fakeCityDatabase) FindInfo(string, string) (*ipdb.CityInfo, error) {
 func TestLookupFormatsChineseCityAndASN(t *testing.T) {
 	db := &fakeCityDatabase{info: &ipdb.CityInfo{CountryName: "中国", RegionName: "山东", CityName: "济南", DistrictName: "济南", ASN: "4837", IspDomain: "China Unicom"}}
 	resolver := &Resolver{db: db, language: "CN"}
-	got, err := resolver.Lookup("202.194.98.103")
+	got, err := resolver.Lookup(cityTestIPv4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,15 +63,25 @@ func TestProvidedIPIPDatabase(t *testing.T) {
 		t.Skip("HONEYPOT_IPIP_TEST_DB is not set")
 	}
 	resolver, err := Open(path, "CN")
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || resolver == nil {
+		t.Fatal("could not open the provided city database")
 	}
-	got, err := resolver.Lookup("202.194.98.103")
+	// External databases may need a known city-level probe outside TEST-NET.
+	address := os.Getenv("HONEYPOT_IPIP_TEST_IP")
+	if address == "" {
+		address = cityTestIPv4
+	}
+	requireCityRecord(t, resolver, address)
+}
+
+func requireCityRecord(t *testing.T, resolver *Resolver, address string) Result {
+	t.Helper()
+	got, err := resolver.Lookup(address)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("city lookup failed")
 	}
 	if got.Country == "" || got.Region == "" || got.City == "" {
-		t.Fatalf("database did not return city-level data: %#v", got)
+		t.Fatal("expected a complete country, region and city")
 	}
-	t.Logf("202.194.98.103 => %#v", got)
+	return got
 }

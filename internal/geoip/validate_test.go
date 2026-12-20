@@ -59,10 +59,10 @@ func TestCityDatabaseStatusAndLookup(t *testing.T) {
 		s.BuildTime == nil || s.BuildTime.Unix() != meta.Build || s.DatabaseSHA256 != fmt.Sprintf("%x", sha256.Sum256(raw)) {
 		t.Fatalf("wrong city status: %+v", s)
 	}
-	for ip, city := range map[string]string{"192.0.2.7": "甲市", "::ffff:192.0.2.7": "甲市", "2001:db8::7": "乙市"} {
-		result, err := r.Lookup(ip)
-		if err != nil || result.City != city {
-			t.Fatalf("lookup(%s) = %+v, %v", ip, result, err)
+	for ip, city := range map[string]string{cityTestIPv4: "甲市", "::ffff:192.0.2.7": "甲市", "2001:db8::7": "乙市"} {
+		result := requireCityRecord(t, r, ip)
+		if result.City != city {
+			t.Fatal("unexpected city for synthetic address")
 		}
 	}
 	meta.IPVersion = ipdb.IPv4

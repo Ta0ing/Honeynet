@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
+EXCLUDED_REVIEW = "2026-12-12-intel-readiness.md"
 SCREENS = ("overview", "pi-review", "interaction-timeline", "instances", "agent-health", "monitor")
 EXTRA_ROUTES = {
     "isport/root/index.html.res",
@@ -78,6 +79,7 @@ def screenshots():
 
 def link_sources(stage, version):
     """Keep local documentation offline and link omitted source files to GitHub."""
+    require(not (stage / "docs/reviews" / EXCLUDED_REVIEW).exists(), "excluded review in package")
     ref = "v" + version if re.fullmatch(r"\d+\.\d+\.\d+", version) else "master"
     for page in stage.rglob("*.md"):
         def resolve(match):
@@ -90,7 +92,9 @@ def link_sources(stage, version):
             kind = "tree" if source.is_dir() else "blob"
             return f"](https://github.com/Ta0ing/Honeynet/{kind}/{ref}/{quote(relative.as_posix())}"
 
+        # An excluded review must never fall back to a GitHub source link.
         text = page.read_text(encoding="utf-8")
+        require(EXCLUDED_REVIEW not in text, "reference to excluded review in " + page.name)
         linked = re.sub(r"\]\(([^:\s#)]+)(?=[)#])", resolve, text)
         if text != linked:
             page.write_text(linked, encoding="utf-8")
@@ -101,6 +105,9 @@ def check_index():
     forbidden = re.compile(r"(?i)^(?:releases|output|backups|data|downloads|cve-rules-decrypted/Template)/"
                            r"|(?:^|/)\.env(?:$|\.(?!example$))|\.(?:agekey|key|pem|p12|pfx|db|ipdb|gguf|log|req|pcap|har)$")
     require(not any(forbidden.search(f) for f in files), "private file or generated output in Git index")
+    review = "docs/reviews/" + EXCLUDED_REVIEW
+    attr = subprocess.check_output(["git", "check-attr", "-z", "export-ignore", "--", review], cwd=ROOT)
+    require(attr.split(b"\0")[2] == b"set", "missing source archive exclusion")
     expected = {p.relative_to(ROOT).as_posix() for p in screenshots()}
     require(expected == {p for p in files if p.startswith("docs/screenshots/")}, "screenshot inventory")
     require(all(p.relative_to(ROOT).as_posix() in files for p in templates()), "untracked template")

@@ -48,7 +48,10 @@ copy_release_docs() {
   cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$1/"
   cp "$ROOT/docs/guide.md" "$1/docs/"
   mkdir -p "$1/docs/reviews"
-  cp "$ROOT"/docs/reviews/2026-12-12-*.md "$ROOT/docs/reviews/2026-12-13-model.md" "$1/docs/reviews/"
+  for review in "$ROOT"/docs/reviews/2026-12-12-*.md "$ROOT/docs/reviews/2026-12-13-model.md"; do
+    [ "${review##*/}" = "2026-12-12-intel-readiness.md" ] && continue
+    cp "$review" "$1/docs/reviews/"
+  done
 }
 
 build_downloads() {
