@@ -75,7 +75,14 @@ func encodeBatch(events []protocol.Event) ([]byte, int, error) {
 	events = events[:min(len(events), protocol.MaxBatchEvents)]
 	data := []byte{'['}
 	ends := make([]int, 0, len(events))
+	seen := make(map[string]struct{}, len(events))
 	for _, event := range events {
+		// Receipts identify events only by ID. The server rejects a second
+		// occurrence in one request, so leave it at the head of the next batch.
+		if _, duplicate := seen[event.EventID]; duplicate {
+			break
+		}
+		seen[event.EventID] = struct{}{}
 		raw, err := json.Marshal(event)
 		if err != nil {
 			return nil, 0, err

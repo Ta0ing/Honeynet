@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"time"
 
@@ -36,7 +37,8 @@ type Queue struct {
 	mu             sync.Mutex
 	path           string
 	deadLetterPath string
-	deadLetterIDs  map[string]struct{}
+	deadLetters    map[string][]int64 // JSONL offsets by ID, never proof of a match
+	deadLetterInfo os.FileInfo
 	events         []protocol.Event
 	notify         chan struct{}
 
@@ -66,24 +68,55 @@ func Open(path string) (*Queue, error) {
 	q := &Queue{
 		path:           path,
 		deadLetterPath: filepath.Join(filepath.Dir(path), "dead-letter-events.jsonl"),
-		deadLetterIDs:  make(map[string]struct{}),
 		notify:         make(chan struct{}, 1),
 	}
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	size, err := q.loadPending()
+	if err != nil {
 		return nil, err
 	}
-	if len(data) > 0 {
-		if err := json.Unmarshal(data, &q.events); err != nil {
-			return nil, err
+	if file, err := os.Open(q.deadLetterPath); err == nil {
+		defer file.Close()
+		if err := q.indexDeadLetters(file); err != nil {
+			return nil, fmt.Errorf("read dead-letter events: %w", err)
 		}
-	}
-	if err := q.loadDeadLetterIDs(); err != nil {
-		return nil, fmt.Errorf("read dead-letter events: %w", err)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("open dead-letter events: %w", err)
 	}
 	q.high = q.hasHighMarker()
-	q.updateWatermarkLocked(len(data))
+	q.updateWatermarkLocked(size)
 	return q, nil
+}
+
+func (q *Queue) loadPending() (int64, error) {
+	file, err := os.Open(q.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return 0, fmt.Errorf("invalid pending queue path %s", q.path)
+	}
+	if info.Size() == 0 {
+		return 0, nil
+	}
+	// Rounding a payload number to float64 can make two distinct events
+	// identical after a restart.
+	decoder := json.NewDecoder(file)
+	decoder.UseNumber()
+	if err := decoder.Decode(&q.events); err != nil {
+		return 0, err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return 0, errors.New("unexpected data after pending event queue")
+	}
+	return info.Size(), nil
 }
 
 func (q *Queue) Add(event protocol.Event) error {
@@ -146,8 +179,8 @@ func (q *Queue) Ack(ids []string) error {
 
 // MoveToDeadLetter first appends and fsyncs complete events to a mode-0600
 // JSONL file. Only after that durable write succeeds are those events removed
-// from the pending queue. Valid records already present in the JSONL file are
-// not appended again after a crash between these two operations.
+// from the pending queue. An identical event is not appended again after a
+// crash between these two operations. A reused ID alone is not a match.
 func (q *Queue) MoveToDeadLetter(requests []DeadLetterRequest) ([]DeadLetterRecord, error) {
 	if len(requests) == 0 {
 		return nil, nil
@@ -165,7 +198,6 @@ func (q *Queue) MoveToDeadLetter(requests []DeadLetterRequest) ([]DeadLetterReco
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	moved := make([]DeadLetterRecord, 0, len(reasons))
-	toAppend := make([]DeadLetterRecord, 0, len(reasons))
 	remove := make(map[string]struct{}, len(reasons))
 	for _, event := range q.events {
 		reason, rejected := reasons[event.EventID]
@@ -178,22 +210,14 @@ func (q *Queue) MoveToDeadLetter(requests []DeadLetterRequest) ([]DeadLetterReco
 		record := DeadLetterRecord{Event: event, Reason: reason, RejectedAt: time.Now().UTC()}
 		moved = append(moved, record)
 		remove[event.EventID] = struct{}{}
-		if _, exists := q.deadLetterIDs[event.EventID]; !exists {
-			toAppend = append(toAppend, record)
-		}
 	}
 	if len(moved) == 0 {
 		return nil, nil
 	}
-	if len(toAppend) > 0 {
-		err := q.appendDeadLettersLocked(toAppend)
-		q.deadLetterWriteFailed = err != nil
-		if err != nil {
-			return nil, err
-		}
-		for _, record := range toAppend {
-			q.deadLetterIDs[record.Event.EventID] = struct{}{}
-		}
+	err := q.appendDeadLettersLocked(moved)
+	q.deadLetterWriteFailed = err != nil
+	if err != nil {
+		return nil, err
 	}
 	kept := make([]protocol.Event, 0, len(q.events)-len(moved))
 	for _, event := range q.events {
@@ -266,7 +290,7 @@ func (q *Queue) persistEventsLocked(events []protocol.Event) error {
 		return err
 	}
 	q.events = events
-	q.updateWatermarkLocked(len(data))
+	q.updateWatermarkLocked(int64(len(data)))
 	return nil
 }
 
@@ -278,8 +302,8 @@ func (q *Queue) hasHighMarker() bool {
 	return err == nil && info.Mode().IsRegular() && info.Size() == 0
 }
 
-func (q *Queue) updateWatermarkLocked(size int) {
-	q.pendingBytes = int64(size)
+func (q *Queue) updateWatermarkLocked(size int64) {
+	q.pendingBytes = size
 	if len(q.events) == 0 {
 		q.pendingBytes = 0
 	}
@@ -324,84 +348,138 @@ func (q *Queue) writeLocked(target string, data []byte) error {
 	return os.Rename(tmp, target)
 }
 
-func (q *Queue) appendDeadLettersLocked(records []DeadLetterRecord) error {
+func (q *Queue) appendDeadLettersLocked(records []DeadLetterRecord) (err error) {
 	if err := os.MkdirAll(filepath.Dir(q.deadLetterPath), 0700); err != nil {
 		return err
 	}
-	needsSeparator := false
-	if existing, err := os.Open(q.deadLetterPath); err == nil {
-		if info, statErr := existing.Stat(); statErr != nil {
-			_ = existing.Close()
-			return statErr
-		} else if info.Size() > 0 {
-			last := []byte{0}
-			if _, readErr := existing.ReadAt(last, info.Size()-1); readErr != nil {
-				_ = existing.Close()
-				return readErr
-			}
-			needsSeparator = last[0] != '\n'
-		}
-		if err := existing.Close(); err != nil {
-			return err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	file, err := os.OpenFile(q.deadLetterPath, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0600)
+	if err != nil {
 		return err
 	}
-
-	var payload bytes.Buffer
-	if needsSeparator {
-		payload.WriteByte('\n')
-	}
-	encoder := json.NewEncoder(&payload)
-	for _, record := range records {
-		if err := encoder.Encode(record); err != nil {
-			return err
+	defer func() {
+		err = errors.Join(err, file.Close())
+		if err != nil {
+			// Even a failed write or sync may have left complete records.
+			q.deadLetterInfo = nil
 		}
-	}
-	file, err := os.OpenFile(q.deadLetterPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-	if err != nil {
+	}()
+	if err := q.indexDeadLetters(file); err != nil {
 		return err
 	}
 	if err := file.Chmod(0600); err != nil {
-		_ = file.Close()
 		return err
 	}
+	size := q.deadLetterInfo.Size()
+	var payload bytes.Buffer
+	for _, record := range records {
+		data, err := json.Marshal(record)
+		if err != nil {
+			return err
+		}
+		id := record.Event.EventID
+		if offsets := q.deadLetters[id]; len(offsets) > 0 {
+			found, err := matchesDeadLetter(file, size, offsets, data)
+			if err != nil {
+				return err
+			}
+			if found {
+				continue
+			}
+		}
+		if size > 0 && payload.Len() == 0 {
+			var last [1]byte
+			if _, err := file.ReadAt(last[:], size-1); err != nil {
+				return err
+			}
+			if last[0] != '\n' {
+				payload.WriteByte('\n')
+			}
+		}
+		q.deadLetters[id] = append(q.deadLetters[id], size+int64(payload.Len()))
+		payload.Write(data)
+		payload.WriteByte('\n')
+	}
+	expectedSize := size + int64(payload.Len())
 	if _, err := io.Copy(file, &payload); err != nil {
-		_ = file.Close()
 		return err
 	}
+	// A retry may have found complete lines left by an unconfirmed sync.
+	// Confirm durability even when there is nothing new to append.
 	if err := file.Sync(); err != nil {
-		_ = file.Close()
 		return err
 	}
-	return file.Close()
-}
-
-func (q *Queue) loadDeadLetterIDs() error {
-	file, err := os.Open(q.deadLetterPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	current, err := os.Stat(q.deadLetterPath)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-	// Oversized events have no fixed JSONL line limit. Decode only the ID
-	// so reopening the queue doesn't also materialize the full payload.
-	reader := bufio.NewReader(file)
+	if !os.SameFile(q.deadLetterInfo, current) || current.Size() != expectedSize {
+		return errors.New("dead-letter file changed during append")
+	}
+	q.deadLetterInfo = current
+	return nil
+}
+
+// Compare the JSON event values, excluding the rejection reason and time.
+// A restart can turn nested structs into maps and reorder their keys. Retain
+// exact numbers and all fields, including ones unknown to this Agent.
+func matchesDeadLetter(file io.ReaderAt, size int64, offsets []int64, data []byte) (bool, error) {
+	readEvent := func(r io.Reader) (map[string]any, error) {
+		var record struct {
+			Event map[string]any `json:"event"`
+		}
+		decoder := json.NewDecoder(r)
+		decoder.UseNumber()
+		err := decoder.Decode(&record)
+		return record.Event, err
+	}
+	want, err := readEvent(bytes.NewReader(data))
+	if err != nil {
+		return false, err
+	}
+	for _, offset := range offsets {
+		got, err := readEvent(io.NewSectionReader(file, offset, size-offset))
+		if err != nil {
+			return false, err
+		}
+		if reflect.DeepEqual(got, want) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// Reuse offsets only while the same archive is intact. Scan just IDs at
+// startup, then read complete records only when their IDs actually recur.
+func (q *Queue) indexDeadLetters(file *os.File) error {
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("invalid dead-letter path %s", q.deadLetterPath)
+	}
+	if old := q.deadLetterInfo; old != nil && os.SameFile(old, info) &&
+		old.Size() == info.Size() && old.ModTime().Equal(info.ModTime()) {
+		return nil
+	}
+	index := make(map[string][]int64)
+	reader := bufio.NewReader(io.NewSectionReader(file, 0, info.Size()))
+	var offset int64
 	for {
+		// Oversized events have no fixed JSONL line limit. Ignore torn lines.
 		line, err := reader.ReadBytes('\n')
 		var record struct {
 			Event struct {
 				EventID string `json:"event_id"`
 			} `json:"event"`
 		}
-		// A power loss can leave one partial JSONL line. Keep the pending event
-		// retryable and ignore only that malformed dead-letter fragment.
 		if json.Unmarshal(line, &record) == nil && record.Event.EventID != "" {
-			q.deadLetterIDs[record.Event.EventID] = struct{}{}
+			id := record.Event.EventID
+			index[id] = append(index[id], offset)
 		}
+		offset += int64(len(line))
 		if errors.Is(err, io.EOF) {
+			q.deadLetters, q.deadLetterInfo = index, info
 			return nil
 		}
 		if err != nil {

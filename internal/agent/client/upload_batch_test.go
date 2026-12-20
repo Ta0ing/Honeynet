@@ -102,6 +102,66 @@ func TestFlushSplitsByEncodedAndCompressedBytes(t *testing.T) {
 	}
 }
 
+func TestFlushSplitsBeforeRepeatedID(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, q := uploaderTestClient(t, "https://agent.example",
+			uploadEvent("a", "first"), uploadEvent("b", ""), uploadEvent("a", "second"), uploadEvent("c", ""))
+		var batches [][]string
+		c.http = &http.Client{Transport: uploadTransport(func(ids []string) (*http.Response, error) {
+			batches = append(batches, ids)
+			if len(batches) == 2 {
+				// Lose the response after the first batch was committed.
+				return nil, io.ErrUnexpectedEOF
+			}
+			return acknowledgeUpload(ids)
+		})}
+		if err := c.flush(t.Context()); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("first flush: err=%v batches=%v", err, batches)
+		}
+		c.queue = reopenUploadQueue(t, q)
+		left := c.queue.Batch(0)
+		if len(left) != 2 || left[0].EventID != "a" || left[0].Payload["data"] != "second" || left[1].EventID != "c" {
+			t.Fatalf("unexpected pending events after lost receipt: %+v", left)
+		}
+		if err := c.flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		want := [][]string{{"a", "b"}, {"a", "c"}, {"a", "c"}}
+		if !reflect.DeepEqual(batches, want) || reopenUploadQueue(t, c.queue).Len() != 0 {
+			t.Fatalf("batches=%v pending=%d", batches, c.queue.Len())
+		}
+	})
+}
+
+func TestFlushIsolatesRepeatedIDWithoutBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, q := uploaderTestClient(t, "https://agent.example",
+			uploadEvent("shared", "first"), uploadEvent("shared", "second"), uploadEvent("tail", ""))
+		var batches [][]string
+		c.http = &http.Client{Transport: uploadTransport(func(ids []string) (*http.Response, error) {
+			batches = append(batches, ids)
+			if len(batches) == 1 {
+				return uploadReply(http.StatusOK, `{"data":{"reject":[{"event_id":"shared","fatal":true}]}}`)
+			}
+			return acknowledgeUpload(ids)
+		})}
+		if err := c.flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(batches, [][]string{{"shared"}, {"shared", "tail"}}) || reopenUploadQueue(t, q).Len() != 0 {
+			t.Fatalf("batches=%v pending=%d", batches, q.Len())
+		}
+		data, err := os.ReadFile(q.DeadLetterPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var record queue.DeadLetterRecord
+		if err := json.Unmarshal(data, &record); err != nil || record.Event.Payload["data"] != "first" {
+			t.Fatalf("expected only the first copy in the dead-letter file: %v", err)
+		}
+	})
+}
+
 func TestFlushIsolatesOnlyOversizeSingletons(t *testing.T) {
 	exact := uploadEvent("exact", "")
 	frame, _ := json.Marshal([]protocol.Event{exact})

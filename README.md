@@ -88,6 +88,8 @@ Honeynet 是一套蜜网与欺骗防御平台。你可以在 Linux 或 Windows �
 
 ## 开发与测试
 
+想先看事件如何从节点送达、故障后如何恢复，可从[隔离演示与排障](docs/isolated-demo.md)开始。演示使用临时目录和本机回环服务，无需部署节点。提交改动前可按[贡献指南](CONTRIBUTING.md)选择回归测试并核对公开内容。
+
 从源码仓库根目录执行。构建使用 Go 1.26.12、Node.js 22.19.0 或更高版本、npm、Python 3 和 GNU Make。Go 测试使用 SQLite，需启用 CGO 并安装 C 编译器。
 
 ```bash

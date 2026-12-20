@@ -42,6 +42,18 @@ func TestQueuePersistsUntilAck(t *testing.T) {
 	}
 }
 
+func TestOpenRejectsTrailingPendingData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.json")
+	for _, data := range []string{`[] [{"event_id":"trailing"}]`, `[] !`} {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(path); err == nil {
+			t.Fatalf("accepted pending data %q", data)
+		}
+	}
+}
+
 func TestQueueFullPreservesOldestUnacknowledgedEvents(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "events.json")
 	q, err := Open(path)
@@ -103,19 +115,44 @@ func TestCheckReadyVerifiesPersistenceWithoutChangingEvidence(t *testing.T) {
 
 func TestQueueReopensLargeDeadLettersAroundTornLine(t *testing.T) {
 	dir := t.TempDir()
-	large := `{"event":{"event_id":"large","raw_packet":"` + strings.Repeat("X", 5<<20) + `"}}`
-	data := large + "\n" + `{"event":{"event_id":"torn"` + "\n" + `{"event":{"event_id":"last"}}`
-	if err := os.WriteFile(filepath.Join(dir, "dead-letter-events.jsonl"), []byte(data), 0600); err != nil {
-		t.Fatal(err)
+	events := []protocol.Event{
+		{EventID: "large", RawPacket: strings.Repeat("X", 5<<20)},
+		{EventID: "torn"},
+		{EventID: "last"},
 	}
-	q, err := Open(filepath.Join(dir, "events.json"))
+	path := filepath.Join(dir, "events.json")
+	pending, err := json.Marshal(events)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"large", "last"} {
-		if _, ok := q.deadLetterIDs[id]; !ok || len(q.deadLetterIDs) != 2 {
-			t.Fatalf("loaded dead-letter IDs: %v", q.deadLetterIDs)
+	if err := os.WriteFile(path, pending, 0600); err != nil {
+		t.Fatal(err)
+	}
+	line := func(event protocol.Event) string {
+		t.Helper()
+		data, err := json.Marshal(DeadLetterRecord{Event: event})
+		if err != nil {
+			t.Fatal(err)
 		}
+		return string(data)
+	}
+	data := line(events[0]) + "\n" + `{"event":{"event_id":"torn"` + "\n" + line(events[2])
+	if err := os.WriteFile(filepath.Join(dir, "dead-letter-events.jsonl"), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	q := openStatsQueue(t, path)
+	_, err = q.MoveToDeadLetter([]DeadLetterRequest{{EventID: "large"}, {EventID: "torn"}, {EventID: "last"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(q.DeadLetterPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var added DeadLetterRecord
+	tail, ok := bytes.CutPrefix(after, []byte(data+"\n"))
+	if !ok || json.Unmarshal(tail, &added) != nil || added.Event.EventID != "torn" || q.Len() != 0 {
+		t.Fatal("expected to preserve the existing file and append only the torn event")
 	}
 }
 
@@ -210,7 +247,9 @@ func TestMoveToDeadLetterDoesNotDuplicateRecordAfterInterruptedRemoval(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	event := protocol.Event{EventID: "event-recovery", EventType: "web.request", Payload: map[string]any{"path": "/"}}
+	// Invalid packet bytes become the Unicode replacement character on disk.
+	// After decoding, Go emits that character literally instead of as an escape.
+	event := protocol.Event{EventID: "event-recovery", EventType: "web.request", RawPacket: "body\xff", Payload: map[string]any{"path": "/"}}
 	if err := q.Add(event); err != nil {
 		t.Fatal(err)
 	}
@@ -249,5 +288,129 @@ func TestMoveToDeadLetterDoesNotDuplicateRecordAfterInterruptedRemoval(t *testin
 	}
 	if lines != 1 || reopened.Len() != 0 {
 		t.Fatalf("dead-letter lines=%d pending=%d", lines, reopened.Len())
+	}
+}
+
+func TestDeadLetterPreservesDistinctEventsWithSameID(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		name := "in process"
+		if restart {
+			name = "after restart"
+		}
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "events.json")
+			q := openStatsQueue(t, path)
+			// These two sequence numbers would be identical if rounded to float64.
+			first := protocol.Event{EventID: "shared", Payload: map[string]any{"seq": int64(1 << 53)}}
+			second := protocol.Event{EventID: "shared", Payload: map[string]any{"seq": int64(1<<53 + 1)}}
+			for _, event := range []protocol.Event{first, second, first} {
+				if err := q.Add(event); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Interrupt the pending rewrite after the first record is on disk.
+			if err := os.Mkdir(path+".tmp", 0700); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := q.MoveToDeadLetter([]DeadLetterRequest{{EventID: "shared", Reason: "initial"}}); err == nil {
+				t.Fatal("expected pending rewrite to fail")
+			}
+			checkStats(t, q, Stats{Pending: 3, WriteFailed: true})
+			if err := os.Remove(path + ".tmp"); err != nil {
+				t.Fatal(err)
+			}
+			for remaining := 2; remaining >= 0; remaining-- {
+				if restart {
+					q = openStatsQueue(t, path)
+				}
+				moved, err := q.MoveToDeadLetter([]DeadLetterRequest{{EventID: "shared", Reason: "retry"}})
+				if err != nil || len(moved) != 1 {
+					t.Fatalf("moved=%d err=%v", len(moved), err)
+				}
+				checkStats(t, q, Stats{Pending: remaining})
+			}
+			data, err := os.ReadFile(q.DeadLetterPath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines := bytes.Split(bytes.TrimSpace(data), []byte{'\n'})
+			if len(lines) != 2 {
+				t.Fatalf("got %d archived records, want one per distinct event", len(lines))
+			}
+			for i, event := range []protocol.Event{first, second} {
+				var record struct {
+					Event json.RawMessage `json:"event"`
+				}
+				if err := json.Unmarshal(lines[i], &record); err != nil {
+					t.Fatal(err)
+				}
+				want, err := json.Marshal(event)
+				if err != nil || !bytes.Equal(record.Event, want) {
+					t.Fatalf("archived event %d changed: %s, err=%v", i, record.Event, err)
+				}
+			}
+		})
+	}
+}
+
+func TestDeadLetterRetryVerifiesArchivedEvent(t *testing.T) {
+	for _, scenario := range []string{"restart", "truncated", "replaced", "uncertain write"} {
+		t.Run(scenario, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "events.json")
+			q := openStatsQueue(t, path)
+			// Struct field order changes when a restart decodes this as a map.
+			event := protocol.Event{EventID: "retry", Payload: map[string]any{
+				"nested": struct{ Z, A int }{1, 2},
+			}}
+			if err := q.Add(event); err != nil {
+				t.Fatal(err)
+			}
+			request := []DeadLetterRequest{{EventID: event.EventID, Reason: "initial"}}
+			if err := os.Mkdir(path+".tmp", 0700); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := q.MoveToDeadLetter(request); err == nil {
+				t.Fatal("expected pending rewrite to fail")
+			}
+			if err := os.Remove(path + ".tmp"); err != nil {
+				t.Fatal(err)
+			}
+			archive := q.DeadLetterPath()
+			switch scenario {
+			case "restart":
+				q = openStatsQueue(t, path)
+			case "truncated":
+				if err := os.Truncate(archive, 0); err != nil {
+					t.Fatal(err)
+				}
+			case "replaced":
+				if err := os.Rename(archive, archive+".old"); err != nil {
+					t.Fatal(err)
+				}
+			case "uncertain write":
+				// Simulate a failed append that left a complete record on disk
+				// without updating the in-memory index.
+				if err := os.Rename(archive, archive+".tmp"); err != nil {
+					t.Fatal(err)
+				}
+				q = openStatsQueue(t, path)
+				if err := os.Rename(archive+".tmp", archive); err != nil {
+					t.Fatal(err)
+				}
+			}
+			request[0].Reason = "retry"
+			if _, err := q.MoveToDeadLetter(request); err != nil {
+				t.Fatal(err)
+			}
+			checkStats(t, openStatsQueue(t, path), Stats{})
+			data, err := os.ReadFile(archive)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var record DeadLetterRecord
+			if err := json.Unmarshal(data, &record); err != nil || record.Event.EventID != event.EventID {
+				t.Fatalf("expected a single complete record after retry: %v", err)
+			}
+		})
 	}
 }
