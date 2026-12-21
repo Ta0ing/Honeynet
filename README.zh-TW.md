@@ -4,7 +4,7 @@
 
 **Honeynet** 是面向 Linux、macOS (Darwin)、Windows 與容器環境的主動欺騙防禦與蜜網維運平台——透過多網路域隔離、L7/L3/L2 主動流量牽引與回執驅動的控制閉環，將分散的靜態誘捕升級為可證明、可回滾、零偽造歸因的企業級欺騙防線。
 
-[發行版下載 (v0.28.2)](https://github.com/Ta0ing/Honeynet/releases/tag/v0.28.2) · [架構本質](#架構本質與三維平面) · [全景導覽 (21 圖)](#全景主控台導覽) · [安全不變量](#核心工程與安全不變量) · [全平台矩陣](#元件與全平台支援矩陣) · [Linux 試用](#linux-單機試用) · [操作手冊](docs/guide.md) · [更新紀錄](CHANGELOG.md)
+[發行版下載 (v0.29.0)](https://github.com/Ta0ing/Honeynet/releases/tag/v0.29.0) · [架構本質](#架構本質與三維平面) · [全景導覽 (21 圖)](#全景主控台導覽) · [安全不變量](#核心工程與安全不變量) · [全平台矩陣](#元件與全平台支援矩陣) · [Linux 試用](#linux-單機試用) · [操作手冊](docs/guide.md) · [更新紀錄](CHANGELOG.md)
 
 > **合規與安全邊界**：僅限在自有或取得明確書面授權的網路中使用，並遵守 [PolyForm 非商業授權條款 1.0.0](LICENSE)。正式部署須嚴格隔離管理平面與誘捕平面；攻擊事件預設保留原始封包且不啟用顯示遮蔽，上線前請先檢視[存取權限與敏感資料遮蔽設定](docs/guide.md#规则与敏感数据)。
 
@@ -116,9 +116,9 @@ Honeynet 將正式環境的安全邊界編碼為不可繞過的執行期不變�
 | **`honeynet-agent`**<br>（100% Pure-Go `CGO_ENABLED=0`） | 無需本機資料庫或 Docker。承載 103 項蜜罐服務、[蜜餌監控](docs/guide.md#蜜饵与被动感知)、AF_PACKET 掃描感知、WAF 雙門禁驗簽、Netlink / RFC 5227 空閒 IP 終結與斷點續傳事件佇列；Linux / macOS 搭配 `honeynet-agent-guard` 守護回滾與路由自癒。 | **Linux**：`amd64`、`arm64`、`386`、`arm` (ARMv7)、`loong64`（`systemd`）<br>**macOS (Darwin)**：`amd64`、`arm64`（`launchd`）<br>**Windows**：`amd64`、`arm64`、`386`（Windows Service）<br>**Docker**：不可變容器（[`deploy/docker/Dockerfile.agent`](deploy/docker/Dockerfile.agent)） |
 | **`honeynet-agent relay`**<br>（零金鑰 mTLS 透傳中繼） | 由同一 `honeynet-agent` 執行檔直接提供。以無狀態 L4 TCP 或 HTTP `CONNECT` 透傳 TLS 1.3 mTLS 位元組流，**不持有任何私鑰或憑證、不卸載 TLS**，安全打通隔離 DMZ / VLAN / OT 網段至 Server `:8443` 閘道。 | 與 `honeynet-agent` 相同（涵蓋全部 **10 種原生 OS/架構**及 Docker 容器） |
 
-> **`master` 原始碼版本與預編譯發行版說明**：
-> - **`master` 主線（`v0.29.0`）**：包含完整的 10 平台 Pure-Go Agent 矩陣（含 macOS Darwin、Windows `arm64`、Docker 容器與 `honeynet-agent relay`）、多網路域管理、WAF 流量牽引與網路設備空閒 IP 遷移。可依下方[開發與驗證](#開發與驗證)透過 `make release-server VERSION=0.29.0 ...` 與 `make release-agents VERSION=0.29.0` 從原始碼一鍵建置全套發行包。
-> - **預編譯二進位發行頁（目前最新為 [`v0.28.2`](https://github.com/Ta0ing/Honeynet/releases)）**：[`v0.28.2` 發行頁](https://github.com/Ta0ing/Honeynet/releases/tag/v0.28.2)提供已簽署校驗的 Linux（`amd64`、`arm64`）與 Windows（`amd64`、`386`）安裝包及 `.sha256` 摘要檔。下載預編譯執行檔時請以 GitHub Releases 頁面實際發布的版本號為準，避免拼接尚未發布的標籤連結。
+> **預編譯發行版與原始碼建置說明（[`v0.29.0`](https://github.com/Ta0ing/Honeynet/releases/tag/v0.29.0)）**：
+> - **官方預編譯發行包（GitHub Releases [`v0.29.0`](https://github.com/Ta0ing/Honeynet/releases/tag/v0.29.0)）**：已於 GitHub Releases 正式發布全部 **4 個 Server 完整套件**（Linux `amd64`/`arm64` `.tar.gz`、Windows `amd64`/`386` `.zip`）與全部 **10 個獨立 Pure-Go Agent 套件**（Linux `386`/`amd64`/`arm`/`arm64`/`loong64`、macOS Darwin `amd64`/`arm64`、Windows `386`/`amd64`/`arm64`），隨附同名 `.sha256` 摘要檔與彙總 `SHA256SUMS`。
+> - **從原始碼建置**：亦可依下方[開發與驗證](#開發與驗證)透過 `make release-server VERSION=0.29.0 ...` 與 `make release-agents VERSION=0.29.0` 一鍵建置全套發行包；不可變容器節點可直接建置 [`deploy/docker/Dockerfile.agent`](deploy/docker/Dockerfile.agent)。
 
 ---
 
@@ -132,7 +132,7 @@ Honeynet 將正式環境的安全邊界編碼為不可繞過的執行期不變�
 
 - 確認主機具備 `systemd`、`sudo`、`bash`、`tar`、`sha256sum`、`curl` 與 `python3`（建議 3.11+，且 `curl` 與 Python 皆支援 TLS 1.3）。
 - 在 MySQL 8 中[建立專用的空白資料庫](docs/guide.md#准备数据库)，授予應用程式帳號建立資料表與結構遷移權限。
-- 從 [`v0.28.2` 發行頁](https://github.com/Ta0ing/Honeynet/releases/tag/v0.28.2)下載完整安裝包 `honeynet-server-0.28.2-linux-amd64.tar.gz` 及同名 `.sha256` 校驗檔至同一空目錄（或使用 `master` 原始碼建置的 `0.29.0` 安裝包並替換下方版本號；勿使用 GitHub 自動產生的原始碼壓縮檔）。
+- 從 [`v0.29.0` 發行頁](https://github.com/Ta0ing/Honeynet/releases/tag/v0.29.0)下載完整安裝包 `honeynet-server-0.29.0-linux-amd64.tar.gz` 及同名 `.sha256` 校驗檔至同一空目錄（亦可使用原始碼建置的同版本安裝包；勿使用 GitHub 自動產生的原始碼壓縮檔）。
 
 以下範例略過 ClickHouse（無需 Docker），並將主控台、節點閘道及 5 個初始蜜罐全部限制在 `127.0.0.1` 迴路位址。跨主機分散式部署前請先閱讀[規劃網路](docs/guide.md#规划网络)。
 
@@ -141,7 +141,7 @@ Honeynet 將正式環境的安全邊界編碼為不可繞過的執行期不變�
 ```bash
 (
   set -eu
-  archive=honeynet-server-0.28.2-linux-amd64.tar.gz
+  archive=honeynet-server-0.29.0-linux-amd64.tar.gz
   sha256sum --check "$archive.sha256"
   tar -xzf "$archive"
   cd "${archive%.tar.gz}"
@@ -154,7 +154,7 @@ Honeynet 將正式環境的安全邊界編碼為不可繞過的執行期不變�
       --console-tls --listen 127.0.0.1:8080 --public-url https://127.0.0.1:8080 \
       --agent-listen 127.0.0.1:8443 --agent-public-url https://127.0.0.1:8443
   '
-  sudo python3 scripts/check-first-boot.py --version 0.28.2 --console-port 8080
+  sudo python3 scripts/check-first-boot.py --version 0.29.0 --console-port 8080
 )
 ```
 
@@ -182,7 +182,7 @@ honeynet-agent --config /etc/honeynet/agent.json \
 
 ### Windows 安裝
 
-在支援 TLS 1.3 的全新 Windows 主機上準備 MySQL 8，以系統管理員身分啟動 PowerShell。下載 `honeynet-server-0.28.2-windows-amd64.zip`（或原始碼建置套件）與對應的 `.zip.sha256`，先使用 `Get-FileHash -Algorithm SHA256` 驗證摘要無誤後再解壓縮。參照 [Windows 安裝手冊](docs/guide.md#windows-安装)將範例版本號替換為目前套件版本，單機試用保留迴路位址、`-ConsoleTLS` 與 `-LocalBuiltin` 參數執行 `.\scripts\install-server.ps1`。
+在支援 TLS 1.3 的全新 Windows 主機上準備 MySQL 8，以系統管理員身分啟動 PowerShell。下載 `honeynet-server-0.29.0-windows-amd64.zip`（或原始碼建置套件）與對應的 `.zip.sha256`，先使用 `Get-FileHash -Algorithm SHA256` 驗證摘要無誤後再解壓縮。參照 [Windows 安裝手冊](docs/guide.md#windows-安装)核對安裝參數，單機試用保留迴路位址、`-ConsoleTLS` 與 `-LocalBuiltin` 參數執行 `.\scripts\install-server.ps1`。
 
 ### 升級與復原
 
