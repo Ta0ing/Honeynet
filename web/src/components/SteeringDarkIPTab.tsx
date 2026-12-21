@@ -9,8 +9,9 @@ import { api, errorCode, errorMessage } from '../api';
 import { DEFAULT_DOMAIN_ID, domainLabel, type NetworkDomain } from '../domains';
 import { copyText } from '../presentation';
 import { useAuth } from '../store';
+import SteeringBgpPanel from './SteeringBgpPanel';
 
-type SubView = 'leases' | 'devices';
+type SubView = 'leases' | 'devices' | 'bgp';
 
 const vendorLabels: Record<string, string> = {
   huawei_vrp: '华为 VRP',
@@ -80,6 +81,7 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
   const [editingDevice, setEditingDevice] = useState<any>(null);
 
   const [leaseForm] = Form.useForm();
+  const catchAllEnabled = Form.useWatch('catch_all_ports', leaseForm) === true;
   const [deviceForm] = Form.useForm();
   const connectorMode = Form.useWatch('connector_mode', deviceForm);
 
@@ -148,6 +150,8 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
         mode: v.mode,
         interface_name: v.interface_name?.trim() || 'eth0',
         ttl_seconds: Number(v.ttl_seconds || 0),
+        catch_all_ports: v.catch_all_ports === true,
+        catch_all_banner: v.catch_all_ports ? (v.catch_all_banner?.trim() || '') : undefined,
       });
     },
     onSuccess: () => {
@@ -297,6 +301,7 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
     { title: '承接节点 / 模式', render: (_: unknown, r: any) => <div className="entity-cell">
       <Typography.Text bold>{r.target_node_name || r.target_node_id}</Typography.Text>
       <Typography.Text type="secondary">{modeLabels[r.mode] || r.mode}{r.interface_name ? ` · ${r.interface_name}` : ''}{r.next_hop_ip ? ` · 下一跳 ${r.next_hop_ip}` : ''}</Typography.Text>
+      {r.catch_all_ports && <Tag size="small" color="purple">全端口兜底</Tag>}
     </div> },
     { title: '节点回执', width: 145, render: (_: unknown, r: any) => {
       const [label, color] = nodeSyncMeta[r.node_sync_status] || ['待同步', 'gray'];
@@ -350,40 +355,51 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
     }] : []),
   ];
 
-  return <>
-    <div className="steering-toolbar">
-      <div className="steering-seg" role="group" aria-label="空闲 IP 迁移视图">
-        <button type="button" aria-pressed={view === 'leases'} onClick={() => setView('leases')}>迁移租约（{leaseItems.length}）</button>
-        <button type="button" aria-pressed={view === 'devices'} onClick={() => setView('devices')}>网络设备（{deviceItems.length}）</button>
-      </div>
-      <Space wrap>
-        {view === 'leases' && <>
-          <Select size="small" style={{ width: 135 }} value={statusFilter} onChange={setStatusFilter} options={[
-            { label: '全部状态', value: '' },
-            { label: '已迁移激活', value: 'active' },
-            { label: '待确认下发', value: 'candidate' },
-            { label: '冲突已让位', value: 'conflict_yielded' },
-            { label: '已撤销', value: 'revoked' },
-          ]} />
-          {canOperate && <Button size="small" type="primary" icon={<IconSearch />} onClick={() => {
-            setPreviewDomain(domainFilter || DEFAULT_DOMAIN_ID);
-            setPreviewResult(null);
-            setSelectedIPs([]);
-            setPreviewOpen(true);
-          }}>候选空闲 IP 预览</Button>}
-        </>}
-        {view === 'devices' && isAdmin && <Button size="small" type="primary" icon={<IconPlus />} onClick={() => openDeviceModal()}>添加网络设备</Button>}
-      </Space>
-    </div>
+  const viewSelector = <div className="steering-seg" role="group" aria-label="空闲 IP 迁移视图">
+    <button type="button" aria-pressed={view === 'leases'} onClick={() => setView('leases')}>迁移租约（{leaseItems.length}）</button>
+    <button type="button" aria-pressed={view === 'devices'} onClick={() => setView('devices')}>网络设备（{deviceItems.length}）</button>
+    <button type="button" aria-pressed={view === 'bgp'} onClick={() => setView('bgp')}>BGP 动态宣告</button>
+  </div>;
 
-    <div className="table-panel">
-      {view === 'leases' && (leases.isError
-        ? <Alert type="warning" content="空闲 IP 迁移租约暂不可用。" style={{ margin: 12 }} />
-        : <Table rowKey="id" loading={leases.isLoading} data={leaseItems} columns={leaseColumns} pagination={{ pageSize: 15 }} noDataElement={<Empty description="暂无空闲 IP 迁移租约" />} scroll={{ x: 960 }} />)}
-      {view === 'devices' && (devices.isError
-        ? <Alert type="warning" content="网络设备配置暂不可用。" style={{ margin: 12 }} />
-        : <Table rowKey="id" loading={devices.isLoading} data={deviceItems} columns={deviceColumns} pagination={false} noDataElement={<Empty description="暂无网络设备模板，不影响直接生成多厂商 PBR/黑洞路由命令" />} scroll={{ x: 860 }} />)}
-    </div>
+  return <>
+    {view === 'bgp' ? <SteeringBgpPanel
+      domainFilter={domainFilter}
+      hasMultiDomain={hasMultiDomain}
+      domainMap={domainMap}
+      domainOptions={domainOptions}
+      viewSelector={viewSelector}
+    /> : <>
+      <div className="steering-toolbar">
+        {viewSelector}
+        <Space wrap>
+          {view === 'leases' && <>
+            <Select size="small" style={{ width: 135 }} value={statusFilter} onChange={setStatusFilter} options={[
+              { label: '全部状态', value: '' },
+              { label: '已迁移激活', value: 'active' },
+              { label: '待确认下发', value: 'candidate' },
+              { label: '冲突已让位', value: 'conflict_yielded' },
+              { label: '已撤销', value: 'revoked' },
+            ]} />
+            {canOperate && <Button size="small" type="primary" icon={<IconSearch />} onClick={() => {
+              setPreviewDomain(domainFilter || DEFAULT_DOMAIN_ID);
+              setPreviewResult(null);
+              setSelectedIPs([]);
+              setPreviewOpen(true);
+            }}>候选空闲 IP 预览</Button>}
+          </>}
+          {view === 'devices' && isAdmin && <Button size="small" type="primary" icon={<IconPlus />} onClick={() => openDeviceModal()}>添加网络设备</Button>}
+        </Space>
+      </div>
+
+      <div className="table-panel">
+        {view === 'leases' && (leases.isError
+          ? <Alert type="warning" content="空闲 IP 迁移租约暂不可用。" style={{ margin: 12 }} />
+          : <Table rowKey="id" loading={leases.isLoading} data={leaseItems} columns={leaseColumns} pagination={{ pageSize: 15 }} noDataElement={<Empty description="暂无空闲 IP 迁移租约" />} scroll={{ x: 960 }} />)}
+        {view === 'devices' && (devices.isError
+          ? <Alert type="warning" content="网络设备配置暂不可用。" style={{ margin: 12 }} />
+          : <Table rowKey="id" loading={devices.isLoading} data={deviceItems} columns={deviceColumns} pagination={false} noDataElement={<Empty description="暂无网络设备模板，不影响直接生成多厂商 PBR/黑洞路由命令" />} scroll={{ x: 860 }} />)}
+      </div>
+    </>}
 
     <Drawer title="零扫描候选空闲 IP 预览与迁移" width={620} visible={previewOpen} footer={null} onCancel={() => setPreviewOpen(false)} unmountOnExit>
       <Alert type="info" style={{ marginBottom: 14 }} content="系统仅基于网络域受保护地址、已导入活跃资产台账、节点网卡和现有租约做离线差集计算，绝不主动扫描网段。" />
@@ -421,6 +437,13 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
             <Form.Item label="绑定网卡名" field="interface_name" initialValue="eth0"><Input /></Form.Item>
           </div>
           <Form.Item label="租约期限（秒，0 为长期保持）" field="ttl_seconds" initialValue={0}><InputNumber min={0} max={2592000} style={{ width: '100%' }} /></Form.Item>
+          <Form.Item label="全端口兜底握手 (catch_all_ports)" field="catch_all_ports" initialValue={false} triggerPropName="checked"
+            extra="对未配置蜜罐的 TCP 端口完成握手并采集首包探针，消除 RST 暴露特征（需 Linux 节点上报 darkip.catchall 能力）">
+            <Switch />
+          </Form.Item>
+          {catchAllEnabled && <Form.Item label="兜底握手横幅 (catch_all_banner，可选)" field="catch_all_banner">
+            <Input maxLength={256} placeholder="例如：220 ESMTP Service Ready" />
+          </Form.Item>}
           <Button type="primary" long loading={createLeases.isPending} onClick={() => createLeases.mutate()}>
             下发 {selectedIPs.length} 个空闲 IP 至承接节点
           </Button>

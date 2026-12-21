@@ -226,3 +226,49 @@ export function ProvenanceTag({ row, showDirect = false, showDomain = false }: {
     {showDomain && domainName && <Tag size="small">{domainName}</Tag>}
   </Space>;
 }
+
+export type CanaryAttributionInfo = {
+  breadcrumb_id?: string;
+  token_kind?: string;
+  matched_field?: string;
+  decoy_id?: string;
+  decoy_name?: string;
+  source_node_id?: string;
+  source_node_name?: string;
+  source_ip?: string;
+  domain_id?: string;
+  deployed_path?: string;
+  decoy_last_hit_at?: string;
+};
+
+export type CapturedArtifactInfo = {
+  kind?: string;
+  name?: string;
+  sha256?: string;
+  size?: number;
+  preview?: string;
+  urls?: string[];
+  content_type?: string;
+};
+
+export function canaryAttributionOf(row: any): CanaryAttributionInfo | undefined {
+  if (row?.canary_attribution && typeof row.canary_attribution === 'object') return row.canary_attribution;
+  const payload = payloadOf(row);
+  return payload?.canary_attribution && typeof payload.canary_attribution === 'object' ? payload.canary_attribution : undefined;
+}
+
+export function hasCanaryPivot(row: any) {
+  if (canaryAttributionOf(row)) return true;
+  return Array.isArray(row?.tags) && row.tags.some((t: unknown) => String(t).toLowerCase() === 'canary-pivot');
+}
+
+export function CanaryPivotTag({ row }: { row: any }) {
+  if (!hasCanaryPivot(row)) return null;
+  return <Tag size="small" className="canary-pivot-tag">染色蜜饵命中</Tag>;
+}
+
+export function artifactsOf(row: any): CapturedArtifactInfo[] {
+  if (Array.isArray(row?.artifacts)) return row.artifacts.filter((a: any) => a && typeof a === 'object');
+  const payload = payloadOf(row);
+  return Array.isArray(payload?.artifacts) ? payload.artifacts.filter((a: any) => a && typeof a === 'object') : [];
+}

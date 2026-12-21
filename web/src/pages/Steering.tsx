@@ -16,6 +16,7 @@ type SteeringSummary = {
   network_domains: number;
   traction: { enabled_connectors: number; kill_switch_connectors: number; enabled_policies: number; active_leases: number };
   dark_ip: { enabled_devices: number; candidate_leases: number; active_leases: number; conflict_yielded_leases: number };
+  bgp?: { total_peers: number; established_peers: number; error_peers: number; announced_prefixes: number };
   deliveries: { pending: number; failed: number };
   observed_at?: string;
 };
@@ -131,7 +132,7 @@ export default function Steering() {
       <button type="button" className={`steering-kpi${(s?.dark_ip.conflict_yielded_leases ?? 0) > 0 ? ' is-alert' : ''}`} onClick={() => setTab('darkip')}>
         <span>空闲 IP 迁移</span>
         <strong>{s ? s.dark_ip.active_leases : '—'}</strong>
-        <small>{s ? `${s.dark_ip.enabled_devices} 台设备 · ${s.dark_ip.candidate_leases} 待下发 · ${s.dark_ip.conflict_yielded_leases} 冲突让位` : '正在读取'}</small>
+        <small>{s ? `${s.dark_ip.enabled_devices} 台设备 · ${s.dark_ip.candidate_leases} 待下发 · ${s.dark_ip.conflict_yielded_leases} 冲突让位${s.bgp && s.bgp.total_peers > 0 ? ` · BGP ${s.bgp.established_peers}/${s.bgp.total_peers} (${s.bgp.announced_prefixes} /32)` : ''}` : '正在读取'}</small>
       </button>
       <button type="button" className={`steering-kpi${(s?.deliveries.failed ?? 0) > 0 ? ' is-alert' : ''}`} onClick={() => setTab('deliveries')}>
         <span>联动投递回执</span>

@@ -1,13 +1,25 @@
 import { useState } from 'react';
-import { Button, Form, Input, Message, Modal, Popconfirm, Select, Space, Switch, Tag, Typography } from '@arco-design/web-react';
+import { Button, Form, Input, Message, Modal, Popconfirm, Select, Space, Switch, Tabs, Tag, Typography } from '@arco-design/web-react';
 import { IconDelete, IconPlus } from '@arco-design/web-react/icon';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { api, errorMessage, formatTime } from '../api';
 import PageHeader from '../components/PageHeader';
 import AssetMarkers from '../components/AssetMarkers';
+import CanaryBreadcrumbsPanel, { CANARY_TEMPLATE_FORMATS, CANARY_TOKEN_KINDS } from '../components/CanaryBreadcrumbsPanel';
 import { LoadError, NodeAssetList, useNodeAssets } from './NodeAssets';
 
-const typeName: Record<string, string> = { credential: '凭据蜜饵', file: '文件蜜饵', network: '网络蜜饵' };
+const typeName: Record<string, string> = {
+  credential: '凭据蜜饵',
+  file: '文件蜜饵',
+  network: '网络蜜饵',
+  env: '环境变量 (.env)',
+  ssh_config: 'SSH 配置 (ssh_config)',
+  kubeconfig: 'K8s 凭据 (kubeconfig)',
+  git_credentials: 'Git 凭据 (.git-credentials)',
+  db_profile: '数据库连接配置',
+  rdp_profile: 'RDP 远程桌面配置',
+};
 const statusName: Record<string, string> = {
   pending: '等待节点同步', monitoring: '监控中', passive: '被动关联', stopped: '已停止', error: '部署失败',
 };
@@ -17,7 +29,12 @@ function defaultToken() {
   return `honeynet-${crypto.randomUUID().replaceAll('-', '')}`;
 }
 
-function defaultPath(os?: string) {
+function defaultPath(os?: string, type = 'file') {
+  const preset = CANARY_TEMPLATE_FORMATS.find((item) => item.value === type);
+  if (preset) {
+    if (os === 'windows' && type !== 'rdp_profile') return `C:\\ProgramData\\Honeynet\\decoys\\${type}.txt`;
+    return preset.defaultPath;
+  }
   return os === 'windows' ? 'C:\\ProgramData\\Honeynet\\decoys\\quarterly-report.txt' : '/var/lib/honeynet/decoys/quarterly-report.txt';
 }
 
@@ -51,16 +68,48 @@ function buildConfig(value: any) {
 }
 
 export default function Decoys() {
+  const [params, setParams] = useSearchParams();
+  const activeTab = params.get('tab') === 'canary' ? 'canary' : 'decoys';
   const [visible, setVisible] = useState(false);
   const [selectedType, setSelectedType] = useState('file');
   const [form] = Form.useForm();
+  const canaryEnabled = Form.useWatch('canary_enabled', form) === true;
   const assets = useNodeAssets('decoys', visible);
   const { canManage, nodeSelect, options, focusID, target, refresh } = assets;
+
+  const pots = useQuery<any>({
+    queryKey: ['pots', 'decoy-canary-options'],
+    queryFn: ({ signal }) => api.get('/pots', { params: { page_size: 200 }, signal }),
+    enabled: canManage && visible && canaryEnabled,
+  });
+
+  const changeTab = (next: string) => {
+    const updated = new URLSearchParams(params);
+    if (next === 'canary') updated.set('tab', 'canary');
+    else updated.delete('tab');
+    setParams(updated, { replace: true });
+  };
+
   const create = useMutation({
     mutationFn: (value: any) => api.post('/decoys', {
-      node_id: value.node_id, name: value.name, type: value.type, status: 'enabled', config: buildConfig(value),
+      node_id: value.node_id,
+      name: value.name,
+      type: value.type,
+      status: 'enabled',
+      config: buildConfig(value),
+      ...(value.canary_enabled ? {
+        canary_enabled: true,
+        target_pot_id: value.target_pot_id || undefined,
+        canary_token_kind: value.canary_token_kind || undefined,
+        canary_username: value.canary_username?.trim() || undefined,
+      } : {}),
     }),
-    onSuccess: () => { setVisible(false); form.resetFields(); refresh(); },
+    onSuccess: () => {
+      setVisible(false);
+      form.resetFields();
+      refresh();
+      if (canaryEnabled) Message.success('蜜饵与染色信标已创建并等待节点同步');
+    },
     onError: (error) => Message.error(errorMessage(error)),
   });
   const toggle = async (item: any, enabled: boolean) => {
@@ -80,9 +129,10 @@ export default function Decoys() {
     if (!canManage || (focusID && !target)) return;
     setSelectedType('file');
     form.setFieldsValue({
-      name: '', node_id: target?.id, type: 'file', path: defaultPath(target?.os),
+      name: '', node_id: target?.id, type: 'file', path: defaultPath(target?.os, 'file'),
       marker: 'honeynet-decoy', content: '', mode: '0644', create_parent: true, monitor_existing: false,
       username: 'backup_service', password: `Backup-${Date.now()}`, token: defaultToken(), description: '',
+      canary_enabled: false, target_pot_id: undefined, canary_token_kind: 'db_password', canary_username: '',
     });
     setVisible(true);
   };
@@ -93,7 +143,13 @@ export default function Decoys() {
     <Button type="text" status="danger" aria-label="删除蜜饵" icon={<IconDelete/>}/>
   </Popconfirm>;
   const columns: any[] = [
-    { title: '蜜饵名称', dataIndex: 'name', render: (value: string, record: any) => <div><Typography.Text bold>{value}</Typography.Text><br/><Tag color="purple">{typeName[record.type] || record.type}</Tag></div> },
+    { title: '蜜饵名称', dataIndex: 'name', render: (value: string, record: any) => <div>
+      <Typography.Text bold>{value}</Typography.Text><br/>
+      <Space size={4} wrap>
+        <Tag color="purple">{typeName[record.type] || record.type}</Tag>
+        {record.breadcrumb_id && <Tag size="small" color="gold">染色联动</Tag>}
+      </Space>
+    </div> },
     { title: '部署节点', render: (_: unknown, record: any) => record.node?.name || record.node_id },
     { title: '部署目标', width: 255, render: (_: unknown, row: any) => <DecoyTarget row={row} /> },
     { title: '运行状态', render: (_: unknown, row: any) => <DecoyStatus row={row} /> },
@@ -103,25 +159,48 @@ export default function Decoys() {
     ...(canManage ? [{ title: '操作', width: 75, render: (_: unknown, row: any) => removeButton(row) }] : []),
   ];
   return <>
-    <PageHeader title="蜜饵管理" description="核对文件、凭据和网络蜜饵的运行状态与命中记录。"
-      extra={<Space wrap><AssetMarkers />{canManage && <Button type="primary" icon={<IconPlus/>} disabled={Boolean(focusID && !target)} onClick={open}>创建蜜饵</Button>}</Space>} />
-    <NodeAssetList assets={assets} columns={columns} width={1080} mobileRow={(row) => <>
-      <div className="node-asset-line"><Typography.Text bold>{row.name}</Typography.Text><DecoyStatus row={row} /></div>
-      <div>{typeName[row.type] || row.type} · {row.node?.name || row.node_id}</div>
-      <DecoyTarget row={row} />
-      <div>命中 {row.hit_count ?? '—'} 次{row.last_hit_at && ` · 最近 ${formatTime(row.last_hit_at)}`}</div>
-      <div className="node-asset-line"><Typography.Text type="secondary">{formatTime(row.created_at)} 创建</Typography.Text>
-        <Space>{enabled(row)}{canManage && removeButton(row)}</Space>
-      </div>
-    </>} />
+    <PageHeader title="蜜饵管理" description="核对文件、凭据、网络蜜饵与染色信标失陷溯源链路。"
+      extra={<Space wrap><AssetMarkers />{activeTab === 'decoys' && canManage && <Button type="primary" icon={<IconPlus/>} disabled={Boolean(focusID && !target)} onClick={open}>创建蜜饵</Button>}</Space>} />
+    <Tabs activeTab={activeTab} onChange={changeTab} className="view-tabs">
+      <Tabs.TabPane key="decoys" title="主机与网络蜜饵" />
+      <Tabs.TabPane key="canary" title="染色凭据与失陷溯源" />
+    </Tabs>
+    {activeTab === 'canary' ? <CanaryBreadcrumbsPanel canManage={canManage} /> : <>
+      <NodeAssetList assets={assets} columns={columns} width={1080} mobileRow={(row) => <>
+        <div className="node-asset-line"><Typography.Text bold>{row.name}</Typography.Text><DecoyStatus row={row} /></div>
+        <div>{typeName[row.type] || row.type}{row.breadcrumb_id ? ' · 染色联动' : ''} · {row.node?.name || row.node_id}</div>
+        <DecoyTarget row={row} />
+        <div>命中 {row.hit_count ?? '—'} 次{row.last_hit_at && ` · 最近 ${formatTime(row.last_hit_at)}`}</div>
+        <div className="node-asset-line"><Typography.Text type="secondary">{formatTime(row.created_at)} 创建</Typography.Text>
+          <Space>{enabled(row)}{canManage && removeButton(row)}</Space>
+        </div>
+      </>} />
+    </>}
     <Modal title="创建蜜饵" visible={visible && canManage} style={{ width: 680 }} onCancel={() => setVisible(false)} onOk={() => form.validate().then(create.mutate)} confirmLoading={create.isPending}>
       <Form form={form} layout="vertical">
         {options.isError && <LoadError message="节点选项暂不可用。" retry={() => options.refetch()} />}
         <Form.Item label="蜜饵名称" field="name" rules={[{ required: true }]}><Input placeholder="例如：生产数据库备份凭据" /></Form.Item>
         <Form.Item label="部署节点" field="node_id" rules={[{ required: true }]}>
-          <Select {...nodeSelect} onChange={(id) => form.setFieldValue('path', defaultPath(nodeSelect.onChange(id)?.os))} />
+          <Select {...nodeSelect} onChange={(id) => form.setFieldValue('path', defaultPath(nodeSelect.onChange(id)?.os, selectedType))} />
         </Form.Item>
-        <Form.Item label="蜜饵类型" field="type" rules={[{ required: true }]}><Select onChange={(value) => { setSelectedType(value); form.setFieldValue('mode', value === 'credential' ? '0600' : '0644'); }} options={Object.entries(typeName).map(([value, label]) => ({ value, label }))} /></Form.Item>
+        <Form.Item label="蜜饵类型" field="type" rules={[{ required: true }]}>
+          <Select
+            onChange={(value) => {
+              setSelectedType(value);
+              const nodeOS = options.data?.items?.find((n: any) => n.id === form.getFieldValue('node_id'))?.os;
+              if (value !== 'network') {
+                form.setFieldValue('mode', value === 'file' ? '0644' : '0600');
+                form.setFieldValue('path', defaultPath(nodeOS, value));
+                const preset = CANARY_TEMPLATE_FORMATS.find((item) => item.value === value);
+                if (preset) {
+                  form.setFieldValue('canary_enabled', true);
+                  form.setFieldValue('canary_token_kind', preset.defaultKind);
+                }
+              }
+            }}
+            options={Object.entries(typeName).map(([value, label]) => ({ value, label }))}
+          />
+        </Form.Item>
         {selectedType === 'network' ? <>
           <Form.Item label="唯一关联 Token" field="token" rules={[{ required: true }]} extra="将该 Token 嵌入虚假 URL、连接串或文档；它出现在节点攻击事件中时自动产生 decoy.network 高危事件"><Input /></Form.Item>
           <Form.Item label="投放说明" field="description"><Input.TextArea placeholder="例如：嵌入共享目录中的数据库连接说明" autoSize={{ minRows: 3, maxRows: 5 }} /></Form.Item>
@@ -137,6 +216,20 @@ export default function Decoys() {
             <Form.Item label="自动创建父目录" field="create_parent" triggerPropName="checked"><Switch /></Form.Item>
             <Form.Item label="仅监控已有文件" field="monitor_existing" triggerPropName="checked" extra="不会修改或删除已有文件"><Switch /></Form.Item>
           </Space>
+          <Form.Item label="启用染色凭据联动（Canary）" field="canary_enabled" triggerPropName="checked" extra="开启后自动生成高熵唯一信标并关联攻击者横向命中溯源">
+            <Switch />
+          </Form.Item>
+          {canaryEnabled && <div className="canary-pair">
+            <Form.Item label="诱捕目标蜜罐（可选）" field="target_pot_id">
+              <Select allowClear showSearch placeholder="选择目标蜜罐实例" options={(pots.data?.items || []).map((p: any) => ({ label: `${p.name} (${p.service_code}:${p.port})`, value: p.id }))} />
+            </Form.Item>
+            <Form.Item label="染色凭据类型" field="canary_token_kind">
+              <Select options={CANARY_TOKEN_KINDS} />
+            </Form.Item>
+            <Form.Item label="染色伪账号（可选）" field="canary_username">
+              <Input placeholder="留空自动生成" />
+            </Form.Item>
+          </div>}
         </>}
       </Form>
     </Modal>

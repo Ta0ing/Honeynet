@@ -157,16 +157,25 @@ export default function ConsoleLayout() {
         if (['node.status', 'node.capabilities', 'sense.status', 'node.pots', 'pot.desired', 'node.darkip'].includes(message.type)) queryClient.invalidateQueries({ queryKey: ['nodes'] });
         if (['pot.status', 'pot.desired', 'node.pots'].includes(message.type)) queryClient.invalidateQueries({ queryKey: ['pots'] });
         if (message.type === 'decoy.status' || message.type === 'decoy.hit') queryClient.invalidateQueries({ queryKey: ['decoys'] });
+        if (message.type === 'canary.triggered') {
+          const srcName = message.payload?.source_node_name || message.payload?.source_node_id || '未知节点';
+          const attacker = message.payload?.attacker_ip || '';
+          Message.warning(`染色蜜饵命中：失陷源 ${srcName}${attacker ? ` · 跳板 ${attacker}` : ''}`);
+          queryClient.invalidateQueries({ queryKey: ['decoys'] });
+          queryClient.invalidateQueries({ queryKey: ['canary'] });
+          queryClient.invalidateQueries({ queryKey: ['events'] });
+          queryClient.invalidateQueries({ queryKey: ['alerts'] });
+        }
         if (message.type === 'upgrade.status') queryClient.invalidateQueries({ queryKey: ['upgrade-rollouts'] });
         if (message.type === 'domain.updated') {
           queryClient.invalidateQueries({ queryKey: ['network-domains'] });
           queryClient.invalidateQueries({ queryKey: ['nodes'] });
           queryClient.invalidateQueries({ queryKey: ['steering'] });
         }
-        if (['steering.status', 'steering.lease', 'node.darkip'].includes(message.type)) {
+        if (['steering.status', 'steering.lease', 'node.darkip', 'bgp.status'].includes(message.type)) {
           queryClient.invalidateQueries({ queryKey: ['steering'] });
         }
-        postureChanged ||= ['node.status', 'node.pots', 'pot.status', 'pot.desired', 'decoy.status'].includes(message.type);
+        postureChanged ||= ['node.status', 'node.pots', 'pot.status', 'pot.desired', 'decoy.status', 'canary.triggered'].includes(message.type);
         if (summaryTimer === undefined) {
           const wait = nextSummary - performance.now();
           if (wait <= 0) refreshSummary();

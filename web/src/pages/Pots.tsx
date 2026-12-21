@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Checkbox, Form, Input, InputNumber, Message, Modal, Popconfirm, Select, Space, Switch, Tag, Tooltip, Typography } from '@arco-design/web-react';
-import { IconDelete, IconEdit, IconLaunch, IconPlayArrow, IconPlus, IconStop } from '@arco-design/web-react/icon';
+import { Alert, Badge, Button, Checkbox, Form, Input, InputNumber, Message, Modal, Popconfirm, Select, Space, Switch, Tag, Tooltip, Typography } from '@arco-design/web-react';
+import { IconDelete, IconEdit, IconLaunch, IconPlayArrow, IconPlus, IconSafe, IconStop } from '@arco-design/web-react/icon';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, errorMessage } from '../api';
 import PageHeader from '../components/PageHeader';
+import PersonaProfilesDrawer from '../components/PersonaProfilesDrawer';
 import PotSync from '../components/PotSync';
 import { availableBuiltinPort, BUILTIN_NODE_ID, webTemplateServices, potAccessURL, isBrowserService } from '../potAccess';
 import { extractInterfaceIPs } from '../domains';
@@ -17,6 +18,12 @@ const actualStatusLabels: Record<string, string> = { running: '运行中', pendi
 const statusOptions = [{ value: '', label: '全部实际状态' }, ...Object.entries(actualStatusLabels).map(([value, label]) => ({ value, label }))];
 const supportsStatusPage = (code: string) => code === 'http' || code === 'https';
 const supportsTerminal = (code: string) => code === 'ssh' || code === 'telnet';
+const tlsProfileOptions = [
+  { value: 'nginx-modern', label: 'nginx-modern (Nginx TLS 1.3)' },
+  { value: 'iis-windows', label: 'iis-windows (Windows IIS 10.0)' },
+  { value: 'tomcat-java', label: 'tomcat-java (Java 企业中间件)' },
+  { value: 'appliance-legacy', label: 'appliance-legacy (传统网关设备)' },
+];
 const interactionsOff = { ai_defense: false, ai_interaction: false, ai_chat: false, ai_terminal: false };
 
 const modelReports = {
@@ -82,6 +89,7 @@ function ListenerEndpoint({ row }: { row: any }) {
 
 export default function Pots() {
   const [visible, setVisible] = useState(false);
+  const [personasOpen, setPersonasOpen] = useState(false);
   const [editing, setEditing] = useState<any>();
   const [selectedNodeID, setSelectedNodeID] = useState('');
   const [selectedService, setSelectedService] = useState('');
@@ -90,6 +98,11 @@ export default function Pots() {
   const interactionEnabled = Form.useWatch('ai_interaction', form) === true;
   const assets = useNodeAssets('pots', visible, selectedNodeID, potFilters);
   const { canManage, nodes, options, target, focusID, createID, params, setParams, refresh } = assets;
+  const coherenceCheck = useQuery<any>({
+    queryKey: ['personas', 'coherence'],
+    queryFn: ({ signal }) => api.get('/personas/coherence', { signal }),
+    retry: false,
+  });
   const status = assets.filters?.actual_status || '';
   const unsettled = Boolean(assets.filters?.unsettled);
   const changeFilters = (nextStatus: string, nextUnsettled: boolean) => {
@@ -113,7 +126,15 @@ export default function Pots() {
   const save = useMutation({
     mutationFn: async (value: any) => {
       const code = editing?.service_code || value.service_code;
-      const config = { ...editing?.config, bind: value.bind };
+      const config: Record<string, unknown> = { ...editing?.config, bind: value.bind };
+      if (value.tls_profile) config.tls_profile = value.tls_profile;
+      else delete config.tls_profile;
+      if (value.ssh_banner?.trim()) config.ssh_banner = value.ssh_banner.trim();
+      else delete config.ssh_banner;
+      if (value.server_header?.trim()) config.server_header = value.server_header.trim();
+      else delete config.server_header;
+      if (value.stateful_sandbox === true) config.stateful_sandbox = true;
+      else delete config.stateful_sandbox;
       if (isBrowserService(code)) config.ai_defense = value.ai_defense === true;
       if (supportsStatusPage(code)) {
         config.ai_interaction = config.ai_defense && value.ai_interaction === true;
@@ -176,7 +197,15 @@ export default function Pots() {
   const openCreate = (nodeID: string) => {
     if (!canManage || (nodeID && !target)) return;
     form.resetFields();
-    form.setFieldsValue({ node_id: nodeID || undefined, bind: '0.0.0.0', ...interactionsOff });
+    form.setFieldsValue({
+      node_id: nodeID || undefined,
+      bind: '0.0.0.0',
+      tls_profile: undefined,
+      ssh_banner: '',
+      server_header: '',
+      stateful_sandbox: false,
+      ...interactionsOff,
+    });
     setEditing(undefined);
     setSelectedNodeID(nodeID);
     setSelectedService('');
@@ -193,6 +222,10 @@ export default function Pots() {
       name: row.name,
       port: row.port,
       bind: row.config?.bind || '0.0.0.0',
+      tls_profile: row.config?.tls_profile || undefined,
+      ssh_banner: row.config?.ssh_banner || '',
+      server_header: row.config?.server_header || '',
+      stateful_sandbox: row.config?.stateful_sandbox === true,
       ai_defense: row.config?.ai_defense === true,
       ai_interaction: row.config?.ai_interaction === true,
       ai_chat: row.config?.ai_chat === true,
@@ -262,8 +295,11 @@ export default function Pots() {
       <PotSync node={row.node} />
     </div> },
     { title: '监听端口', width: 230, render: (_: any, row: any) => <ListenerEndpoint row={row} /> },
-    { title: '交互模式', render: (_: any, row: any) =>
-      <Tag color={row.config?.ai_interaction === true || row.config?.ai_terminal === true ? 'arcoblue' : undefined}>{interactionMode(row)}</Tag> },
+    { title: '交互模式', render: (_: any, row: any) => <Space size={4} wrap>
+      <Tag color={row.config?.ai_interaction === true || row.config?.ai_terminal === true ? 'arcoblue' : undefined}>{interactionMode(row)}</Tag>
+      {row.config?.tls_profile && <Tag size="small">{row.config.tls_profile}</Tag>}
+      {row.config?.stateful_sandbox === true && <Tag size="small" color="green">CoW 沙箱</Tag>}
+    </Space> },
     { title: '目标状态', dataIndex: 'desired_status', render: (value: string) => <Tag color={value === 'running' ? 'green' : 'gray'}>{value === 'running' ? '运行' : '停止'}</Tag> },
     { title: '实际状态', render: (_: unknown, row: any) => <PotStatus row={row} /> },
     ...(canManage ? [{ title: '操作', width: 245, fixed: 'right', render: (_: unknown, row: any) => actions(row) }] : []),
@@ -277,6 +313,9 @@ export default function Pots() {
         <Select aria-label="实际状态" allowClear={false} options={statusOptions} value={status} onChange={(value) => changeFilters(value, unsettled)} />
         <Checkbox checked={unsettled} onChange={(checked) => changeFilters(status, checked)}>仅看待核实</Checkbox>
         {assets.filtered && <Button type="text" size="small" onClick={() => changeFilters('', false)}>清除筛选</Button>}
+        <Badge count={coherenceCheck.data?.summary?.contradictory_nodes || 0} dot>
+          <Button icon={<IconSafe />} onClick={() => setPersonasOpen(true)}>主机画像编排</Button>
+        </Badge>
         {canManage && <Button type="primary" icon={<IconPlus />} disabled={Boolean(createID || (focusID && !target))} onClick={() => openCreate(focusID)}>创建蜜罐</Button>}
       </div>}
     />
@@ -323,7 +362,47 @@ export default function Pots() {
           '在 /status/chat 追问队列状态、历史与总量。只记录问题类别和响应状态。')}
         {supportsTerminal(selectedService) && option('ai_terminal', 'terminal.ai_interaction', '模拟终端',
           '直接进入只读报表队列。无需口令，不执行系统命令，不保存输入原文。')}
+        <details className="pot-advanced-group" open={Boolean(editing?.config?.tls_profile || editing?.config?.ssh_banner || editing?.config?.server_header || editing?.config?.stateful_sandbox)}>
+          <summary>拟真与反指纹高级配置（TLS 画像 / Banner / 状态化沙箱）</summary>
+          <div className="pot-advanced-body">
+            <div className="pot-pair">
+              <Form.Item label="TLS 拟真画像 (tls_profile)" field="tls_profile">
+                <Select allowClear placeholder="默认节点指纹" options={tlsProfileOptions} />
+              </Form.Item>
+              <Form.Item label="HTTP Server 响应头 (server_header)" field="server_header">
+                <Input placeholder="例如：nginx/1.24.0 或 Microsoft-IIS/10.0" />
+              </Form.Item>
+            </div>
+            <Form.Item
+              label="SSH Banner (ssh_banner)"
+              field="ssh_banner"
+              rules={[{
+                validator: (value, callback) => {
+                  const text = String(value || '').trim();
+                  if (!text) return callback();
+                  if (/[\r\n]/.test(text) || !/^SSH-2\.0-[\x20-\x7E]+$/.test(text)) {
+                    return callback('必须为可打印 ASCII 且以 SSH-2.0- 开头（禁止换行）');
+                  }
+                  callback();
+                },
+              }]}
+            >
+              <Input placeholder="例如：SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5" />
+            </Form.Item>
+            <Form.Item className="pot-option" field="stateful_sandbox" initialValue={false} triggerPropName="checked"
+              label={<span>有界状态化沙箱 (stateful_sandbox)<small>为同一攻击源维护独立的写时复制（CoW）会话状态，提升深交互拟真度。</small></span>}>
+              <Switch aria-label="有界状态化沙箱" checkedText="开启" uncheckedText="关闭" />
+            </Form.Item>
+          </div>
+        </details>
       </Form>
     </Modal>
+    <PersonaProfilesDrawer
+      visible={personasOpen}
+      onClose={() => setPersonasOpen(false)}
+      canManage={canManage}
+      initialNodeID={focusID || undefined}
+      onApplied={() => { void refresh(); }}
+    />
   </>;
 }

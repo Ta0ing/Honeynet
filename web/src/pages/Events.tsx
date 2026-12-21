@@ -7,10 +7,11 @@ import { api, formatTime } from '../api';
 import PageHeader from '../components/PageHeader';
 import { EventEvidenceDrawer, useOpenEvidence } from '../components/EventEvidence';
 import {
-  detectionsOf, DetectionRisk, displayNodeAddress, displayNodeName, eventColor, evidenceByteLength, ingressModeMeta,
-  observedNodeAddress, payloadOf, ProvenanceTag, interactionEvents, requestSummary, threatIntelOf, ThreatIntelTags,
-  useNarrowEventList,
+  CanaryPivotTag, detectionsOf, DetectionRisk, displayNodeAddress, displayNodeName, eventColor, evidenceByteLength,
+  hasCanaryPivot, ingressModeMeta, observedNodeAddress, payloadOf, ProvenanceTag, interactionEvents, requestSummary,
+  threatIntelOf, ThreatIntelTags, useNarrowEventList,
 } from '../components/eventPresentation';
+import '../components/canary.css';
 import { domainLabel, useNetworkDomains } from '../domains';
 import { buildServiceNameMap, eventTypeLabel, formatHostPort, preferredNodeAddress, RISK_LEVELS, riskMeta, serviceName } from '../presentation';
 
@@ -38,6 +39,9 @@ function eventFilters(params: URLSearchParams) {
     network_domain_id: (value('network_domain_id') || value('domain_id')).trim(),
     node_id: value('node_id'), service: value('service'), event_type: value('event_type'),
     risk_level: riskOptions.find((option) => option.value === value('risk_level'))?.value || '',
+    canary_only: value('canary_only') === '1' ? '1' : '',
+    has_artifacts: value('has_artifacts') === '1' ? '1' : '',
+    breadcrumb_id: value('breadcrumb_id').trim(),
     from: normalizedTime(value('from')), to: normalizedTime(value('to')),
   };
 }
@@ -92,9 +96,11 @@ function EventList({ filters, pageSize, setPageSize }: { filters: EventFilters; 
   const lastExactTotalAt = useRef(0);
   const openDetail = useOpenEvidence();
   const narrow = useNarrowEventList();
-  const view = searchParams.get('view') === 'raw' ? 'raw' : 'grouped';
+  const viewParam = searchParams.get('view');
+  const view = viewParam === 'raw' || viewParam === 'artifacts' ? viewParam : 'grouped';
   const query = useQuery<any>({
     queryKey: ['events', filters, page, pageSize, searchRevision],
+    enabled: view !== 'artifacts',
     refetchOnMount: 'always',
     queryFn: ({ signal }) => api.get('/events', {
       signal,
@@ -103,6 +109,22 @@ function EventList({ filters, pageSize, setPageSize }: { filters: EventFilters; 
         pagination: 'page', page, page_size: pageSize,
         // Refresh rows on realtime invalidation but throttle exact recounts.
         include_total: knownTotal == null || (page === 1 && Date.now() - lastExactTotalAt.current >= EVENT_TOTAL_REFRESH_INTERVAL_MS),
+      },
+    }),
+  });
+  const artifactsQuery = useQuery<any>({
+    queryKey: ['events', 'artifacts', filters, page, pageSize, searchRevision],
+    enabled: view === 'artifacts',
+    queryFn: ({ signal }) => api.get('/events/artifacts', {
+      signal,
+      params: {
+        page,
+        page_size: pageSize,
+        service: filters.service || undefined,
+        node_id: filters.node_id || undefined,
+        src_ip: filters.src_ip || undefined,
+        from: filters.from || undefined,
+        to: filters.to || undefined,
       },
     }),
   });
@@ -144,7 +166,10 @@ function EventList({ filters, pageSize, setPageSize }: { filters: EventFilters; 
         {(hit || filters.risk_level === 'unrated') && <DetectionRisk hit={hit} />}
         <span title={row.event_type}>{hit?.name || eventTypeLabel(row.event_type)}</span>
       </div>
-      <ProvenanceTag row={row} showDomain={hasMultiDomain} />
+      <Space size={4} wrap>
+        <CanaryPivotTag row={row} />
+        <ProvenanceTag row={row} showDomain={hasMultiDomain} />
+      </Space>
     </div>;
   };
   const target = (row: any) => {
@@ -185,12 +210,16 @@ function EventList({ filters, pageSize, setPageSize }: { filters: EventFilters; 
     { title: '攻击行为', render: (_: any, row: any) => {
       const hits = detectionsOf({ detections: row.events.flatMap(detectionsOf) });
       const sample = row.events.find((item: any) => item.ingress_mode && item.ingress_mode !== 'direct') || row.events[0];
+      const canarySample = row.events.find(hasCanaryPivot);
       return <div className="entity-cell">
         <Space wrap>{hits.length
           ? hits.slice(0, 3).map((hit, index) => <div key={`${hit.rule_key}-${index}`} className="event-hit-label"><DetectionRisk hit={hit} /><span>{hit.name}</span></div>)
           : [...row.types].slice(0, 4).map((type: any) => <Tag key={type} color={eventColor(type)} title={type}>{eventTypeLabel(type)}</Tag>)}
         </Space>
-        {sample && <ProvenanceTag row={sample} showDomain={hasMultiDomain} />}
+        <Space size={4} wrap>
+          {canarySample && <CanaryPivotTag row={canarySample} />}
+          {sample && <ProvenanceTag row={sample} showDomain={hasMultiDomain} />}
+        </Space>
       </div>;
     } },
     { title: '最近事件时间', dataIndex: 'last_seen', render: formatTime, width: 190 },
@@ -214,7 +243,7 @@ function EventList({ filters, pageSize, setPageSize }: { filters: EventFilters; 
       src_ip: draft.src_ip.trim(), src_ip_match: draft.src_ip.trim() ? draft.src_ip_match : '',
     };
     const params = new URLSearchParams(filterParams(next));
-    if (!reset && view === 'raw') params.set('view', 'raw');
+    if (!reset && (view === 'raw' || view === 'artifacts')) params.set('view', view);
     setSearchParams(params, { replace: true });
     // A changed filter remounts this list. Refreshing the old instance here
     // could send a request with the previous scope before navigation commits.
@@ -225,7 +254,7 @@ function EventList({ filters, pageSize, setPageSize }: { filters: EventFilters; 
       refreshEvents();
     }
   };
-  const targetCondition = (key: 'pot_id' | 'dst_ip' | 'ingress_mode' | 'network_domain_id', label: string, displayValue?: string) => {
+  const targetCondition = (key: 'pot_id' | 'dst_ip' | 'ingress_mode' | 'network_domain_id' | 'canary_only' | 'has_artifacts' | 'breadcrumb_id', label: string, displayValue?: string) => {
     if (!filters[key]) return null;
     const remove = () => {
       const params = new URLSearchParams(searchParams);
@@ -240,7 +269,7 @@ function EventList({ filters, pageSize, setPageSize }: { filters: EventFilters; 
   };
   const changeView = (next: string) => {
     const params = new URLSearchParams(searchParams);
-    if (next === 'raw') params.set('view', next);
+    if (next === 'raw' || next === 'artifacts') params.set('view', next);
     else params.delete('view');
     setSearchParams(params, { replace: true });
   };
@@ -296,6 +325,10 @@ function EventList({ filters, pageSize, setPageSize }: { filters: EventFilters; 
           onChange={(value) => setDraft({ ...draft, ingress_mode: value || '' })} options={ingressOptions} />
         {hasMultiDomain && <Select allowClear placeholder="所属网络域" aria-label="所属网络域" value={draft.network_domain_id || undefined}
           onChange={(value) => setDraft({ ...draft, network_domain_id: value || '' })} options={domainOptions} />}
+        <Space wrap>
+          <Checkbox checked={draft.canary_only === '1'} onChange={(checked) => setDraft({ ...draft, canary_only: checked ? '1' : '' })}>仅看染色蜜饵命中</Checkbox>
+          <Checkbox checked={draft.has_artifacts === '1'} onChange={(checked) => setDraft({ ...draft, has_artifacts: checked ? '1' : '' })}>含捕获载荷</Checkbox>
+        </Space>
         <span>按事件记录精确匹配，目标 IP 与来源路径以 Agent 校验为准。</span>
       </div>}
       <div className="event-filter-actions">
@@ -313,6 +346,7 @@ function EventList({ filters, pageSize, setPageSize }: { filters: EventFilters; 
               if (editTarget) setDraft({
                 ...draft, dst_ip: filters.dst_ip, pot_id: filters.pot_id,
                 ingress_mode: filters.ingress_mode, network_domain_id: filters.network_domain_id,
+                canary_only: filters.canary_only, has_artifacts: filters.has_artifacts,
               });
               setEditTarget(!editTarget);
             }}>目标</Button>
@@ -322,16 +356,48 @@ function EventList({ filters, pageSize, setPageSize }: { filters: EventFilters; 
       </div>
     </div>
     {query.isError && <Alert type="warning" content="事件查询暂不可用，请稍后刷新。" style={{ marginBottom: 16 }} />}
-    {(filters.from || filters.to || filters.dst_ip || filters.pot_id || filters.src_ip_match || filters.ingress_mode || filters.network_domain_id) && <div className="event-range">
+    {(filters.from || filters.to || filters.dst_ip || filters.pot_id || filters.src_ip_match || filters.ingress_mode || filters.network_domain_id || filters.canary_only || filters.has_artifacts || filters.breadcrumb_id) && <div className="event-range">
       {(filters.from || filters.to) && <span>{filters.from ? formatTime(filters.from) : '不限'} — {filters.to ? formatTime(filters.to) : '不限'}</span>}
       {filters.src_ip && filters.src_ip_match === 'exact' && <span>来源仅限 {filters.src_ip}</span>}
       {targetCondition('dst_ip', '目标 IP')}
       {targetCondition('pot_id', '实例 ID')}
       {targetCondition('ingress_mode', '流量来源', ingressOptions.find((o) => o.value === filters.ingress_mode)?.label)}
       {targetCondition('network_domain_id', '网络域', domainLabel(filters.network_domain_id, undefined, domainMap))}
+      {targetCondition('canary_only', '染色蜜饵', '仅命中')}
+      {targetCondition('has_artifacts', '捕获载荷', '含样本')}
+      {targetCondition('breadcrumb_id', '信标 ID')}
     </div>}
-    <Tabs activeTab={view} onChange={changeView} className="view-tabs"><Tabs.TabPane key="grouped" title="聚合视图" /><Tabs.TabPane key="raw" title="原始事件" /></Tabs>
-    <div className="table-panel">
+    <Tabs activeTab={view} onChange={changeView} className="view-tabs">
+      <Tabs.TabPane key="grouped" title="聚合视图" />
+      <Tabs.TabPane key="raw" title="原始事件" />
+      <Tabs.TabPane key="artifacts" title="二阶段载荷样本" />
+    </Tabs>
+    {view === 'artifacts' ? <div className="table-panel">
+      {artifactsQuery.isError
+        ? <Alert type="warning" content="二阶段载荷样本暂不可用。" style={{ margin: 12 }} />
+        : <Table
+          rowKey={(r: any) => r.key || `${r.sha256}-${r.name}`}
+          loading={artifactsQuery.isLoading}
+          data={artifactsQuery.data?.items || []}
+          pagination={{
+            current: page,
+            pageSize,
+            total: Number(artifactsQuery.data?.total || 0),
+            onChange: (next) => setPage(next),
+            hideOnSinglePage: true,
+          }}
+          noDataElement={<Empty description="暂无二阶段载荷样本" />}
+          scroll={{ x: 960 }}
+          columns={[
+            { title: '样本名称 / 类型', width: 210, render: (_: unknown, r: any) => <div className="entity-cell"><Typography.Text bold>{r.name || '未命名样本'}</Typography.Text><Space size={4}><Tag size="small" color="arcoblue">{r.kind}</Tag><Typography.Text type="secondary">{r.size ?? 0} 字节</Typography.Text></Space></div> },
+            { title: 'SHA-256 摘要', width: 220, render: (_: unknown, r: any) => <Typography.Text code copyable>{r.sha256 || '—'}</Typography.Text> },
+            { title: '载荷预览 / 提取 URL', render: (_: unknown, r: any) => <div className="entity-cell">{r.preview && <Typography.Text code ellipsis={{ showTooltip: true }}>{r.preview}</Typography.Text>}{Array.isArray(r.urls) && r.urls.length > 0 && <Typography.Text type="secondary">{r.urls.join(' · ')}</Typography.Text>}</div> },
+            { title: '命中 / 来源', width: 150, render: (_: unknown, r: any) => <div><Typography.Text bold>{r.hit_count ?? 1} 次</Typography.Text><br/><Typography.Text type="secondary">{r.distinct_sources ?? 1} 个来源</Typography.Text></div> },
+            { title: '最近出现', dataIndex: 'last_seen_at', width: 175, render: formatTime },
+            { title: '操作', width: 95, fixed: 'right', render: (_: unknown, r: any) => r.sample_event_id ? <Button type="text" icon={<IconEye />} onClick={() => openDetail(r.sample_event_id)}>溯源</Button> : '—' },
+          ]}
+        />}
+    </div> : <div className="table-panel">
       {narrow ? <Spin block loading={query.isFetching}>
         {view === 'raw' ? items.map(mobileEvent) : groups.map((group) => <details className="event-mobile-group" key={group.id}>
           <summary>
@@ -357,7 +423,7 @@ function EventList({ filters, pageSize, setPageSize }: { filters: EventFilters; 
           showJumper={!narrow} sizeCanChange={!narrow} pageSizeChangeResetCurrent sizeOptions={[10, 20, 50, 100, 200]}
           onChange={(nextPage) => setPage(Math.min(nextPage, maxPage))} onPageSizeChange={updatePageSize} />
       </div>
-    </div>
+    </div>}
     <EventEvidenceDrawer serviceNames={serviceNames} nodes={nodeMap} />
   </div>;
 }

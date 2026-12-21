@@ -8,10 +8,12 @@ import { api, errorMessage, formatTime } from '../api';
 import { eventTypeLabel, formatHostPort, serviceName } from '../presentation';
 import { useAuth } from '../store';
 import {
-  darkipModeLabel, detectionsOf, DetectionRisk, displayNodeAddress, displayNodeName, ingressModeMeta,
-  ingressModeOf, observedNodeAddress, interactionEvents, interactionValue, payloadOf, provenanceOf,
-  readableEvidenceValue, threatIntelOf, ThreatIntelTags, verifiedByLabel,
+  artifactsOf, canaryAttributionOf, CanaryPivotTag, darkipModeLabel, detectionsOf, DetectionRisk,
+  displayNodeAddress, displayNodeName, ingressModeMeta, ingressModeOf, observedNodeAddress, interactionEvents,
+  interactionValue, payloadOf, provenanceOf, readableEvidenceValue, threatIntelOf, ThreatIntelTags,
+  verifiedByLabel,
 } from './eventPresentation';
+import './canary.css';
 import { domainLabel } from '../domains';
 import './eventEvidence.css';
 import InteractionTrail from './InteractionTrail';
@@ -53,6 +55,7 @@ function eventTagLabel(value: string, serviceNames: Map<string, string>) {
   const service = serviceNames.get(tag);
   if (service) return service;
   const normalized = tag.toLowerCase();
+  if (normalized === 'canary-pivot') return '染色蜜饵命中';
   if (normalized === 'template' || normalized.endsWith('-template')) return 'Web 模板';
   if (normalized === 'credential') return '凭据尝试';
   if (normalized === 'detected') return '已命中检测';
@@ -215,6 +218,8 @@ function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceConte
   const domainID = event.network_domain_id || provenance?.domain_id;
   const domainName = event.network_domain_name || (domainID ? domainLabel(domainID) : '');
   const hits = detectionsOf(event);
+  const canary = canaryAttributionOf(event);
+  const artifacts = artifactsOf(event);
   const packet = packetOf(event);
   const fields = normalizedFields(event, serviceNames);
   const body = payloadOf(event).body_base64;
@@ -225,7 +230,10 @@ function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceConte
   const tags = Array.isArray(event.tags) ? [...new Set<string>(event.tags)] : [];
   return <div className="event-detail">
     <div className="evidence-heading">
-      <Typography.Title heading={5}>{eventTypeLabel(event.event_type)}</Typography.Title>
+      <Space size={8} wrap>
+        <Typography.Title heading={5}>{eventTypeLabel(event.event_type)}</Typography.Title>
+        <CanaryPivotTag row={event} />
+      </Space>
       <Button type="text" icon={<IconLink />} onClick={copyLink}>复制事件链接</Button>
     </div>
     {manualLink && <Input readOnly aria-label="手动复制事件链接" value={manualLink} onFocus={(e) => e.target.select()} />}
@@ -258,6 +266,17 @@ function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceConte
       {event.node_id && <Button icon={<IconDesktop />} onClick={() => navigate(`/nodes?node_id=${encodeURIComponent(event.node_id)}`)}>查看节点</Button>}
       {canOperate && aiStatus.data?.enabled && <Button icon={<IconRobot />} loading={analyze.isPending} onClick={() => analyze.mutate()}>AI 自动分析</Button>}
     </div>}
+    {canary && <section className="canary-attribution-box">
+      <Space style={{ justifyContent: 'space-between', width: '100%', marginBottom: 4 }}>
+        <Typography.Title heading={6} style={{ margin: 0 }}>失陷源因果溯源（Patient Zero）</Typography.Title>
+        <Button size="mini" type="text" onClick={() => navigate('/decoys?tab=canary')}>查看因果图谱</Button>
+      </Space>
+      <Detail label="失陷源节点" value={`${canary.source_node_name || canary.source_node_id || '未知节点'}${canary.source_ip ? ` (${canary.source_ip})` : ''}`} />
+      <Detail label="蜜饵文件" value={`${canary.decoy_name || canary.decoy_id || '—'}${canary.deployed_path ? ` · ${canary.deployed_path}` : ''}`} />
+      <Detail label="匹配凭据字段" value={`${canary.matched_field || '—'}${canary.token_kind ? ` · ${canary.token_kind}` : ''}`} />
+      <Detail label="蜜饵读取时间" value={canary.decoy_last_hit_at ? formatTime(canary.decoy_last_hit_at) : '—'} />
+      {canary.breadcrumb_id && <Detail label="信标 ID" value={canary.breadcrumb_id} />}
+    </section>}
     {threatIntelOf(event) && <section className="detection-section">
       <Typography.Title heading={6}>离线威胁情报</Typography.Title>
       <ThreatIntelTags row={event} />
@@ -296,6 +315,28 @@ function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceConte
       <Typography.Title heading={6}>{event.sensitive_visible ? '二进制正文（Base64）' : '二进制正文安全摘要'}</Typography.Title>
       <pre className="request-packet">{readableEvidenceValue(body)}</pre>
     </>}
+    {artifacts.length > 0 && <section className="detection-section">
+      <Typography.Title heading={6}>捕获载荷与二阶段样本摘要（{artifacts.length}）</Typography.Title>
+      {artifacts.map((art, index) => <div className="artifact-card" key={`${art.sha256 || art.name || index}-${index}`}>
+        <div className="artifact-card-head">
+          <Space size={6} wrap>
+            <Tag size="small" color="arcoblue">{art.kind || 'payload'}</Tag>
+            <Typography.Text bold>{art.name || `样本 #${index + 1}`}</Typography.Text>
+            {art.content_type && <Tag size="small">{art.content_type}</Tag>}
+          </Space>
+          <Typography.Text type="secondary">{typeof art.size === 'number' ? `${art.size} 字节` : '—'}</Typography.Text>
+        </div>
+        {art.sha256 && <div className="detail-row" style={{ minHeight: 32, padding: '4px 0' }}>
+          <Typography.Text type="secondary">SHA-256</Typography.Text>
+          <Typography.Text code copyable>{art.sha256}</Typography.Text>
+        </div>}
+        {Array.isArray(art.urls) && art.urls.length > 0 && <div>
+          <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 4, fontSize: 12 }}>提取 URL（静态文本展示，绝不自动外联）：</Typography.Text>
+          <div className="artifact-urls">{art.urls.map((u) => <code key={u}>{u}</code>)}</div>
+        </div>}
+        {art.preview && <pre className="artifact-preview">{art.preview}</pre>}
+      </div>)}
+    </section>}
     {!!tags.length && <>
       <Typography.Title heading={6}>标签</Typography.Title>
       <Space wrap>{tags.map((tag: string) => <Tag key={tag}>{eventTagLabel(tag, serviceNames)}</Tag>)}</Space>

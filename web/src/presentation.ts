@@ -45,6 +45,7 @@ const exactEventLabels: Record<string, string> = {
   'ssh.session': 'SSH 会话建立',
   'decoy.file': '文件蜜饵命中',
   'decoy.network': '网络蜜饵命中',
+  'darkip_catchall_probe': '空闲 IP 全端口探测',
 };
 
 const protocolLabels: Record<string, string> = {

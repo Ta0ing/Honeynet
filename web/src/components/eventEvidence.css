@@ -30,6 +30,50 @@
 .evidence-drawer .request-packet { overflow-wrap: anywhere; }
 .evidence-drawer .arco-tag { max-width: 100%; white-space: normal; height: auto; }
 .evidence-investigate { flex-wrap: wrap; margin-top: 16px; }
+.canary-attribution-box {
+  margin-top: 16px;
+  padding: 14px;
+  background: rgba(245, 63, 63, 0.04);
+  border: 1px solid rgba(245, 63, 63, 0.35);
+  border-radius: 5px;
+}
+.canary-attribution-box h6 { margin: 0 0 8px; }
+.canary-attribution-box .detail-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.artifact-card {
+  margin-bottom: 10px;
+  padding: 12px 14px;
+  background: var(--panel-muted);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  display: grid;
+  gap: 8px;
+}
+.artifact-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.artifact-urls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.artifact-urls code {
+  padding: 2px 6px;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--code-text);
+  font-size: 12px;
+  word-break: break-all;
+}
+.artifact-preview {
+  margin: 0 !important;
+  max-height: 220px;
+  overflow: auto;
+}
 .interaction-trail { margin-block: 16px 20px; border-block: 1px solid var(--border); padding: 12px 0; }
 .interaction-trail .evidence-heading { margin-bottom: 4px; }
 .interaction-trail ol { position: relative; list-style: none; padding: 0; margin: 0; }
