@@ -448,6 +448,8 @@ type DarkIPApply struct {
 	Revision       int64          `json:"revision"`
 	ProtectedCIDRs []string       `json:"protected_cidrs,omitempty"`
 	Leases         []DarkIPTarget `json:"leases"`
+	CatchAllPorts  bool           `json:"catch_all_ports,omitempty"`
+	CatchAllBanner string         `json:"catch_all_banner,omitempty"`
 }
 
 // DarkIPResult reports per-lease execution or conflict-yield state from Agent.

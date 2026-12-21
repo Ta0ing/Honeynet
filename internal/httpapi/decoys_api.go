@@ -1,0 +1,281 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/honeynet/honeynet/internal/analytics"
+	"github.com/honeynet/honeynet/internal/decoyconfig"
+	"github.com/honeynet/honeynet/internal/store"
+	"gorm.io/datatypes"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+type decoyRequest struct {
+	NodeID string          `json:"node_id"`
+	Name   string          `json:"name"`
+	Type   string          `json:"type"`
+	Config json.RawMessage `json:"config"`
+	Status string          `json:"status"`
+}
+
+func validDecoyType(value string) bool {
+	return value == "credential" || value == "file" || value == "network"
+}
+
+func normalizeDecoyConfig(kind string, raw json.RawMessage) (datatypes.JSON, error) {
+	spec, err := decoyconfig.Parse(kind, raw)
+	if err != nil {
+		return nil, err
+	}
+	return datatypes.JSON(decoyconfig.Canonical(spec)), nil
+}
+
+func (a *API) listDecoys(c *gin.Context) {
+	p, s := page(c)
+	q := a.db.WithContext(c.Request.Context()).Model(&store.Decoy{})
+	if nodeID := c.Query("node_id"); nodeID != "" {
+		q = q.Where("node_id = ?", nodeID)
+	}
+	var items []store.Decoy
+	total, err := loadAssetPage(q.Preload("Node"), &items, p, s)
+	if err != nil {
+		fail(c, 503, "ASSET_UNAVAILABLE", "蜜饵列表暂不可用")
+		return
+	}
+	ok(c, pageResult(items, total, p, s))
+}
+
+func (a *API) createDecoy(c *gin.Context) {
+	var req decoyRequest
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, decoyconfig.MaxConfigBytes+4096)
+	if c.ShouldBindJSON(&req) != nil || req.NodeID == "" || req.Name == "" || !validDecoyType(req.Type) {
+		fail(c, 400, "INVALID_ARGUMENT", "节点、名称和有效蜜饵类型不能为空")
+		return
+	}
+	var node store.Node
+	if a.db.First(&node, "id = ?", req.NodeID).Error != nil {
+		fail(c, 404, "NODE_NOT_FOUND", "节点不存在")
+		return
+	}
+	if len(req.Config) == 0 {
+		req.Config = json.RawMessage("{}")
+	}
+	normalized, err := normalizeDecoyConfig(req.Type, req.Config)
+	if err != nil {
+		fail(c, 400, "INVALID_DECOY_CONFIG", err.Error())
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" || len(req.Name) > 128 {
+		fail(c, 400, "INVALID_ARGUMENT", "蜜饵名称不能超过 128 个字符")
+		return
+	}
+	if req.Status == "" {
+		req.Status = "enabled"
+	}
+	if req.Status != "enabled" && req.Status != "disabled" {
+		fail(c, 400, "INVALID_ARGUMENT", "蜜饵状态必须为 enabled 或 disabled")
+		return
+	}
+	item := store.Decoy{Base: store.NewBase(), NodeID: req.NodeID, Name: req.Name, Type: req.Type, Config: normalized, Status: req.Status, ActualStatus: "pending"}
+	if a.db.Create(&item).Error != nil {
+		fail(c, 500, "CREATE_FAILED", "创建蜜饵失败")
+		return
+	}
+	a.db.Preload("Node").First(&item, "id = ?", item.ID)
+	_ = a.agents.SendDecoyApply(item.NodeID)
+	created(c, item)
+}
+
+func (a *API) updateDecoy(c *gin.Context) {
+	var item store.Decoy
+	if a.db.First(&item, "id = ?", c.Param("id")).Error != nil {
+		fail(c, 404, "DECOY_NOT_FOUND", "蜜饵不存在")
+		return
+	}
+	var req struct {
+		Name   string          `json:"name"`
+		Config json.RawMessage `json:"config"`
+		Status string          `json:"status"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, decoyconfig.MaxConfigBytes+4096)
+	if c.ShouldBindJSON(&req) != nil {
+		fail(c, 400, "INVALID_ARGUMENT", "请求格式错误")
+		return
+	}
+	updates := map[string]any{}
+	if req.Name != "" {
+		name := strings.TrimSpace(req.Name)
+		if name == "" || len(name) > 128 {
+			fail(c, 400, "INVALID_ARGUMENT", "蜜饵名称不能超过 128 个字符")
+			return
+		}
+		updates["name"] = name
+	}
+	if len(req.Config) > 0 {
+		normalized, err := normalizeDecoyConfig(item.Type, req.Config)
+		if err != nil {
+			fail(c, 400, "INVALID_DECOY_CONFIG", err.Error())
+			return
+		}
+		updates["config"] = normalized
+	}
+	if req.Status != "" && req.Status != "enabled" && req.Status != "disabled" {
+		fail(c, 400, "INVALID_ARGUMENT", "蜜饵状态必须为 enabled 或 disabled")
+		return
+	}
+	if req.Status != "" {
+		updates["status"] = req.Status
+	}
+	updates["actual_status"] = "pending"
+	updates["last_error"] = ""
+	a.db.Model(&item).Updates(updates)
+	a.db.Preload("Node").First(&item, "id = ?", item.ID)
+	_ = a.agents.SendDecoyApply(item.NodeID)
+	ok(c, item)
+}
+
+func (a *API) deleteDecoy(c *gin.Context) {
+	var item store.Decoy
+	if a.db.First(&item, "id = ?", c.Param("id")).Error != nil {
+		fail(c, 404, "DECOY_NOT_FOUND", "蜜饵不存在")
+		return
+	}
+	a.db.Delete(&item)
+	_ = a.agents.SendDecoyApply(item.NodeID)
+	okEmpty(c)
+}
+
+func recordDecoyHit(tx *gorm.DB, decoyID, nodeID string, hitAt time.Time) error {
+	result := tx.Model(&store.Decoy{}).Where("id = ? AND node_id = ?", decoyID, nodeID).Updates(map[string]any{
+		"hit_count": gorm.Expr("hit_count + 1"), "last_hit_at": hitAt,
+	})
+	if result.Error != nil {
+		return result.Error
+	}
+	return nil
+}
+
+func (a *API) matchNetworkDecoys(ctx context.Context, tx *gorm.DB, source store.AttackEvent, laterAtSameTime []string) ([]store.AttackEvent, []store.Alert, error) {
+	if strings.HasPrefix(source.EventType, "decoy.") || len(source.Payload) == 0 {
+		return nil, nil, nil
+	}
+	var decoys []store.Decoy
+	if err := tx.Where("node_id = ? AND type = ? AND status = ?", source.NodeID, "network", "enabled").Find(&decoys).Error; err != nil {
+		return nil, nil, err
+	}
+	relatedEvents := []store.AttackEvent{}
+	createdAlerts := []store.Alert{}
+	for _, decoy := range decoys {
+		spec, isMatch, err := networkDecoyMatch(decoy, source.Payload)
+		if err != nil {
+			return nil, nil, fmt.Errorf("parse network decoy %s: %w", decoy.ID, err)
+		}
+		if !isMatch {
+			continue
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"decoy_id": decoy.ID, "decoy_name": decoy.Name, "decoy_type": decoy.Type,
+			"description": spec.Description, "source_event_id": source.EventID, "source_event_type": source.EventType,
+		})
+		tags, _ := json.Marshal([]string{"decoy", "correlated"})
+		matchedEvent := store.AttackEvent{
+			EventID: stableUUID("network-decoy-event", source.EventID+"|"+decoy.ID), NodeID: source.NodeID, DecoyID: decoy.ID, Service: "decoy", EventType: "decoy.network",
+			Timestamp: source.Timestamp, SrcIP: source.SrcIP, SrcPort: source.SrcPort, DstIP: source.DstIP, DstPort: source.DstPort,
+			Geo: source.Geo, ASN: source.ASN,
+			Payload: datatypes.JSON(payload), Tags: datatypes.JSON(tags), Detections: datatypes.JSON(`[]`), CreatedAt: time.Now(),
+		}
+		if a.analytics != nil {
+			receipt := store.EventReceipt{EventID: matchedEvent.EventID, NodeID: matchedEvent.NodeID, ReceivedAt: time.Now()}
+			result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&receipt)
+			if result.Error != nil {
+				return nil, nil, result.Error
+			}
+			var existing store.EventReceipt
+			if err := tx.First(&existing, "event_id = ?", matchedEvent.EventID).Error; err != nil {
+				return nil, nil, err
+			}
+			if existing.NodeID != matchedEvent.NodeID {
+				return nil, nil, errors.New("correlated event_id belongs to another node")
+			}
+			if existing.ProcessedAt != nil {
+				continue
+			}
+			canonical, err := a.analytics.Get(ctx, matchedEvent.EventID)
+			switch {
+			case err == nil:
+				matchedEvent = analytics.ToAttackEvent(canonical)
+				if matchedEvent.NodeID != source.NodeID || matchedEvent.DecoyID != decoy.ID {
+					return nil, nil, errors.New("correlated event_id canonical ownership mismatch")
+				}
+			case errors.Is(err, analytics.ErrNotFound):
+				if err := a.analytics.InsertEvent(ctx, analytics.FromAttackEvent(matchedEvent)); err != nil {
+					return nil, nil, fmt.Errorf("write correlated decoy event: %w", err)
+				}
+			default:
+				return nil, nil, fmt.Errorf("read correlated decoy event: %w", err)
+			}
+		} else {
+			result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&matchedEvent)
+			if result.Error != nil {
+				return nil, nil, result.Error
+			}
+			if result.RowsAffected == 0 {
+				var existing store.AttackEvent
+				if err := tx.First(&existing, "event_id = ?", matchedEvent.EventID).Error; err != nil {
+					return nil, nil, err
+				}
+				if existing.NodeID != matchedEvent.NodeID {
+					return nil, nil, errors.New("correlated event_id belongs to another node")
+				}
+				var receipt store.EventReceipt
+				err := tx.First(&receipt, "event_id = ?", matchedEvent.EventID).Error
+				if err == nil && receipt.ProcessedAt != nil {
+					continue
+				}
+				if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+					return nil, nil, err
+				}
+			}
+			receipt := store.EventReceipt{EventID: matchedEvent.EventID, NodeID: matchedEvent.NodeID, ReceivedAt: time.Now()}
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&receipt).Error; err != nil {
+				return nil, nil, err
+			}
+		}
+		if err := recordDecoyHit(tx, decoy.ID, source.NodeID, source.Timestamp); err != nil {
+			return nil, nil, err
+		}
+		alerts, err := a.createAlertAndIOC(ctx, tx, matchedEvent, laterAtSameTime)
+		if err != nil {
+			return nil, nil, err
+		}
+		now := time.Now()
+		result := tx.Model(&store.EventReceipt{}).Where("event_id = ? AND node_id = ? AND processed_at IS NULL", matchedEvent.EventID, matchedEvent.NodeID).Updates(map[string]any{"processed_at": now, "last_error": ""})
+		if result.Error != nil {
+			return nil, nil, fmt.Errorf("mark correlated event processed: %w", result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return nil, nil, errors.New("correlated event receipt already processed or missing")
+		}
+		relatedEvents = append(relatedEvents, matchedEvent)
+		createdAlerts = append(createdAlerts, alerts...)
+	}
+	return relatedEvents, createdAlerts, nil
+}
+
+func networkDecoyMatch(decoy store.Decoy, payload []byte) (decoyconfig.Spec, bool, error) {
+	spec, err := decoyconfig.Parse(decoy.Type, decoy.Config)
+	if err != nil {
+		return spec, false, err
+	}
+	return spec, bytes.Contains(payload, []byte(spec.Token)), nil
+}

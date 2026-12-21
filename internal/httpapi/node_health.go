@@ -163,3 +163,62 @@ func (v nodeView) heartbeatMessage() gin.H {
 	m["dark_ip_sync_status"] = v.DarkIPSyncStatus
 	return m
 }
+
+func (a *API) agentHeartbeat(c *gin.Context) {
+	node := c.MustGet("agent.node").(store.Node)
+	var req struct {
+		Version       string                      `json:"version"`
+		IP            string                      `json:"ip"`
+		IPs           []string                    `json:"ips"`
+		Interfaces    []protocol.NetworkInterface `json:"interfaces"`
+		TransportMode string                      `json:"transport_mode"`
+		OS            string                      `json:"os"`
+		Arch          string                      `json:"arch"`
+		Healthy       bool                        `json:"healthy"`
+	}
+	if c.ShouldBindJSON(&req) != nil {
+		fail(c, 400, "INVALID_ARGUMENT", "心跳格式错误")
+		return
+	}
+	if len(req.Version) > 64 || len(req.OS) > 64 || len(req.Arch) > 64 || len(req.IPs) > 128 || len(req.Interfaces) > 64 {
+		fail(c, 400, "INVALID_ARGUMENT", "心跳字段超过允许范围")
+		return
+	}
+	// A legacy HTTP heartbeat has no session or command correlation. It must
+	// neither supersede a live WebSocket nor renew its service observations.
+	if a.agents != nil {
+		unlock := a.agents.lockNode(node.ID)
+		defer unlock()
+		if a.agents.Online(node.ID) {
+			ok(c, gin.H{"server_time": time.Now().Unix(), "heartbeat_interval": 30})
+			return
+		}
+	}
+	status := "online"
+	if !req.Healthy {
+		status = "degraded"
+	}
+	now := time.Now()
+	hbUpdates := map[string]any{
+		"version": req.Version, "os": req.OS, "arch": req.Arch,
+		"status": status, "last_heartbeat_at": now, "health_observation": nil, "queued_events": 0,
+	}
+	if req.TransportMode != "" {
+		hbUpdates["transport_mode"] = normalizeTransportMode(req.TransportMode)
+	}
+	if len(req.Interfaces) > 0 {
+		hbUpdates["interfaces"] = normalizeNodeInterfaces(req.Interfaces)
+	}
+	a.db.Model(&node).Updates(hbUpdates)
+	reportedIPs := req.IPs
+	if req.IP != "" {
+		reportedIPs = append(append([]string(nil), reportedIPs...), req.IP)
+	}
+	updated, err := updateNodeAddressReport(a.db, node.ID, requestRemoteIP(c.Request), reportedIPs)
+	if err == nil {
+		node = updated
+	}
+	node.Status, node.Version, node.OS, node.Arch, node.LastHeartbeatAt = status, req.Version, req.OS, req.Arch, &now
+	a.hub.Broadcast("node.status", a.agents.nodeView(node, now))
+	ok(c, gin.H{"server_time": now.Unix(), "heartbeat_interval": 30})
+}

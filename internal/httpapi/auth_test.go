@@ -171,15 +171,21 @@ func TestAccountFailureCounterResetsOutsideWindow(t *testing.T) {
 }
 
 func TestNodeInstallerRouteHasNoSideEffectingGET(t *testing.T) {
-	source, err := os.ReadFile("server.go")
+	for _, filename := range []string{"routes.go", "server.go"} {
+		source, err := os.ReadFile(filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(source, []byte(`authed.GET("/nodes/:id/install"`)) {
+			t.Fatalf("side-effecting GET node installer route is registered in %s", filename)
+		}
+	}
+	routesSource, err := os.ReadFile("routes.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(source, []byte(`authed.GET("/nodes/:id/install"`)) {
-		t.Fatal("side-effecting GET node installer route is still registered")
-	}
-	if !bytes.Contains(source, []byte(`authed.POST("/nodes/:id/install", requireRoles("admin", "operator"), api.nodeInstall)`)) {
-		t.Fatal("role-protected POST node installer route is missing")
+	if !bytes.Contains(routesSource, []byte(`authed.POST("/nodes/:id/install", requireRoles("admin", "operator"), api.nodeInstall)`)) {
+		t.Fatal("role-protected POST node installer route is missing in routes.go")
 	}
 }
 

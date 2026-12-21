@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/honeynet/honeynet/internal/decoyconfig"
 	"github.com/honeynet/honeynet/internal/store"
 	"github.com/honeynet/honeynet/internal/webtemplate"
 	"gorm.io/datatypes"
@@ -144,144 +143,12 @@ func (a *API) deletePotTemplate(c *gin.Context) {
 	}
 }
 
-type decoyRequest struct {
-	NodeID string          `json:"node_id"`
-	Name   string          `json:"name"`
-	Type   string          `json:"type"`
-	Config json.RawMessage `json:"config"`
-	Status string          `json:"status"`
-}
-
-func validDecoyType(value string) bool {
-	return value == "credential" || value == "file" || value == "network"
-}
-
-func normalizeDecoyConfig(kind string, raw json.RawMessage) (datatypes.JSON, error) {
-	spec, err := decoyconfig.Parse(kind, raw)
-	if err != nil {
-		return nil, err
-	}
-	return datatypes.JSON(decoyconfig.Canonical(spec)), nil
-}
-
-func (a *API) listDecoys(c *gin.Context) {
-	p, s := page(c)
-	q := a.db.WithContext(c.Request.Context()).Model(&store.Decoy{})
-	if nodeID := c.Query("node_id"); nodeID != "" {
-		q = q.Where("node_id = ?", nodeID)
-	}
-	var items []store.Decoy
-	total, err := loadAssetPage(q.Preload("Node"), &items, p, s)
-	if err != nil {
-		fail(c, 503, "ASSET_UNAVAILABLE", "蜜饵列表暂不可用")
-		return
-	}
-	ok(c, pageResult(items, total, p, s))
-}
-func (a *API) createDecoy(c *gin.Context) {
-	var req decoyRequest
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, decoyconfig.MaxConfigBytes+4096)
-	if c.ShouldBindJSON(&req) != nil || req.NodeID == "" || req.Name == "" || !validDecoyType(req.Type) {
-		fail(c, 400, "INVALID_ARGUMENT", "节点、名称和有效蜜饵类型不能为空")
-		return
-	}
-	var node store.Node
-	if a.db.First(&node, "id = ?", req.NodeID).Error != nil {
-		fail(c, 404, "NODE_NOT_FOUND", "节点不存在")
-		return
-	}
-	if len(req.Config) == 0 {
-		req.Config = json.RawMessage("{}")
-	}
-	normalized, err := normalizeDecoyConfig(req.Type, req.Config)
-	if err != nil {
-		fail(c, 400, "INVALID_DECOY_CONFIG", err.Error())
-		return
-	}
-	req.Name = strings.TrimSpace(req.Name)
-	if req.Name == "" || len(req.Name) > 128 {
-		fail(c, 400, "INVALID_ARGUMENT", "蜜饵名称不能超过 128 个字符")
-		return
-	}
-	if req.Status == "" {
-		req.Status = "enabled"
-	}
-	if req.Status != "enabled" && req.Status != "disabled" {
-		fail(c, 400, "INVALID_ARGUMENT", "蜜饵状态必须为 enabled 或 disabled")
-		return
-	}
-	item := store.Decoy{Base: store.NewBase(), NodeID: req.NodeID, Name: req.Name, Type: req.Type, Config: normalized, Status: req.Status, ActualStatus: "pending"}
-	if a.db.Create(&item).Error != nil {
-		fail(c, 500, "CREATE_FAILED", "创建蜜饵失败")
-		return
-	}
-	a.db.Preload("Node").First(&item, "id = ?", item.ID)
-	_ = a.agents.SendDecoyApply(item.NodeID)
-	created(c, item)
-}
-func (a *API) updateDecoy(c *gin.Context) {
-	var item store.Decoy
-	if a.db.First(&item, "id = ?", c.Param("id")).Error != nil {
-		fail(c, 404, "DECOY_NOT_FOUND", "蜜饵不存在")
-		return
-	}
-	var req struct {
-		Name   string          `json:"name"`
-		Config json.RawMessage `json:"config"`
-		Status string          `json:"status"`
-	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, decoyconfig.MaxConfigBytes+4096)
-	if c.ShouldBindJSON(&req) != nil {
-		fail(c, 400, "INVALID_ARGUMENT", "请求格式错误")
-		return
-	}
-	updates := map[string]any{}
-	if req.Name != "" {
-		name := strings.TrimSpace(req.Name)
-		if name == "" || len(name) > 128 {
-			fail(c, 400, "INVALID_ARGUMENT", "蜜饵名称不能超过 128 个字符")
-			return
-		}
-		updates["name"] = name
-	}
-	if len(req.Config) > 0 {
-		normalized, err := normalizeDecoyConfig(item.Type, req.Config)
-		if err != nil {
-			fail(c, 400, "INVALID_DECOY_CONFIG", err.Error())
-			return
-		}
-		updates["config"] = normalized
-	}
-	if req.Status != "" && req.Status != "enabled" && req.Status != "disabled" {
-		fail(c, 400, "INVALID_ARGUMENT", "蜜饵状态必须为 enabled 或 disabled")
-		return
-	}
-	if req.Status != "" {
-		updates["status"] = req.Status
-	}
-	updates["actual_status"] = "pending"
-	updates["last_error"] = ""
-	a.db.Model(&item).Updates(updates)
-	a.db.Preload("Node").First(&item, "id = ?", item.ID)
-	_ = a.agents.SendDecoyApply(item.NodeID)
-	ok(c, item)
-}
-func (a *API) deleteDecoy(c *gin.Context) {
-	var item store.Decoy
-	if a.db.First(&item, "id = ?", c.Param("id")).Error != nil {
-		fail(c, 404, "DECOY_NOT_FOUND", "蜜饵不存在")
-		return
-	}
-	a.db.Delete(&item)
-	_ = a.agents.SendDecoyApply(item.NodeID)
-	okEmpty(c)
-}
-
 func (a *API) listIntelFeeds(c *gin.Context) {
 	var items []store.IntelFeed
 	a.db.Order("created_at DESC").Find(&items)
 	ok(c, items)
 }
+
 func validateFeed(rawURL, feedType string) bool {
 	if feedType != "csv" && feedType != "stix" && feedType != "taxii" {
 		return false
@@ -289,6 +156,7 @@ func validateFeed(rawURL, feedType string) bool {
 	parsed, err := url.Parse(rawURL)
 	return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != ""
 }
+
 func (a *API) createIntelFeed(c *gin.Context) {
 	var req struct {
 		Name     string          `json:"name"`
@@ -316,6 +184,7 @@ func (a *API) createIntelFeed(c *gin.Context) {
 	}
 	created(c, item)
 }
+
 func (a *API) updateIntelFeed(c *gin.Context) {
 	var item store.IntelFeed
 	if a.db.First(&item, "id = ?", c.Param("id")).Error != nil {
@@ -345,6 +214,7 @@ func (a *API) updateIntelFeed(c *gin.Context) {
 	a.db.First(&item, "id = ?", item.ID)
 	ok(c, item)
 }
+
 func (a *API) deleteIntelFeed(c *gin.Context) {
 	result := a.db.Delete(&store.IntelFeed{}, "id = ?", c.Param("id"))
 	if result.RowsAffected == 0 {
@@ -352,4 +222,49 @@ func (a *API) deleteIntelFeed(c *gin.Context) {
 		return
 	}
 	okEmpty(c)
+}
+
+func (a *API) listIOCs(c *gin.Context) {
+	p, s := page(c)
+	q := a.db.Model(&store.IOC{})
+	if t := c.Query("type"); t != "" {
+		q = q.Where("type = ?", t)
+	}
+	var total int64
+	q.Count(&total)
+	var items []store.IOC
+	q.Order("last_seen DESC").Offset((p - 1) * s).Limit(s).Find(&items)
+	ok(c, pageResult(items, total, p, s))
+}
+
+func (a *API) listAssets(c *gin.Context) {
+	type row struct {
+		ID         string `json:"id"`
+		Name       string `json:"name"`
+		IP         string `json:"ip"`
+		OS         string `json:"os"`
+		Arch       string `json:"arch"`
+		Status     string `json:"status"`
+		PotCount   int64  `json:"pot_count"`
+		OpenPorts  string `json:"open_ports"`
+		EventCount int64  `json:"event_count"`
+	}
+	var rows []row
+	a.db.Table("nodes n").Select("n.id,n.name,n.ip,n.os,n.arch,n.status,COUNT(DISTINCT p.id) AS pot_count,COALESCE(GROUP_CONCAT(DISTINCT p.port ORDER BY p.port), '') AS open_ports,0 AS event_count").Joins("LEFT JOIN pot_instances p ON p.node_id=n.id AND p.deleted_at IS NULL").Where("n.deleted_at IS NULL").Group("n.id,n.name,n.ip,n.os,n.arch,n.status").Order("n.created_at DESC").Scan(&rows)
+	if a.analytics != nil && len(rows) > 0 {
+		ids := make([]string, 0, len(rows))
+		for _, item := range rows {
+			ids = append(ids, item.ID)
+		}
+		if counts, err := a.analytics.CountByNodes(c.Request.Context(), ids); err == nil {
+			for index := range rows {
+				rows[index].EventCount = int64(counts[rows[index].ID])
+			}
+		}
+	} else if a.analytics == nil {
+		for index := range rows {
+			a.db.Model(&store.AttackEvent{}).Where("node_id = ?", rows[index].ID).Count(&rows[index].EventCount)
+		}
+	}
+	ok(c, rows)
 }
