@@ -47,8 +47,14 @@ func runOperationsBrowser(t *testing.T, local *aimodule.Runtime) {
 	if _, err := os.Stat(filepath.Join(api.cfg.WebDist, "index.html")); err != nil {
 		t.Fatal("build web before running browser integration")
 	}
-	check(db.AutoMigrate(&store.User{}, &store.AuditLog{}, &store.PlatformOEMSetting{}, &store.PotTemplate{}, &store.AIAnalysis{},
-		&store.OperationFollowup{}, &store.CoverageScope{}, &store.AssetMarker{}, &store.AssetMarkerHit{}, &store.Incident{}, &store.IncidentAlert{}))
+	check(db.AutoMigrate(
+		&store.NetworkDomain{}, &store.NodeDomainBinding{},
+		&store.TractionConnector{}, &store.TractionPolicy{}, &store.TractionLease{},
+		&store.NetworkDevice{}, &store.DarkIPLease{}, &store.SteeringDelivery{},
+		&store.User{}, &store.AuditLog{}, &store.PlatformOEMSetting{}, &store.PotTemplate{}, &store.AIAnalysis{},
+		&store.OperationFollowup{}, &store.CoverageScope{}, &store.AssetMarker{}, &store.AssetMarkerHit{}, &store.Incident{}, &store.IncidentAlert{},
+	))
+	check(store.EnsureDefaultNetworkDomain(db))
 	user := store.User{Base: store.NewBase(), Username: "operator", Role: "operator", Enabled: true, TokenVersion: 1, PasswordHash: "unused"}
 	check(db.Create(&user).Error)
 	api.tokens = NewTokenManager(uuid.NewString(), 5*time.Minute).WithUserStore(db)

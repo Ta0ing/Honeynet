@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -116,7 +117,7 @@ func TestInstallersConfigureNativeTemplateRoot(t *testing.T) {
 		call gin.HandlerFunc
 		want []string
 	}{
-		{name: "linux", path: "/install-agent.sh", call: api.installShell, want: []string{"--console-ca", "--cacert \"$CONSOLE_CA\"", "/download/templates/tar.gz", "/download/agent-guard/$OS/$ARCH", "honeynet-agent-guard", "--template-root \"$TEMPLATE_DIR/services\"", "--enroll-only", "tar -xzf"}},
+		{name: "linux", path: "/install-agent.sh", call: api.installShell, want: []string{"--console-ca", "--cacert \"$CONSOLE_CA\"", "/download/templates/tar.gz", "/download/agent-guard/$OS/$ARCH", "honeynet-agent-guard", "--template-root \"$TEMPLATE_DIR/services\"", "--enroll-only", "tar -xzf", "/Library/Honeynet/agent/libexec/honeynet-agent-guard", "/Library/Application Support/Honeynet/agent.json", "/Library/LaunchDaemons/com.honeynet.agent.plist", "launchctl bootstrap system"}},
 		{name: "windows", path: "/install-agent.ps1", call: api.installPowerShell, want: []string{"/download/templates/zip", "--template-root $templateRoot", "--enroll-only", "Expand-Archive"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -137,6 +138,15 @@ func TestInstallersConfigureNativeTemplateRoot(t *testing.T) {
 			for _, wanted := range test.want {
 				if !strings.Contains(recorder.Body.String(), wanted) {
 					t.Fatalf("installer does not contain %q", wanted)
+				}
+			}
+			if test.name == "linux" {
+				if shPath, err := exec.LookPath("sh"); err == nil {
+					cmd := exec.Command(shPath, "-n")
+					cmd.Stdin = strings.NewReader(script)
+					if out, err := cmd.CombinedOutput(); err != nil {
+						t.Fatalf("installShell failed sh -n syntax check: %v\n%s", err, string(out))
+					}
 				}
 			}
 		})

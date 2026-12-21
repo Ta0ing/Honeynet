@@ -352,7 +352,11 @@ func (g *AgentGateway) handleDarkIPConflictYield(nodeID, leaseID, darkIP, reason
 			known := decodeStringArray(domain.KnownActiveAddrs)
 			if !slices.Contains(known, yielded.DarkIP) && len(known) < maxDomainKnownActive {
 				known = append(known, yielded.DarkIP)
-				slices.Sort(known)
+				if _, canonical, normErr := steering.ParseUnicastAddrOrPrefixList(known, maxDomainKnownActive); normErr == nil {
+					known = canonical
+				} else {
+					slices.Sort(known)
+				}
 				encoded, _ := json.Marshal(known)
 				_ = tx.Model(&domain).Updates(map[string]any{
 					"known_active_addrs": datatypes.JSON(encoded),

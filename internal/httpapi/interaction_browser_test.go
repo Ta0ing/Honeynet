@@ -47,9 +47,15 @@ func runInteractionBrowser(t *testing.T, local *aimodule.Runtime) {
 	_, err = os.Stat(filepath.Join(api.cfg.WebDist, "index.html"))
 	must(err)
 	db := api.db
-	must(db.AutoMigrate(&store.PlatformOEMSetting{}, &store.PotTemplate{}, &store.AIAnalysis{},
+	must(db.AutoMigrate(
+		&store.NetworkDomain{}, &store.NodeDomainBinding{},
+		&store.TractionConnector{}, &store.TractionPolicy{}, &store.TractionLease{},
+		&store.NetworkDevice{}, &store.DarkIPLease{}, &store.SteeringDelivery{},
+		&store.PlatformOEMSetting{}, &store.PotTemplate{}, &store.AIAnalysis{},
 		&store.OperationFollowup{}, &store.CoverageScope{}, &store.AssetMarker{}, &store.AssetMarkerHit{},
-		&store.Incident{}, &store.IncidentAlert{}))
+		&store.Incident{}, &store.IncidentAlert{},
+	))
+	must(store.EnsureDefaultNetworkDomain(db))
 	api.ai, err = aimodule.NewRuntime(aimodule.Config{})
 	must(err)
 	api.piLocal = local

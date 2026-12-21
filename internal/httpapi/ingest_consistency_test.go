@@ -108,9 +108,15 @@ func newIngestTestAPI(t *testing.T, eventStore analytics.Store) (*API, *gorm.DB)
 func ingestTestAPIForDB(t *testing.T, db *gorm.DB, eventStore analytics.Store) *API {
 	t.Helper()
 	if err := db.AutoMigrate(
+		&store.NetworkDomain{}, &store.NodeDomainBinding{},
+		&store.TractionConnector{}, &store.TractionPolicy{}, &store.TractionLease{},
+		&store.NetworkDevice{}, &store.DarkIPLease{}, &store.SteeringDelivery{},
 		&store.AttackEvent{}, &store.EventReceipt{}, &store.Decoy{}, &store.Alert{},
 		&store.AlertRule{}, &store.AlertChannel{}, &store.AlertDelivery{}, &store.IOC{},
 	); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnsureDefaultNetworkDomain(db); err != nil {
 		t.Fatal(err)
 	}
 	matcher, err := detection.Compile(nil)

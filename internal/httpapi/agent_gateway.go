@@ -363,12 +363,14 @@ func (g *AgentGateway) BroadcastDetectionRules() {
 func (g *AgentGateway) handleHello(client *agentConnection, message AgentEnvelope) {
 	nodeID := client.nodeID
 	var payload struct {
-		Version       string                      `json:"version"`
-		OS            string                      `json:"os"`
-		Arch          string                      `json:"arch"`
-		Capabilities  []string                    `json:"capabilities"`
-		Interfaces    []protocol.NetworkInterface `json:"interfaces"`
-		TransportMode string                      `json:"transport_mode"`
+		Version           string                      `json:"version"`
+		OS                string                      `json:"os"`
+		Arch              string                      `json:"arch"`
+		Capabilities      []string                    `json:"capabilities"`
+		Interfaces        []protocol.NetworkInterface `json:"interfaces"`
+		TransportMode     string                      `json:"transport_mode"`
+		NetworkDomainHint string                      `json:"network_domain_hint"`
+		Domain            string                      `json:"domain"`
 	}
 	if json.Unmarshal(message.Payload, &payload) != nil {
 		return
@@ -387,6 +389,18 @@ func (g *AgentGateway) handleHello(client *agentConnection, message AgentEnvelop
 	}
 	if strings.TrimSpace(payload.TransportMode) != "" {
 		updates["transport_mode"] = normalizeTransportMode(payload.TransportMode)
+	}
+	domainHint := strings.TrimSpace(payload.NetworkDomainHint)
+	if domainHint == "" {
+		domainHint = strings.TrimSpace(payload.Domain)
+	}
+	if domainHint != "" {
+		var cur store.Node
+		if g.db.Select("primary_domain_id").First(&cur, "id = ?", nodeID).Error == nil && cur.PrimaryDomainID == "" {
+			if resolvedID := resolveNetworkDomainHint(g.db, domainHint); resolvedID != "" {
+				updates["primary_domain_id"] = resolvedID
+			}
+		}
 	}
 	if g.db.Model(&store.Node{}).Where("id = ?", nodeID).Updates(updates).Error != nil {
 		return
@@ -410,16 +424,20 @@ func hasDarkIPCapability(capabilities []string) bool {
 func (g *AgentGateway) handleHeartbeat(client *agentConnection, message AgentEnvelope) bool {
 	nodeID := client.nodeID
 	var payload struct {
-		Version        string                       `json:"version"`
-		IP             string                       `json:"ip"`
-		IPs            []string                     `json:"ips"`
-		Interfaces     []protocol.NetworkInterface  `json:"interfaces"`
-		TransportMode  string                       `json:"transport_mode"`
-		OS             string                       `json:"os"`
-		Arch           string                       `json:"arch"`
-		Capabilities   []string                     `json:"capabilities"`
-		DarkIPRevision int64                        `json:"dark_ip_revision"`
-		DarkIPs        []protocol.DarkIPObservation `json:"dark_ips"`
+		Version              string                       `json:"version"`
+		IP                   string                       `json:"ip"`
+		IPs                  []string                     `json:"ips"`
+		Interfaces           []protocol.NetworkInterface  `json:"interfaces"`
+		TransportMode        string                       `json:"transport_mode"`
+		NetworkDomainHint    string                       `json:"network_domain_hint"`
+		Domain               string                       `json:"domain"`
+		OS                   string                       `json:"os"`
+		Arch                 string                       `json:"arch"`
+		Capabilities         []string                     `json:"capabilities"`
+		DarkIPRevision       int64                        `json:"darkip_revision"`
+		LegacyDarkIPRevision int64                        `json:"dark_ip_revision"`
+		DarkIP               []protocol.DarkIPObservation `json:"darkip"`
+		LegacyDarkIPs        []protocol.DarkIPObservation `json:"dark_ips"`
 		observationPayload
 		Upgrade *nodeUpgradeReport     `json:"upgrade"`
 		Sense   *protocol.SenseStatus  `json:"sense"`
@@ -463,6 +481,16 @@ func (g *AgentGateway) handleHeartbeat(client *agentConnection, message AgentEnv
 		updates["transport_mode"] = tm
 		addressNode.TransportMode = tm
 	}
+	domainHint := strings.TrimSpace(payload.NetworkDomainHint)
+	if domainHint == "" {
+		domainHint = strings.TrimSpace(payload.Domain)
+	}
+	if addressNode.PrimaryDomainID == "" && domainHint != "" {
+		if resolvedID := resolveNetworkDomainHint(g.db, domainHint); resolvedID != "" {
+			updates["primary_domain_id"] = resolvedID
+			addressNode.PrimaryDomainID = resolvedID
+		}
+	}
 	if payload.Capabilities != nil {
 		updates["capabilities"] = normalizeCapabilities(payload.Capabilities)
 		g.mu.Lock()
@@ -486,7 +514,15 @@ func (g *AgentGateway) handleHeartbeat(client *agentConnection, message AgentEnv
 	if payload.Sense != nil {
 		g.updateSenseStatus(nodeID, *payload.Sense)
 	}
-	if g.checkDarkIPHeartbeat(client, addressNode, payload.DarkIPRevision, payload.DarkIPs) {
+	darkRevision := payload.DarkIPRevision
+	if darkRevision == 0 {
+		darkRevision = payload.LegacyDarkIPRevision
+	}
+	darkObs := payload.DarkIP
+	if len(darkObs) == 0 {
+		darkObs = payload.LegacyDarkIPs
+	}
+	if g.checkDarkIPHeartbeat(client, addressNode, darkRevision, darkObs) {
 		_ = g.sendDarkIPApplyLocked(client)
 	}
 	if g.upgrades != nil && payload.Upgrade != nil {

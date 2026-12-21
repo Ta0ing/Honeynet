@@ -333,3 +333,36 @@ func TestSteeringDispatcherSignedHTTPSAndSupersession(t *testing.T) {
 		t.Fatalf("expected exactly 1 webhook delivered (revoke only), got %d", gotCount)
 	}
 }
+
+func TestParseUnicastAddrOrPrefixListAndCIDRKnownAssets(t *testing.T) {
+	_, formatted, err := steering.ParseUnicastAddrOrPrefixList([]string{
+		"192.0.2.10/32",
+		"192.0.2.4/30",
+		"2001:db8:2::/126",
+	}, 64)
+	if err != nil {
+		t.Fatalf("ParseUnicastAddrOrPrefixList returned unexpected error: %v", err)
+	}
+	if len(formatted) != 3 || formatted[0] != "192.0.2.4/30" || formatted[1] != "192.0.2.10" || formatted[2] != "2001:db8:2::/126" {
+		t.Fatalf("unexpected canonical formatting: %v", formatted)
+	}
+	if _, _, err := steering.ParseUnicastAddrOrPrefixList([]string{"127.0.0.0/8"}, 64); err == nil {
+		t.Fatal("expected loopback CIDR rejection")
+	}
+
+	guard := steering.BuildProtectedSet(steering.ProtectedInputs{
+		DomainProtected:  []string{"192.0.2.1"},
+		KnownActiveAddrs: formatted,
+	})
+	preview, err := steering.PreviewDarkIPCandidates("192.0.2.0/29", nil, guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, excludedIP := range []string{"192.0.2.4", "192.0.2.5", "192.0.2.6"} {
+		for _, c := range preview.Candidates {
+			if c == excludedIP {
+				t.Fatalf("subnet-imported known active IP %s leaked into candidates: %v", excludedIP, preview.Candidates)
+			}
+		}
+	}
+}

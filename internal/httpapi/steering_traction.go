@@ -298,17 +298,41 @@ func presentTractionConnector(item store.TractionConnector, domainName string) g
 	}
 }
 
+type optionalStringField struct {
+	Set   bool
+	Value *string
+}
+
+func (f *optionalStringField) UnmarshalJSON(data []byte) error {
+	f.Set = true
+	if string(data) == "null" {
+		f.Value = nil
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	s = strings.TrimSpace(s)
+	if s == "" {
+		f.Value = nil
+		return nil
+	}
+	f.Value = &s
+	return nil
+}
+
 type tractionConnectorInput struct {
-	Name              string   `json:"name"`
-	NetworkDomainID   string   `json:"network_domain_id"`
-	DomainID          string   `json:"domain_id"`
-	Kind              string   `json:"kind"`
-	SyncMode          string   `json:"sync_mode"`
-	Enabled           *bool    `json:"enabled"`
-	TrustedProxyCIDRs []string `json:"trusted_proxy_cidrs"`
-	RequireSignature  *bool    `json:"require_signature"`
-	TargetPotID       *string  `json:"target_pot_id"`
-	TargetUpstream    string   `json:"target_upstream"`
+	Name              string              `json:"name"`
+	NetworkDomainID   string              `json:"network_domain_id"`
+	DomainID          string              `json:"domain_id"`
+	Kind              string              `json:"kind"`
+	SyncMode          string              `json:"sync_mode"`
+	Enabled           *bool               `json:"enabled"`
+	TrustedProxyCIDRs []string            `json:"trusted_proxy_cidrs"`
+	RequireSignature  *bool               `json:"require_signature"`
+	TargetPotID       optionalStringField `json:"target_pot_id"`
+	TargetUpstream    string              `json:"target_upstream"`
 	Config            *struct {
 		PushURL         string `json:"push_url"`
 		InboundSecret   string `json:"inbound_secret"`
@@ -442,7 +466,7 @@ func (a *API) createTractionConnector(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "INVALID_CONNECTOR", "可信 WAF 代理网段无效："+err.Error())
 		return
 	}
-	potID, upstream, targetNodeID, err := a.resolvePotOrUpstream(db, dID, in.TargetPotID, in.TargetUpstream)
+	potID, upstream, targetNodeID, err := a.resolvePotOrUpstream(db, dID, in.TargetPotID.Value, in.TargetUpstream)
 	if err != nil {
 		fail(c, http.StatusBadRequest, "INVALID_CONNECTOR", err.Error())
 		return
@@ -612,9 +636,9 @@ func (a *API) updateTractionConnector(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "INVALID_CONNECTOR", err.Error())
 		return
 	}
-	targetPotIn := in.TargetPotID
-	if targetPotIn == nil {
-		targetPotIn = before.TargetPotID
+	targetPotIn := before.TargetPotID
+	if in.TargetPotID.Set {
+		targetPotIn = in.TargetPotID.Value
 	}
 	targetUpIn := in.TargetUpstream
 	if strings.TrimSpace(targetUpIn) == "" {
@@ -942,17 +966,17 @@ func presentTractionPolicy(item store.TractionPolicy, domainName string) gin.H {
 }
 
 type tractionPolicyInput struct {
-	Name            string          `json:"name"`
-	Enabled         *bool           `json:"enabled"`
-	NetworkDomainID string          `json:"network_domain_id"`
-	DomainID        string          `json:"domain_id"`
-	ConnectorID     *string         `json:"connector_id"`
-	TriggerSource   string          `json:"trigger_source"`
-	MatchConditions json.RawMessage `json:"match_conditions"`
-	TargetPotID     *string         `json:"target_pot_id"`
-	TargetUpstream  string          `json:"target_upstream"`
-	TTLSeconds      int             `json:"ttl_seconds"`
-	Revision        int64           `json:"revision"`
+	Name            string              `json:"name"`
+	Enabled         *bool               `json:"enabled"`
+	NetworkDomainID string              `json:"network_domain_id"`
+	DomainID        string              `json:"domain_id"`
+	ConnectorID     optionalStringField `json:"connector_id"`
+	TriggerSource   string              `json:"trigger_source"`
+	MatchConditions json.RawMessage     `json:"match_conditions"`
+	TargetPotID     optionalStringField `json:"target_pot_id"`
+	TargetUpstream  string              `json:"target_upstream"`
+	TTLSeconds      int                 `json:"ttl_seconds"`
+	Revision        int64               `json:"revision"`
 }
 
 func (a *API) listTractionPolicies(c *gin.Context) {
@@ -1013,19 +1037,19 @@ func (a *API) createTractionPolicy(c *gin.Context) {
 	}
 	var connID *string
 	fallbackUpstream := in.TargetUpstream
-	if in.ConnectorID != nil && strings.TrimSpace(*in.ConnectorID) != "" {
-		cid := strings.TrimSpace(*in.ConnectorID)
+	if in.ConnectorID.Value != nil && strings.TrimSpace(*in.ConnectorID.Value) != "" {
+		cid := strings.TrimSpace(*in.ConnectorID.Value)
 		var conn store.TractionConnector
 		if err := db.First(&conn, "id = ?", cid).Error; err != nil || store.EffectiveDomainID(conn.DomainID) != dID {
 			fail(c, http.StatusBadRequest, "INVALID_POLICY", "所选 WAF 连接器不存在或不属于当前网络域")
 			return
 		}
 		connID = &cid
-		if strings.TrimSpace(fallbackUpstream) == "" && in.TargetPotID == nil {
+		if strings.TrimSpace(fallbackUpstream) == "" && in.TargetPotID.Value == nil {
 			fallbackUpstream = conn.TargetUpstream
 		}
 	}
-	potID, upstream, _, err := a.resolvePotOrUpstream(db, dID, in.TargetPotID, fallbackUpstream)
+	potID, upstream, _, err := a.resolvePotOrUpstream(db, dID, in.TargetPotID.Value, fallbackUpstream)
 	if err != nil {
 		fail(c, http.StatusBadRequest, "INVALID_POLICY", err.Error())
 		return
@@ -1122,9 +1146,9 @@ func (a *API) updateTractionPolicy(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "INVALID_POLICY", err.Error())
 		return
 	}
-	connIn := in.ConnectorID
-	if connIn == nil {
-		connIn = before.ConnectorID
+	connIn := before.ConnectorID
+	if in.ConnectorID.Set {
+		connIn = in.ConnectorID.Value
 	}
 	var connID *string
 	if connIn != nil && strings.TrimSpace(*connIn) != "" {
@@ -1136,9 +1160,9 @@ func (a *API) updateTractionPolicy(c *gin.Context) {
 		}
 		connID = &cid
 	}
-	potIn := in.TargetPotID
-	if potIn == nil {
-		potIn = before.TargetPotID
+	potIn := before.TargetPotID
+	if in.TargetPotID.Set {
+		potIn = in.TargetPotID.Value
 	}
 	upIn := in.TargetUpstream
 	if strings.TrimSpace(upIn) == "" {

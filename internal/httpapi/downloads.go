@@ -207,24 +207,37 @@ case "$MACHINE" in
   loongarch64) ARCH=loong64 ;;
   *) echo "unsupported architecture: $MACHINE" >&2; exit 1 ;;
 esac
-PREFIX=/opt/honeynet-agent
+if [ "$OS" = "darwin" ]; then
+  PREFIX=/Library/Honeynet/agent
+  CONFIG_DIR="/Library/Application Support/Honeynet"
+  STATE_DIR="$CONFIG_DIR/state"
+  LOG_DIR=/Library/Logs/Honeynet
+  PLIST_TARGET=/Library/LaunchDaemons/com.honeynet.agent.plist
+else
+  PREFIX=/opt/honeynet-agent
+  CONFIG_DIR=/etc/honeynet
+  STATE_DIR=/var/lib/honeynet-agent
+  LOG_DIR=/var/log
+  PLIST_TARGET=""
+fi
 BIN=$PREFIX/bin/honeynet-agent
 GUARD=$PREFIX/libexec/honeynet-agent-guard
 LEGACY_BIN=/usr/local/bin/honeynet-agent
 BIN_DOWNLOAD=/tmp/honeynet-agent-$$
-CONFIG_DIR=/etc/honeynet
-if [ -e "$CONFIG_DIR/builtin-agent.json" ] ||
+if [ -e "$CONFIG_DIR/builtin-agent.json" ] || [ -e /etc/honeynet/builtin-agent.json ] ||
    grep -Fq 'builtin-agent.json' /etc/systemd/system/honeynet-agent.service 2>/dev/null ||
-   { [ ! -f "$CONFIG_DIR/agent.json" ] && { [ -e "$CONFIG_DIR/server.yaml" ] || [ -e /etc/systemd/system/honeynet-server.service ]; }; }; then
+   { [ ! -f "$CONFIG_DIR/agent.json" ] && { [ -e "$CONFIG_DIR/server.yaml" ] || [ -e /etc/honeynet/server.yaml ] || [ -e /etc/systemd/system/honeynet-server.service ]; }; }; then
   echo "Honeynet Server host detected. Use the Server installer to manage the built-in Agent." >&2
   exit 1
 fi
-STATE_DIR=/var/lib/honeynet-agent
 TEMPLATE_DIR=$PREFIX/templates/web
 TEMPLATE_ARCHIVE=/tmp/honeynet-web-templates-$$.tar.gz
 GUARD_DOWNLOAD=/tmp/honeynet-agent-guard-$$
 trap 'rm -f "$BIN_DOWNLOAD" "$TEMPLATE_ARCHIVE" "$GUARD_DOWNLOAD"' EXIT INT TERM
-mkdir -p "$CONFIG_DIR" "$STATE_DIR" "$PREFIX/bin" "$TEMPLATE_DIR"
+mkdir -p "$CONFIG_DIR" "$STATE_DIR" "$PREFIX/bin" "$TEMPLATE_DIR" "$LOG_DIR"
+if [ "$OS" = "darwin" ]; then
+  chmod 0700 "$CONFIG_DIR" "$STATE_DIR"
+fi
 if [ -n "$PROXY_URL" ]; then
   HTTPS_PROXY="$PROXY_URL"
   HTTP_PROXY="$PROXY_URL"
@@ -267,7 +280,9 @@ else
   echo "sha256sum or shasum is required" >&2
   exit 1
 fi
-if command -v systemctl >/dev/null 2>&1; then
+if [ "$OS" = "darwin" ] && command -v launchctl >/dev/null 2>&1; then
+  launchctl bootout system/com.honeynet.agent >/dev/null 2>&1 || true
+elif command -v systemctl >/dev/null 2>&1; then
   systemctl stop honeynet-agent.service >/dev/null 2>&1 || true
 fi
 mkdir -p "$PREFIX/bin" "$PREFIX/libexec"
@@ -279,7 +294,10 @@ fi
 restore_agent_install() {
   if [ -f "$BIN.install-backup" ]; then
     mv -f "$BIN.install-backup" "$BIN"
-    if command -v systemctl >/dev/null 2>&1; then
+    if [ "$OS" = "darwin" ] && command -v launchctl >/dev/null 2>&1 && [ -f "$PLIST_TARGET" ]; then
+      launchctl bootstrap system "$PLIST_TARGET" >/dev/null 2>&1 || true
+      launchctl kickstart -k system/com.honeynet.agent >/dev/null 2>&1 || true
+    elif command -v systemctl >/dev/null 2>&1; then
       systemctl start honeynet-agent.service >/dev/null 2>&1 || true
     fi
   fi
@@ -298,7 +316,41 @@ if [ -n "$PROXY_URL" ]; then set -- "$@" --proxy "$PROXY_URL"; fi
 if [ -n "$DOMAIN_HINT" ]; then set -- "$@" --domain "$DOMAIN_HINT"; fi
 "$BIN" "$@"
 "$BIN" --config "$CONFIG_DIR/agent.json" --enroll-only
-if command -v systemctl >/dev/null 2>&1; then
+if [ "$OS" = "darwin" ] && command -v launchctl >/dev/null 2>&1; then
+  cat > "$PLIST_TARGET" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.honeynet.agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Library/Honeynet/agent/libexec/honeynet-agent-guard</string>
+    <string>/Library/Honeynet/agent/bin/honeynet-agent</string>
+    <string>--config</string>
+    <string>/Library/Application Support/Honeynet/agent.json</string>
+    <string>--state-dir</string>
+    <string>/Library/Application Support/Honeynet/state</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>5</integer>
+  <key>StandardOutPath</key>
+  <string>/Library/Logs/Honeynet/agent.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Library/Logs/Honeynet/agent.err.log</string>
+</dict>
+</plist>
+PLIST
+  chmod 0644 "$PLIST_TARGET"
+  chown root:wheel "$PLIST_TARGET" 2>/dev/null || true
+  launchctl bootstrap system "$PLIST_TARGET"
+  launchctl kickstart -k system/com.honeynet.agent
+elif command -v systemctl >/dev/null 2>&1; then
   cat > /etc/systemd/system/honeynet-agent.service <<'UNIT'
 [Unit]
 Description=Honeynet Agent

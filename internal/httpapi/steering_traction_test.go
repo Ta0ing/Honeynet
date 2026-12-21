@@ -299,6 +299,32 @@ func TestTractionInternalDetectionAutoTriggerAntiLoopAndEventProvenance(t *testi
 		},
 	}, http.StatusCreated, &policy)
 
+	// Verify target_pot_id can be bound and subsequently cleared via empty string "" on PUT.
+	tempPot := store.PotInstance{
+		Base: store.NewBase(), NodeID: node.ID, ServiceCode: "http",
+		Name: "temp-pot", Port: 18081, Config: []byte(`{"bind":"192.0.2.30"}`), DesiredStatus: "stopped",
+	}
+	if err := env.db.Create(&tempPot).Error; err != nil {
+		t.Fatal(err)
+	}
+	polID := policy["id"].(string)
+	env.doJSON("admin", http.MethodPut, "/api/v1/steering/traction/policies/"+polID, map[string]any{
+		"target_pot_id":   tempPot.ID,
+		"target_upstream": "192.0.2.30:18081",
+		"revision":        1,
+	}, http.StatusOK, &policy)
+	if policy["target_pot_id"] != tempPot.ID {
+		t.Fatalf("expected target_pot_id bound, got %+v", policy)
+	}
+	env.doJSON("admin", http.MethodPut, "/api/v1/steering/traction/policies/"+polID, map[string]any{
+		"target_pot_id":   "",
+		"target_upstream": "192.0.2.30:18080",
+		"revision":        2,
+	}, http.StatusOK, &policy)
+	if policy["target_pot_id"] != nil {
+		t.Fatalf("expected target_pot_id cleared when empty string sent, got %+v", policy["target_pot_id"])
+	}
+
 	// 1. Direct high-severity web attack event from 203.0.113.99 auto-triggers a TractionLease.
 	now := time.Now().UTC().Add(-1 * time.Minute).Truncate(time.Second)
 	directHits, _ := json.Marshal([]detection.Hit{{

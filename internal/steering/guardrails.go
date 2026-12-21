@@ -132,6 +132,55 @@ func ParseAddrOrPrefixList(entries []string, maxItems int) ([]netip.Prefix, []st
 	return prefixes, formatted, nil
 }
 
+// ParseUnicastAddrOrPrefixList parses, validates and canonicalizes a list of
+// usable unicast host IPs or subnet CIDRs (rejecting loopback, link-local,
+// multicast, unspecified or reserved ranges). Single-host /32 and /128 entries
+// are formatted as canonical host IPs; shorter prefixes as masked CIDRs.
+func ParseUnicastAddrOrPrefixList(entries []string, maxItems int) ([]netip.Prefix, []string, error) {
+	if maxItems > 0 && len(entries) > maxItems {
+		return nil, nil, fmt.Errorf("地址条目数量超过上限 (%d)", maxItems)
+	}
+	prefixes := make([]netip.Prefix, 0, len(entries))
+	for i, raw := range entries {
+		text := strings.TrimSpace(raw)
+		if text == "" {
+			continue
+		}
+		if strings.Contains(text, "/") {
+			pfx, err := ParseCanonicalPrefix(text)
+			if err != nil {
+				return nil, nil, fmt.Errorf("第 %d 项网段无效：%w", i+1, err)
+			}
+			addr := pfx.Addr()
+			if !addr.IsGlobalUnicast() || (addr.Is4() && (ipv4ThisNetwork.Contains(addr) || ipv4FutureClassE.Contains(addr) || addr == ipv4Broadcast)) {
+				return nil, nil, fmt.Errorf("第 %d 项网段不能使用回环、链路本地、组播或保留地址", i+1)
+			}
+			prefixes = append(prefixes, pfx)
+			continue
+		}
+		addr, err := ParseCanonicalHostIP(text)
+		if err != nil {
+			return nil, nil, fmt.Errorf("第 %d 项地址无效：%w", i+1, err)
+		}
+		bits := 128
+		if addr.Is4() {
+			bits = 32
+		}
+		prefixes = append(prefixes, netip.PrefixFrom(addr, bits))
+	}
+	slices.SortFunc(prefixes, comparePrefixes)
+	prefixes = slices.Compact(prefixes)
+	formatted := make([]string, len(prefixes))
+	for i, pfx := range prefixes {
+		if (pfx.Addr().Is4() && pfx.Bits() == 32) || (pfx.Addr().Is6() && pfx.Bits() == 128) {
+			formatted[i] = pfx.Addr().String()
+		} else {
+			formatted[i] = pfx.String()
+		}
+	}
+	return prefixes, formatted, nil
+}
+
 // ValidateUpstream validates a target honeypot upstream ("host:port" or HTTP(S) URL).
 func ValidateUpstream(raw string) (string, error) {
 	text := strings.TrimSpace(raw)

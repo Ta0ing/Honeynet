@@ -48,7 +48,13 @@ func startRoundTripAgent(t *testing.T, api *API, dir string, intercept func(http
 			t.Fatal(err)
 		}
 	}
-	check(db.AutoMigrate(&store.Node{}, &store.NodeSenseConfig{}, &store.PotInstance{}, &store.DetectionRule{}))
+	check(db.AutoMigrate(
+		&store.NetworkDomain{}, &store.NodeDomainBinding{},
+		&store.TractionConnector{}, &store.TractionPolicy{}, &store.TractionLease{},
+		&store.NetworkDevice{}, &store.DarkIPLease{}, &store.SteeringDelivery{},
+		&store.Node{}, &store.NodeSenseConfig{}, &store.PotInstance{}, &store.DetectionRule{},
+	))
+	check(store.EnsureDefaultNetworkDomain(db))
 	check(db.FirstOrCreate(&store.PotService{Code: "http", Name: "HTTP", DefaultPort: 8080}).Error)
 	api.agents = NewAgentGateway(db, api.hub)
 	ca, err := nodepki.LoadOrCreate(t.TempDir(), []string{"127.0.0.1"}, 30*24*time.Hour)

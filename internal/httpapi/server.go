@@ -1034,10 +1034,12 @@ func (a *API) installCommands(nodeID, token string) gin.H {
 func (a *API) installCommandsWithRelay(nodeID, token string, relay store.DomainRelayMeta) gin.H {
 	agentURL := a.effectiveAgentURL(relay)
 	psExtra := ""
-	dockerExtra := ""
+	dockerEnvExtra := ""
+	dockerArgExtra := ""
 	if proxyURL := strings.TrimSpace(relay.ProxyURL); proxyURL != "" {
 		psExtra = " -Proxy " + powerShellQuote(proxyURL)
-		dockerExtra = " -e HTTPS_PROXY=" + shellQuote(proxyURL) + " --proxy " + shellQuote(proxyURL)
+		dockerEnvExtra = " -e HTTPS_PROXY=" + shellQuote(proxyURL) + " -e HTTP_PROXY=" + shellQuote(proxyURL)
+		dockerArgExtra = " --proxy " + shellQuote(proxyURL)
 	}
 	windowsCommand := fmt.Sprintf("$script=Join-Path $env:TEMP ('honeynet-install-'+[Guid]::NewGuid().ToString('N')+'.ps1'); try { Invoke-WebRequest -UseBasicParsing %s -OutFile $script; . $script; Install-HoneynetAgent -Server %s -AgentURL %s -CASHA256 %s -NodeID %s -Token %s%s } finally { Remove-Item -Force -ErrorAction SilentlyContinue $script }",
 		powerShellQuote(a.cfg.PublicURL+"/download/install-agent.ps1"), powerShellQuote(a.cfg.PublicURL), powerShellQuote(agentURL), powerShellQuote(a.pki.CAFingerprint()), powerShellQuote(nodeID), powerShellQuote(token), psExtra)
@@ -1047,8 +1049,8 @@ func (a *API) installCommandsWithRelay(nodeID, token string, relay store.DomainR
 			powerShellQuote(caBase64), powerShellQuote(a.cfg.PublicURL+"/download/install-agent.ps1"), powerShellQuote(a.cfg.PublicURL), powerShellQuote(agentURL), powerShellQuote(a.pki.CAFingerprint()), powerShellQuote(nodeID), powerShellQuote(token), psExtra)
 	}
 	linuxCommand := a.installCommandWithRelay(nodeID, token, relay)
-	dockerCommand := fmt.Sprintf("docker run -d --name honeynet-agent --restart unless-stopped -e HONEYPOT_IMMUTABLE_RUNTIME=1 -v honeynet-agent-state:/var/lib/honeynet-agent honeynet/agent:latest --server %s --agent-url %s --ca-sha256 %s --node-id %s --registration-token %s --disable-self-update%s",
-		shellQuote(a.cfg.PublicURL), shellQuote(agentURL), shellQuote(a.pki.CAFingerprint()), shellQuote(nodeID), shellQuote(token), dockerExtra)
+	dockerCommand := fmt.Sprintf("docker run -d --name honeynet-agent --restart unless-stopped -e HONEYPOT_IMMUTABLE_RUNTIME=1%s -v honeynet-agent-state:/var/lib/honeynet-agent honeynet/agent:latest --server %s --agent-url %s --ca-sha256 %s --node-id %s --registration-token %s --disable-self-update%s",
+		dockerEnvExtra, shellQuote(a.cfg.PublicURL), shellQuote(agentURL), shellQuote(a.pki.CAFingerprint()), shellQuote(nodeID), shellQuote(token), dockerArgExtra)
 	return gin.H{
 		"linux":               linuxCommand,
 		"darwin":              linuxCommand,
@@ -2314,14 +2316,15 @@ func (a *API) registerAgent(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Version       string                      `json:"version"`
-		IP            string                      `json:"ip"`
-		IPs           []string                    `json:"ips"`
-		Interfaces    []protocol.NetworkInterface `json:"interfaces"`
-		TransportMode string                      `json:"transport_mode"`
-		Domain        string                      `json:"domain"`
-		OS            string                      `json:"os"`
-		Arch          string                      `json:"arch"`
+		Version           string                      `json:"version"`
+		IP                string                      `json:"ip"`
+		IPs               []string                    `json:"ips"`
+		Interfaces        []protocol.NetworkInterface `json:"interfaces"`
+		TransportMode     string                      `json:"transport_mode"`
+		NetworkDomainHint string                      `json:"network_domain_hint"`
+		Domain            string                      `json:"domain"`
+		OS                string                      `json:"os"`
+		Arch              string                      `json:"arch"`
 	}
 	if c.ShouldBindJSON(&req) != nil {
 		fail(c, 400, "INVALID_ARGUMENT", "节点信息格式错误")
@@ -2362,11 +2365,13 @@ func (a *API) registerAgent(c *gin.Context) {
 		if len(req.Interfaces) > 0 {
 			updates["interfaces"] = normalizeNodeInterfaces(req.Interfaces)
 		}
-		if node.PrimaryDomainID == "" && strings.TrimSpace(req.Domain) != "" {
-			hint := strings.TrimSpace(req.Domain)
-			var dom store.NetworkDomain
-			if tx.Where("id = ? OR slug = ?", hint, strings.ToLower(hint)).First(&dom).Error == nil && dom.ID != store.DefaultNetworkDomainID {
-				updates["primary_domain_id"] = dom.ID
+		domainHint := strings.TrimSpace(req.NetworkDomainHint)
+		if domainHint == "" {
+			domainHint = strings.TrimSpace(req.Domain)
+		}
+		if node.PrimaryDomainID == "" && domainHint != "" {
+			if resolvedID := resolveNetworkDomainHint(tx, domainHint); resolvedID != "" {
+				updates["primary_domain_id"] = resolvedID
 			}
 		}
 		if hasCurrentCertificate {

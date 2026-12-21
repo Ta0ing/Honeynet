@@ -255,25 +255,9 @@ func (in networkDomainInput) normalize(isDefault bool) (store.NetworkDomain, err
 	if err != nil {
 		return out, err
 	}
-	if len(in.KnownActiveAddrs) > maxDomainKnownActive {
-		return out, errors.New("已知活跃资产 IP 不能超过 4096 项")
-	}
-	knownAddrs := make([]netip.Addr, 0, len(in.KnownActiveAddrs))
-	for _, raw := range in.KnownActiveAddrs {
-		if strings.TrimSpace(raw) == "" {
-			continue
-		}
-		addr, parseErr := steering.ParseCanonicalHostIP(raw)
-		if parseErr != nil {
-			return out, errors.New("已知活跃资产须为有效的单播主机 IP")
-		}
-		knownAddrs = append(knownAddrs, addr)
-	}
-	slices.SortFunc(knownAddrs, netip.Addr.Compare)
-	knownAddrs = slices.Compact(knownAddrs)
-	knownStrings := make([]string, len(knownAddrs))
-	for i, addr := range knownAddrs {
-		knownStrings[i] = addr.String()
+	_, knownStrings, err := steering.ParseUnicastAddrOrPrefixList(in.KnownActiveAddrs, maxDomainKnownActive)
+	if err != nil {
+		return out, err
 	}
 
 	relayRaw, err := validateRelayMeta(in.RelayMeta)
@@ -646,17 +630,10 @@ func (a *API) importDomainKnownAssets(c *gin.Context) {
 			rawEntries = append(rawEntries, cell)
 		}
 	}
-	parsed := make([]netip.Addr, 0, len(rawEntries))
-	for i, raw := range rawEntries {
-		if strings.TrimSpace(raw) == "" {
-			continue
-		}
-		addr, err := steering.ParseCanonicalHostIP(raw)
-		if err != nil {
-			fail(c, http.StatusBadRequest, "INVALID_IMPORT", "第 "+strconv.Itoa(i+1)+" 项地址无效："+err.Error())
-			return
-		}
-		parsed = append(parsed, addr)
+	_, parsedFormatted, parseErr := steering.ParseUnicastAddrOrPrefixList(rawEntries, maxDomainKnownActive)
+	if parseErr != nil {
+		fail(c, http.StatusBadRequest, "INVALID_IMPORT", parseErr.Error())
+		return
 	}
 
 	db := a.db.WithContext(c.Request.Context()).Session(&gorm.Session{Logger: logger.Discard})
@@ -671,33 +648,27 @@ func (a *API) importDomainKnownAssets(c *gin.Context) {
 		return
 	}
 
-	existingSet := map[netip.Addr]bool{}
-	combined := make([]netip.Addr, 0, len(parsed))
+	existingSet := map[string]bool{}
+	combinedRaw := make([]string, 0, len(parsedFormatted))
 	if mode == "merge" {
-		for _, s := range decodeStringArray(before.KnownActiveAddrs) {
-			if addr, err := netip.ParseAddr(s); err == nil {
-				existingSet[addr] = true
-				combined = append(combined, addr)
-			}
+		_, existingCanonical, _ := steering.ParseUnicastAddrOrPrefixList(decodeStringArray(before.KnownActiveAddrs), 0)
+		for _, item := range existingCanonical {
+			existingSet[item] = true
+			combinedRaw = append(combinedRaw, item)
 		}
 	}
 	added := 0
-	for _, addr := range parsed {
-		if !existingSet[addr] {
-			existingSet[addr] = true
-			combined = append(combined, addr)
+	for _, item := range parsedFormatted {
+		if !existingSet[item] {
+			existingSet[item] = true
+			combinedRaw = append(combinedRaw, item)
 			added++
 		}
 	}
-	slices.SortFunc(combined, netip.Addr.Compare)
-	combined = slices.Compact(combined)
-	if len(combined) > maxDomainKnownActive {
+	_, formatted, normErr := steering.ParseUnicastAddrOrPrefixList(combinedRaw, maxDomainKnownActive)
+	if normErr != nil {
 		fail(c, http.StatusBadRequest, "INVALID_IMPORT", "导入后活跃资产总数超过 4096 项上限")
 		return
-	}
-	formatted := make([]string, len(combined))
-	for i, addr := range combined {
-		formatted[i] = addr.String()
 	}
 	encoded, _ := json.Marshal(formatted)
 	nextRev := in.Revision + 1
@@ -837,6 +808,23 @@ func domainExists(db *gorm.DB, domainID string) bool {
 		return false
 	}
 	return count > 0
+}
+
+// resolveNetworkDomainHint resolves a domain UUID or slug supplied by an Agent's
+// --domain / network_domain_hint flag into a non-default NetworkDomain ID.
+func resolveNetworkDomainHint(db *gorm.DB, rawHint string) string {
+	hint := strings.TrimSpace(rawHint)
+	if db == nil || hint == "" {
+		return ""
+	}
+	var dom store.NetworkDomain
+	if err := db.Where("id = ? OR slug = ?", hint, strings.ToLower(hint)).First(&dom).Error; err != nil {
+		return ""
+	}
+	if dom.ID == "" || dom.ID == store.DefaultNetworkDomainID {
+		return ""
+	}
+	return dom.ID
 }
 
 func loadDomainNames(db *gorm.DB) map[string]string {

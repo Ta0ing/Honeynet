@@ -14,6 +14,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/honeynet/honeynet/internal/agent/protocol"
+	"github.com/honeynet/honeynet/internal/agentupdate"
+	"github.com/honeynet/honeynet/internal/alerting"
 	"github.com/honeynet/honeynet/internal/config"
 	"github.com/honeynet/honeynet/internal/nodepki"
 	"github.com/honeynet/honeynet/internal/steering"
@@ -77,13 +79,19 @@ func newSteeringTestEnv(t *testing.T) *steeringTestEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	signer, err := agentupdate.LoadOrCreateSigner(cfg.PKIDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	api := &API{
 		cfg:          cfg,
 		db:           tracedDB,
 		tokens:       NewTokenManager(cfg.JWTSecret, time.Hour).WithUserStore(tracedDB),
 		hub:          NewHub(),
+		alerts:       alerting.NewDispatcher(tracedDB, cfg.PublicURL),
 		pki:          authority,
+		updateSigner: signer,
 		detection:    &detectionRuntime{},
 		loginLimiter: newLoginAttemptLimiter(),
 	}
@@ -261,18 +269,18 @@ func TestNetworkDomainsCRUDRBACAndRelayInstall(t *testing.T) {
 		env.doJSON(role, http.MethodPost, "/api/v1/network-domains", map[string]any{"slug": "x", "name": "x"}, http.StatusForbidden, nil)
 	}
 
-	// Optimistic revision check + CSV/text known-assets import by operator.
+	// Optimistic revision check + CSV/text known-assets import (including subnet CIDR!) by operator.
 	var importRes struct {
 		Revision int64 `json:"revision"`
 		Added    int   `json:"added"`
 		Total    int   `json:"total"`
 	}
 	env.doJSON("operator", http.MethodPost, "/api/v1/network-domains/"+dmz.ID+"/known-assets:import", map[string]any{
-		"csv":      "ip,comment\n198.51.100.30,erp\n198.51.100.10,dup\n",
+		"csv":      "ip,comment\n198.51.100.30,erp\n198.51.100.64/28,subnet\n198.51.100.10,dup\n",
 		"mode":     "merge",
 		"revision": 1,
 	}, http.StatusOK, &importRes)
-	if importRes.Revision != 2 || importRes.Added != 1 || importRes.Total != 3 {
+	if importRes.Revision != 2 || importRes.Added != 2 || importRes.Total != 4 {
 		t.Fatalf("unexpected import result: %+v", importRes)
 	}
 	// Stale revision 1 now fails with 409.
@@ -301,6 +309,13 @@ func TestNetworkDomainsCRUDRBACAndRelayInstall(t *testing.T) {
 		if !strings.Contains(cmdText, "relay.example.invalid:8443") || !strings.Contains(cmdText, "proxy.example.invalid:3128") {
 			t.Fatalf("%s installer missing relay/proxy flags: %s", platform, cmdText)
 		}
+	}
+	dockerCmd, _ := createdNode.InstallCommands["docker"].(string)
+	envPos := strings.Index(dockerCmd, "-e HTTPS_PROXY=")
+	imgPos := strings.Index(dockerCmd, "honeynet/agent:latest")
+	argPos := strings.Index(dockerCmd, "--proxy ")
+	if envPos < 0 || imgPos < 0 || argPos < 0 || envPos > imgPos || argPos < imgPos {
+		t.Fatalf("docker command placed -e HTTPS_PROXY after image name or --proxy before image: %s", dockerCmd)
 	}
 
 	// Bind secondary NIC via PUT /nodes/:id/domains and filter GET /nodes?network_domain_id=...
