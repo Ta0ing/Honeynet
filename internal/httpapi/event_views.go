@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/gin-gonic/gin"
+	"github.com/honeynet/honeynet/internal/agent/protocol"
 	"github.com/honeynet/honeynet/internal/store"
 	"github.com/honeynet/honeynet/internal/threatintel"
 	"gorm.io/datatypes"
@@ -23,11 +24,15 @@ const maskedEventCredentialValue = "••••••••"
 // be replaced with a NAT/public address.
 type attackEventView struct {
 	store.AttackEvent
-	NodeName      string `json:"node_name"`
-	NodeAddress   string `json:"node_address"`
-	NodePublicIP  string `json:"node_public_ip"`
-	DisplayDstIP  string `json:"display_dst_ip"`
-	ObservedDstIP string `json:"observed_dst_ip"`
+	NodeName          string               `json:"node_name"`
+	NodeAddress       string               `json:"node_address"`
+	NodePublicIP      string               `json:"node_public_ip"`
+	DisplayDstIP      string               `json:"display_dst_ip"`
+	ObservedDstIP     string               `json:"observed_dst_ip"`
+	IngressMode       string               `json:"ingress_mode"`
+	NetworkDomainID   string               `json:"network_domain_id"`
+	NetworkDomainName string               `json:"network_domain_name"`
+	Provenance        *protocol.Provenance `json:"provenance,omitempty"`
 	// SensitiveVisible is explicit response metadata. Callers can distinguish a
 	// redacted forensic view from either policy-default raw evidence or an
 	// operator-authorized reveal without inspecting payload values.
@@ -47,10 +52,44 @@ type eventThreatIntelligence struct {
 }
 
 type eventNodeView struct {
-	ID       string
-	Name     string
-	IP       string
-	PublicIP string
+	ID              string
+	Name            string
+	IP              string
+	PublicIP        string
+	PrimaryDomainID string
+}
+
+func extractEventProvenance(event store.AttackEvent, node eventNodeView, domainNames map[string]string, redactURI bool) (string, string, string, *protocol.Provenance) {
+	payloadMap := map[string]any{}
+	if len(event.Payload) > 0 {
+		_ = json.Unmarshal(event.Payload, &payloadMap)
+	}
+	var tags []string
+	if len(event.Tags) > 0 {
+		_ = json.Unmarshal(event.Tags, &tags)
+	}
+	prov := protocol.ReadProvenance(payloadMap, tags)
+	dID := prov.DomainID
+	if dID == "" {
+		dID = store.EffectiveDomainID(node.PrimaryDomainID)
+	} else {
+		dID = store.EffectiveDomainID(dID)
+	}
+	prov.DomainID = dID
+	if redactURI && strings.Contains(prov.OriginalURI, "?") {
+		prov.OriginalURI, _, _ = strings.Cut(prov.OriginalURI, "?")
+	}
+	dName := domainNames[dID]
+	if dName == "" {
+		dName = store.DefaultNetworkDomainName
+	}
+	_, hasExplicit := payloadMap[protocol.ProvenanceKey]
+	var provPtr *protocol.Provenance
+	if prov.IngressMode != protocol.IngressDirect || hasExplicit {
+		provCopy := prov
+		provPtr = &provCopy
+	}
+	return prov.IngressMode, dID, dName, provPtr
 }
 
 func presentAttackEvent(event store.AttackEvent, node eventNodeView) attackEventView {
@@ -64,13 +103,18 @@ func presentAttackEvent(event store.AttackEvent, node eventNodeView) attackEvent
 	if displayIP == "" {
 		displayIP = observedIP
 	}
+	mode, dID, dName, provPtr := extractEventProvenance(event, node, nil, false)
 	return attackEventView{
-		AttackEvent:   event,
-		NodeName:      strings.TrimSpace(node.Name),
-		NodeAddress:   selectedIP,
-		NodePublicIP:  publicIP,
-		DisplayDstIP:  displayIP,
-		ObservedDstIP: observedIP,
+		AttackEvent:       event,
+		NodeName:          strings.TrimSpace(node.Name),
+		NodeAddress:       selectedIP,
+		NodePublicIP:      publicIP,
+		DisplayDstIP:      displayIP,
+		ObservedDstIP:     observedIP,
+		IngressMode:       mode,
+		NetworkDomainID:   dID,
+		NetworkDomainName: dName,
+		Provenance:        provPtr,
 	}
 }
 
@@ -292,19 +336,25 @@ func loadEventViewsWithDisclosure(db *gorm.DB, events []store.AttackEvent, discl
 		nodeIDs = append(nodeIDs, event.NodeID)
 	}
 	nodes := make([]eventNodeView, 0, len(nodeIDs))
-	if len(nodeIDs) > 0 {
+	if len(nodeIDs) > 0 && db != nil {
 		// Deleted nodes are still useful historical context for retained events.
-		_ = db.Unscoped().Model(&store.Node{}).Select("id", "name", "ip", "public_ip").Where("id IN ?", nodeIDs).Scan(&nodes).Error
+		_ = db.Unscoped().Model(&store.Node{}).Select("id", "name", "ip", "public_ip", "primary_domain_id").Where("id IN ?", nodeIDs).Scan(&nodes).Error
 	}
+	domainNames := loadDomainNames(db)
 	byID := make(map[string]eventNodeView, len(nodes))
 	for _, node := range nodes {
 		byID[node.ID] = node
 	}
 	for _, event := range events {
+		mode, dID, dName, provPtr := extractEventProvenance(event, byID[event.NodeID], domainNames, !disclosure.includeSensitive)
 		if !disclosure.includeSensitive {
 			event = redactAttackEvent(event)
 		}
 		view := presentAttackEvent(event, byID[event.NodeID])
+		view.IngressMode = mode
+		view.NetworkDomainID = dID
+		view.NetworkDomainName = dName
+		view.Provenance = provPtr
 		view.SensitiveVisible = disclosure.includeSensitive
 		view.EvidenceRedacted = !disclosure.includeSensitive
 		view.SensitiveRedactionEnabled = disclosure.redactionEnabled

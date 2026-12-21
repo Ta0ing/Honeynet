@@ -31,11 +31,13 @@ func (a *API) coverageScopeRoutes(authed *gin.RouterGroup) {
 }
 
 type coverageScopeInput struct {
-	Name      string   `json:"name"`
-	CIDR      string   `json:"cidr"`
-	VLAN      *int     `json:"vlan"`
-	Addresses []string `json:"addresses"`
-	Revision  int64    `json:"revision"`
+	NetworkDomainID string   `json:"network_domain_id"`
+	DomainID        string   `json:"domain_id"`
+	Name            string   `json:"name"`
+	CIDR            string   `json:"cidr"`
+	VLAN            *int     `json:"vlan"`
+	Addresses       []string `json:"addresses"`
+	Revision        int64    `json:"revision"`
 }
 
 func validateScopeAddress(prefix netip.Prefix, addr netip.Addr) error {
@@ -78,8 +80,17 @@ func (in coverageScopeInput) normalize() (store.CoverageScope, error) {
 	}
 	slices.SortFunc(ips, netip.Addr.Compare)
 	raw, err := json.Marshal(slices.Compact(ips))
+	rawDomain := strings.TrimSpace(in.NetworkDomainID)
+	if rawDomain == "" {
+		rawDomain = strings.TrimSpace(in.DomainID)
+	}
+	storedDomain := ""
 	key := strings.ToLower(name)
-	return store.CoverageScope{Name: name, NameKey: &key, CIDR: prefix.String(), VLAN: in.VLAN, Addresses: raw}, err
+	if rawDomain != "" && rawDomain != store.DefaultNetworkDomainID {
+		storedDomain = rawDomain
+		key = storedDomain + ":" + key
+	}
+	return store.CoverageScope{DomainID: storedDomain, Name: name, NameKey: &key, CIDR: prefix.String(), VLAN: in.VLAN, Addresses: raw}, err
 }
 
 var errScopeConflict = errors.New("coverage scope revision conflict")
@@ -104,7 +115,7 @@ func auditScope(s store.CoverageScope) any {
 	}
 	var addresses []string
 	_ = json.Unmarshal(s.Addresses, &addresses)
-	return gin.H{"revision": s.Revision, "vlan": s.VLAN, "address_count": len(addresses)}
+	return gin.H{"domain_id": store.EffectiveDomainID(s.DomainID), "revision": s.Revision, "vlan": s.VLAN, "address_count": len(addresses)}
 }
 
 func (a *API) saveCoverageScope(c *gin.Context) {
@@ -137,12 +148,17 @@ func (a *API) saveCoverageScope(c *gin.Context) {
 	}
 	// A failed INSERT/UPDATE can otherwise log the full IP inventory.
 	db := a.db.WithContext(c.Request.Context()).Session(&gorm.Session{Logger: logger.Discard})
+	if !remove && after.DomainID != "" && !domainExists(db, after.DomainID) {
+		fail(c, 404, "DOMAIN_NOT_FOUND", "所属网络域不存在")
+		return
+	}
 	if id == "" {
 		after.Base, after.Revision = store.NewBase(), 1
 		if err := db.Create(&after).Error; err != nil {
 			scopeFailure(c, err)
 			return
 		}
+		after.DomainID = store.EffectiveDomainID(after.DomainID)
 		setAuditChange(c, "coverage_scope", after.ID, nil, auditScope(after))
 		created(c, after)
 		return
@@ -157,8 +173,13 @@ func (a *API) saveCoverageScope(c *gin.Context) {
 	}
 	updates := map[string]any{"deleted_at": time.Now(), "name_key": nil}
 	if !remove {
+		if strings.TrimSpace(in.NetworkDomainID) == "" && strings.TrimSpace(in.DomainID) == "" && before.DomainID != "" {
+			after.DomainID = before.DomainID
+			scopedKey := before.DomainID + ":" + strings.ToLower(after.Name)
+			after.NameKey = &scopedKey
+		}
 		after.ID, after.Revision = id, in.Revision+1
-		updates = map[string]any{"name": after.Name, "name_key": after.NameKey, "cidr": after.CIDR,
+		updates = map[string]any{"domain_id": after.DomainID, "name": after.Name, "name_key": after.NameKey, "cidr": after.CIDR,
 			"vlan": after.VLAN, "addresses": after.Addresses, "revision": after.Revision}
 	}
 	result := db.Model(&store.CoverageScope{}).Where("id = ? AND revision = ?", id, in.Revision).Updates(updates)

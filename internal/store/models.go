@@ -77,6 +77,9 @@ type Node struct {
 	PublicIP                       string           `json:"public_ip" gorm:"size:64"`
 	PublicIPs                      datatypes.JSON   `json:"public_ips" gorm:"type:json"`
 	PrivateIPs                     datatypes.JSON   `json:"private_ips" gorm:"type:json"`
+	PrimaryDomainID                string           `json:"primary_domain_id" gorm:"size:36;not null;default:'';index"`
+	Interfaces                     datatypes.JSON   `json:"interfaces,omitempty" gorm:"type:json"`
+	TransportMode                  string           `json:"transport_mode" gorm:"size:16;not null;default:direct"`
 	OS                             string           `json:"os" gorm:"size:64"`
 	Arch                           string           `json:"arch" gorm:"size:64"`
 	Labels                         datatypes.JSON   `json:"labels" gorm:"type:json"`
@@ -89,6 +92,11 @@ type Node struct {
 	PotSyncStatus                  string           `json:"pot_sync_status" gorm:"size:16;not null;default:pending"`
 	PotSyncError                   string           `json:"pot_sync_error,omitempty" gorm:"size:1024"`
 	PotSyncedAt                    *time.Time       `json:"pot_synced_at,omitempty"`
+	DarkIPRevision                 int64            `json:"dark_ip_revision" gorm:"not null;default:1"`
+	DarkIPAppliedRevision          int64            `json:"dark_ip_applied_revision" gorm:"not null;default:0"`
+	DarkIPSyncStatus               string           `json:"dark_ip_sync_status" gorm:"size:16;not null;default:pending"`
+	DarkIPSyncError                string           `json:"dark_ip_sync_error,omitempty" gorm:"size:1024"`
+	DarkIPSyncedAt                 *time.Time       `json:"dark_ip_synced_at,omitempty"`
 	DetectionRuleRevision          int64            `json:"detection_rule_revision" gorm:"not null;default:0;index"`
 	DetectionRuleDigest            string           `json:"detection_rule_digest,omitempty" gorm:"size:64;not null;default:''"`
 	DetectionRuleCount             int              `json:"detection_rule_count" gorm:"not null;default:0"`

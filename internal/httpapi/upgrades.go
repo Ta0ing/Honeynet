@@ -35,7 +35,8 @@ type UpgradeManager struct {
 
 var supportedAgentBuilds = []struct{ OS, Arch string }{
 	{"linux", "386"}, {"linux", "amd64"}, {"linux", "arm"}, {"linux", "arm64"}, {"linux", "loong64"},
-	{"windows", "386"}, {"windows", "amd64"},
+	{"darwin", "amd64"}, {"darwin", "arm64"},
+	{"windows", "386"}, {"windows", "amd64"}, {"windows", "arm64"},
 }
 
 func NewUpgradeManager(db *gorm.DB, cfg config.Config, signer *agentupdate.Signer, agents *AgentGateway, hub *Hub) *UpgradeManager {
@@ -272,8 +273,12 @@ func (m *UpgradeManager) CreateRollout(input createRolloutInput, createdBy strin
 		return store.UpgradeRollout{}, err
 	}
 	for _, node := range nodes {
-		if node.OS != "linux" {
-			return store.UpgradeRollout{}, fmt.Errorf("node %s uses %s: remote Agent rollout in this release requires the Linux stable supervisor; use the signed offline package for Windows", node.Name, node.OS)
+		known, canSelfUpgrade := nodeSupportsCapability(node, "control.self_upgrade")
+		if known && !canSelfUpgrade {
+			return store.UpgradeRollout{}, fmt.Errorf("node %s (%s) does not advertise control.self_upgrade (immutable runtime or disabled supervisor)", node.Name, node.OS)
+		}
+		if !canSelfUpgrade && node.OS != "linux" {
+			return store.UpgradeRollout{}, fmt.Errorf("node %s uses %s: remote Agent rollout in this release requires control.self_upgrade or the Linux stable supervisor; use the signed offline package for Windows", node.Name, node.OS)
 		}
 	}
 	ids := make([]string, 0, len(nodes))

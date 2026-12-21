@@ -38,12 +38,27 @@ func TestDownloadAgentChecksum(t *testing.T) {
 
 func TestDownloadAgentRejectsUnsupportedBuild(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	api := &API{cfg: config.Config{DownloadsDir: t.TempDir()}}
+	dir := t.TempDir()
+	for _, filename := range []string{"honeynet-agent-darwin-arm64", "honeynet-agent-windows-arm64.exe"} {
+		if err := os.WriteFile(filepath.Join(dir, filename), []byte("cross-platform-agent"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	api := &API{cfg: config.Config{DownloadsDir: dir}}
 	router := gin.New()
 	router.GET("/download/agent/:os/:arch", api.downloadAgent)
+	router.GET("/download/agent/:os/:arch/sha256", api.downloadAgentChecksum)
+
+	for _, path := range []string{"/download/agent/darwin/arm64/sha256", "/download/agent/windows/arm64/sha256"} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, body = %s", path, rec.Code, rec.Body.String())
+		}
+	}
 
 	recorder := httptest.NewRecorder()
-	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/download/agent/darwin/amd64", nil))
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/download/agent/freebsd/mips64", nil))
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
 	}

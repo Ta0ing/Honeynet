@@ -49,8 +49,10 @@ type agentConnection struct {
 	lastCheck          time.Time
 	status             string
 	pots               potDelivery
+	darkIP             darkIPDelivery
 	rules              ruleDelivery
 	supportsPotReceipt bool
+	supportsDarkIP     bool
 }
 
 func (c *agentConnection) write(messageType string, payload any) error {
@@ -81,17 +83,20 @@ func (c *agentConnection) writeContext(ctx context.Context, id, messageType stri
 }
 
 type AgentGateway struct {
-	mu              sync.RWMutex
-	nodeLocks       sync.Map
-	connections     map[string]*agentConnection
-	generations     map[string]uint64
-	nextGeneration  uint64
-	disconnectGrace time.Duration
-	db              *gorm.DB
-	console         *Hub
-	upgrades        *UpgradeManager
-	updatePublicKey string
-	updateKeyID     string
+	mu                 sync.RWMutex
+	nodeLocks          sync.Map
+	connections        map[string]*agentConnection
+	generations        map[string]uint64
+	nextGeneration     uint64
+	disconnectGrace    time.Duration
+	db                 *gorm.DB
+	console            *Hub
+	upgrades           *UpgradeManager
+	updatePublicKey    string
+	updateKeyID        string
+	protectedResolver  func(*gorm.DB, string) []string
+	onConflictRollback func(*gorm.DB, store.DarkIPLease, time.Time) error
+	wakeSteering       func()
 }
 
 // Serialize one node's connection changes, observations and snapshots without
@@ -358,15 +363,18 @@ func (g *AgentGateway) BroadcastDetectionRules() {
 func (g *AgentGateway) handleHello(client *agentConnection, message AgentEnvelope) {
 	nodeID := client.nodeID
 	var payload struct {
-		Version      string   `json:"version"`
-		OS           string   `json:"os"`
-		Arch         string   `json:"arch"`
-		Capabilities []string `json:"capabilities"`
+		Version       string                      `json:"version"`
+		OS            string                      `json:"os"`
+		Arch          string                      `json:"arch"`
+		Capabilities  []string                    `json:"capabilities"`
+		Interfaces    []protocol.NetworkInterface `json:"interfaces"`
+		TransportMode string                      `json:"transport_mode"`
 	}
 	if json.Unmarshal(message.Payload, &payload) != nil {
 		return
 	}
 	client.supportsPotReceipt = client.supportsPotReceipt || slices.Contains(payload.Capabilities, protocol.PotReceiptCapability)
+	client.supportsDarkIP = client.supportsDarkIP || hasDarkIPCapability(payload.Capabilities)
 	g.mu.Lock()
 	client.canObserve = slices.Contains(payload.Capabilities, protocol.ObservationCapability)
 	g.mu.Unlock()
@@ -374,21 +382,44 @@ func (g *AgentGateway) handleHello(client *agentConnection, message AgentEnvelop
 		"version": payload.Version, "os": payload.OS, "arch": payload.Arch,
 		"capabilities": reportedCapabilities(payload.Capabilities, false),
 	}
+	if payload.Interfaces != nil {
+		updates["interfaces"] = normalizeNodeInterfaces(payload.Interfaces)
+	}
+	if strings.TrimSpace(payload.TransportMode) != "" {
+		updates["transport_mode"] = normalizeTransportMode(payload.TransportMode)
+	}
 	if g.db.Model(&store.Node{}).Where("id = ?", nodeID).Updates(updates).Error != nil {
 		return
 	}
 	g.console.Broadcast("node.capabilities", gin.H{"id": nodeID, "capabilities": json.RawMessage(updates["capabilities"].(datatypes.JSON))})
+	if client.supportsDarkIP {
+		_ = g.sendDarkIPApplyLocked(client)
+	}
+}
+
+func hasDarkIPCapability(capabilities []string) bool {
+	for _, capName := range capabilities {
+		c := strings.ToLower(strings.TrimSpace(capName))
+		if c == protocol.DarkIPReceiptCapability || strings.HasPrefix(c, "darkip.") {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *AgentGateway) handleHeartbeat(client *agentConnection, message AgentEnvelope) bool {
 	nodeID := client.nodeID
 	var payload struct {
-		Version      string   `json:"version"`
-		IP           string   `json:"ip"`
-		IPs          []string `json:"ips"`
-		OS           string   `json:"os"`
-		Arch         string   `json:"arch"`
-		Capabilities []string `json:"capabilities"`
+		Version        string                       `json:"version"`
+		IP             string                       `json:"ip"`
+		IPs            []string                     `json:"ips"`
+		Interfaces     []protocol.NetworkInterface  `json:"interfaces"`
+		TransportMode  string                       `json:"transport_mode"`
+		OS             string                       `json:"os"`
+		Arch           string                       `json:"arch"`
+		Capabilities   []string                     `json:"capabilities"`
+		DarkIPRevision int64                        `json:"dark_ip_revision"`
+		DarkIPs        []protocol.DarkIPObservation `json:"dark_ips"`
 		observationPayload
 		Upgrade *nodeUpgradeReport     `json:"upgrade"`
 		Sense   *protocol.SenseStatus  `json:"sense"`
@@ -402,8 +433,16 @@ func (g *AgentGateway) handleHeartbeat(client *agentConnection, message AgentEnv
 	if payload.IP != "" {
 		reportedIPs = append(append([]string(nil), reportedIPs...), payload.IP)
 	}
+	for _, nic := range payload.Interfaces {
+		for _, cidr := range append(nic.IPv4CIDRs, nic.IPv6CIDRs...) {
+			if host, _, ok := strings.Cut(strings.TrimSpace(cidr), "/"); ok && host != "" {
+				reportedIPs = append(reportedIPs, host)
+			}
+		}
+	}
 	addressNode, _ := updateNodeAddressReport(g.db, nodeID, "", reportedIPs)
 	client.supportsPotReceipt = client.supportsPotReceipt || slices.Contains(payload.Capabilities, protocol.PotReceiptCapability)
+	client.supportsDarkIP = client.supportsDarkIP || hasDarkIPCapability(payload.Capabilities)
 	resend, verified := g.checkPotHeartbeat(client, addressNode, payload.PotRevision, payload.PotRefID, payload.Pots)
 	healthy := payload.Healthy != nil && *payload.Healthy
 	status := "online"
@@ -413,6 +452,16 @@ func (g *AgentGateway) handleHeartbeat(client *agentConnection, message AgentEnv
 	updates := map[string]any{
 		"version": payload.Version, "os": payload.OS, "arch": payload.Arch, "status": status,
 		"last_heartbeat_at": now,
+	}
+	if payload.Interfaces != nil {
+		normalizedIfaces := normalizeNodeInterfaces(payload.Interfaces)
+		updates["interfaces"] = normalizedIfaces
+		addressNode.Interfaces = normalizedIfaces
+	}
+	if strings.TrimSpace(payload.TransportMode) != "" {
+		tm := normalizeTransportMode(payload.TransportMode)
+		updates["transport_mode"] = tm
+		addressNode.TransportMode = tm
 	}
 	if payload.Capabilities != nil {
 		updates["capabilities"] = normalizeCapabilities(payload.Capabilities)
@@ -436,6 +485,9 @@ func (g *AgentGateway) handleHeartbeat(client *agentConnection, message AgentEnv
 	}
 	if payload.Sense != nil {
 		g.updateSenseStatus(nodeID, *payload.Sense)
+	}
+	if g.checkDarkIPHeartbeat(client, addressNode, payload.DarkIPRevision, payload.DarkIPs) {
+		_ = g.sendDarkIPApplyLocked(client)
 	}
 	if g.upgrades != nil && payload.Upgrade != nil {
 		// Shared upload backpressure must not trigger per-node rollbacks.
@@ -594,6 +646,13 @@ func (g *AgentGateway) handleResult(client *agentConnection, message AgentEnvelo
 			status = "error"
 		}
 		g.updateDecoyStatus(nodeID, protocol.DecoyStatus{ID: payload.DecoyID, Status: status, ManagedPath: payload.ManagedPath, LastError: payload.Error})
+		return
+	}
+	if payload.Operation == protocol.DarkIPOperation {
+		var darkReceipt protocol.DarkIPReceipt
+		if json.Unmarshal(message.Payload, &darkReceipt) == nil {
+			g.acceptDarkIPReceipt(client, darkReceipt)
+		}
 		return
 	}
 	if payload.Operation == "pot" {

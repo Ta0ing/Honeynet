@@ -36,8 +36,21 @@ type scopeAddress struct {
 	ObservedAt *time.Time `json:"observed_at,omitempty"`
 }
 
+type domainAddr struct {
+	DomainID string
+	Addr     netip.Addr
+}
+
+func compareDomainAddr(a, b domainAddr) int {
+	if c := strings.Compare(a.DomainID, b.DomainID); c != 0 {
+		return c
+	}
+	return a.Addr.Compare(b.Addr)
+}
+
 type scopeNode struct {
 	*nodePosture
+	domains  []string
 	loopback int
 	wildcard bool
 	unknown  bool
@@ -101,8 +114,8 @@ func (o *scopeOwner) classify(ip netip.Addr) scopeAddress {
 
 // A paged detail needs off-page conflicting VLANs for its IPs. A briefing
 // needs all distinct IPs, including declarations without VLANs, in one pass.
-func scanScopeInventory(tx *gorm.DB, owners map[netip.Addr]*scopeOwner, all bool) error {
-	query := tx.Model(&store.CoverageScope{}).Select("cidr, vlan, addresses")
+func scanScopeInventory(tx *gorm.DB, owners map[domainAddr]*scopeOwner, all bool) error {
+	query := tx.Model(&store.CoverageScope{}).Select("domain_id, cidr, vlan, addresses")
 	if !all {
 		query = query.Where("vlan IS NOT NULL")
 	}
@@ -112,10 +125,10 @@ func scanScopeInventory(tx *gorm.DB, owners map[netip.Addr]*scopeOwner, all bool
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var cidr string
+		var rawDomain, cidr string
 		var vlan *int
 		var raw []byte
-		if err := rows.Scan(&cidr, &vlan, &raw); err != nil {
+		if err := rows.Scan(&rawDomain, &cidr, &vlan, &raw); err != nil {
 			return err
 		}
 		if vlan != nil && (*vlan < 1 || *vlan > 4094) {
@@ -125,11 +138,13 @@ func scanScopeInventory(tx *gorm.DB, owners map[netip.Addr]*scopeOwner, all bool
 		if err != nil {
 			return err
 		}
+		dID := store.EffectiveDomainID(rawDomain)
 		for _, ip := range ips {
-			o := owners[ip]
+			key := domainAddr{DomainID: dID, Addr: ip}
+			o := owners[key]
 			if o == nil && all {
 				o = &scopeOwner{}
-				owners[ip] = o
+				owners[key] = o
 			}
 			if o != nil && vlan != nil && !slices.Contains(o.vlans, *vlan) {
 				o.vlans = append(o.vlans, *vlan)
@@ -146,7 +161,7 @@ type addressCoverage struct {
 }
 
 func readAddressCoverage(tx *gorm.DB, nodes []nodePosture, interactions *piInteractionCoverage) (*addressCoverage, error) {
-	owners := make(map[netip.Addr]*scopeOwner)
+	owners := make(map[domainAddr]*scopeOwner)
 	if err := scanScopeInventory(tx, owners, true); err != nil {
 		// Only pre-inventory installations may omit this projection. A malformed
 		// row, permission error or broken schema must never look like zero gaps.
@@ -165,11 +180,15 @@ func readAddressCoverage(tx *gorm.DB, nodes []nodePosture, interactions *piInter
 	// Labels, page order and repeated declarations do not change scope.
 	// Removing a conflicting VLAN does, even if the IP count stays equal.
 	hash := sha256.New()
-	for _, ip := range slices.SortedFunc(maps.Keys(owners), netip.Addr.Compare) {
-		o := owners[ip]
+	for _, key := range slices.SortedFunc(maps.Keys(owners), compareDomainAddr) {
+		o := owners[key]
 		slices.Sort(o.vlans)
-		fmt.Fprintf(hash, "%s/%v\n", ip, o.vlans)
-		if o.classify(ip).Status == "confirmed" {
+		if key.DomainID == store.DefaultNetworkDomainID {
+			fmt.Fprintf(hash, "%s/%v\n", key.Addr, o.vlans)
+		} else {
+			fmt.Fprintf(hash, "%s@%s/%v\n", key.Addr, key.DomainID, o.vlans)
+		}
+		if o.classify(key.Addr).Status == "confirmed" {
 			result.confirmed++
 		}
 	}
@@ -177,29 +196,64 @@ func readAddressCoverage(tx *gorm.DB, nodes []nodePosture, interactions *piInter
 	return result, nil
 }
 
-func matchScopeCandidates(tx *gorm.DB, nodes map[string]*scopeNode, owners map[netip.Addr]*scopeOwner) error {
+func matchScopeCandidates(tx *gorm.DB, nodes map[string]*scopeNode, owners map[domainAddr]*scopeOwner) error {
 	var records []store.Node
-	if err := tx.Select("id", "ip", "public_ip", "public_ips", "private_ips").Where("status <> ?", "revoked").Find(&records).Error; err != nil {
+	if err := tx.Select("id", "primary_domain_id", "ip", "public_ip", "public_ips", "private_ips", "interfaces").
+		Where("status <> ?", "revoked").Find(&records).Error; err != nil {
 		return err
 	}
+	bindingsByNode := map[string][]store.NodeDomainBinding{}
+	var bindings []store.NodeDomainBinding
+	if err := tx.Find(&bindings).Error; err == nil {
+		for _, b := range bindings {
+			bindingsByNode[b.NodeID] = append(bindingsByNode[b.NodeID], b)
+		}
+	} else if !isMissingTableError(err) {
+		return err
+	}
+
 	for _, n := range records {
 		node := nodes[n.ID]
 		if node == nil {
 			continue
 		}
+		primaryDomain := store.EffectiveDomainID(n.PrimaryDomainID)
+		node.domains = []string{primaryDomain}
+		for _, b := range bindingsByNode[n.ID] {
+			dID := store.EffectiveDomainID(b.DomainID)
+			if !slices.Contains(node.domains, dID) {
+				node.domains = append(node.domains, dID)
+			}
+			for _, rawIP := range decodeStringArray(b.BindIPs) {
+				addr, _ := netip.ParseAddr(strings.TrimSpace(rawIP))
+				if o := owners[domainAddr{DomainID: dID, Addr: addr}]; o != nil {
+					o.claim(node, true)
+				}
+			}
+		}
+
 		candidates := append([]string{n.IP, n.PublicIP}, decodeNodeIPs(n.PrivateIPs)...)
 		candidates = append(candidates, decodePublicNodeIPs(n.PublicIPs)...)
+		for _, nic := range decodeNodeInterfaces(n.Interfaces) {
+			for _, cidr := range append(nic.IPv4CIDRs, nic.IPv6CIDRs...) {
+				if pfx, err := netip.ParsePrefix(strings.TrimSpace(cidr)); err == nil {
+					candidates = append(candidates, pfx.Addr().String())
+				}
+			}
+		}
 		for i, raw := range candidates {
 			addr, _ := netip.ParseAddr(strings.TrimSpace(raw))
-			if o := owners[addr]; o != nil {
-				o.claim(node, i == 0)
+			for _, dID := range node.domains {
+				if o := owners[domainAddr{DomainID: dID, Addr: addr}]; o != nil {
+					o.claim(node, i == 0 && dID == primaryDomain)
+				}
 			}
 		}
 	}
 	return nil
 }
 
-func matchScopeAddresses(tx *gorm.DB, nodes []nodePosture, owners map[netip.Addr]*scopeOwner, interactions *piInteractionCoverage) (scopeListeners, error) {
+func matchScopeAddresses(tx *gorm.DB, nodes []nodePosture, owners map[domainAddr]*scopeOwner, interactions *piInteractionCoverage) (scopeListeners, error) {
 	var counts scopeListeners
 	posture := make(map[string]*scopeNode, len(nodes))
 	for i := range nodes {
@@ -266,9 +320,14 @@ func matchScopeAddresses(tx *gorm.DB, nodes []nodePosture, owners map[netip.Addr
 		if bind != nil {
 			ip, _ = netip.ParseAddr(strings.TrimSpace(*bind))
 		}
-		owner := owners[ip]
-		if owner != nil {
-			owner.claim(node, false)
+		domains := node.domains
+		if len(domains) == 0 {
+			domains = []string{store.DefaultNetworkDomainID}
+		}
+		for _, dID := range domains {
+			if owner := owners[domainAddr{DomainID: dID, Addr: ip}]; owner != nil {
+				owner.claim(node, false)
+			}
 		}
 		switch {
 		case !verified:
@@ -284,8 +343,10 @@ func matchScopeAddresses(tx *gorm.DB, nodes []nodePosture, owners map[netip.Addr
 			node.wildcard = true
 		case ip.IsGlobalUnicast():
 			counts.Explicit++
-			if owner != nil {
-				owner.matches++
+			for _, dID := range domains {
+				if owner := owners[domainAddr{DomainID: dID, Addr: ip}]; owner != nil {
+					owner.matches++
+				}
 			}
 		default:
 			counts.Unknown++

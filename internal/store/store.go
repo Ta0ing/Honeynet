@@ -30,7 +30,7 @@ func MigrateAndSeed(db *gorm.DB, cfg config.Config) error {
 	if err := migrateLegacyAlertFingerprints(db); err != nil {
 		return err
 	}
-	if err := db.AutoMigrate(&User{}, &AuditLog{}, &PlatformOEMSetting{}, &Node{}, &NodeSenseConfig{}, &PotService{}, &PotTemplate{}, &PotInstance{}, &Decoy{}, &AttackEvent{}, &EventReceipt{}, &EventMigrationCheckpoint{}, &Alert{}, &AlertRule{}, &DetectionRule{}, &AIAnalysis{}, &AIHarnessRun{}, &DetectionRuleProposal{}, &DetectionRuleFeedback{}, &AISetting{}, &OperationFollowup{}, &CoverageScope{}, &AssetMarker{}, &AssetMarkerHit{}, &Incident{}, &IncidentAlert{}, &AlertChannel{}, &AlertDelivery{}, &AgentRelease{}, &AgentBuild{}, &UpgradeRollout{}, &UpgradeTask{}, &IOC{}, &IntelFeed{}); err != nil {
+	if err := db.AutoMigrate(&User{}, &AuditLog{}, &PlatformOEMSetting{}, &NetworkDomain{}, &NodeDomainBinding{}, &Node{}, &NodeSenseConfig{}, &PotService{}, &PotTemplate{}, &PotInstance{}, &Decoy{}, &AttackEvent{}, &EventReceipt{}, &EventMigrationCheckpoint{}, &Alert{}, &AlertRule{}, &DetectionRule{}, &AIAnalysis{}, &AIHarnessRun{}, &DetectionRuleProposal{}, &DetectionRuleFeedback{}, &AISetting{}, &OperationFollowup{}, &CoverageScope{}, &AssetMarker{}, &AssetMarkerHit{}, &Incident{}, &IncidentAlert{}, &AlertChannel{}, &AlertDelivery{}, &TractionConnector{}, &TractionPolicy{}, &TractionLease{}, &NetworkDevice{}, &DarkIPLease{}, &SteeringDelivery{}, &AgentRelease{}, &AgentBuild{}, &UpgradeRollout{}, &UpgradeTask{}, &IOC{}, &IntelFeed{}); err != nil {
 		return err
 	}
 	if err := migrateNodeAddressCandidates(db); err != nil {
@@ -54,6 +54,9 @@ func MigrateAndSeed(db *gorm.DB, cfg config.Config) error {
 		}
 	}
 	if err := seedPlatformOEMSetting(db, cfg); err != nil {
+		return err
+	}
+	if err := EnsureDefaultNetworkDomain(db); err != nil {
 		return err
 	}
 	if err := seedBuiltinNode(db, cfg); err != nil {

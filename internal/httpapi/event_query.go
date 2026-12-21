@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -8,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/honeynet/honeynet/internal/agent/protocol"
 	"github.com/honeynet/honeynet/internal/analytics"
+	"github.com/honeynet/honeynet/internal/store"
 	"gorm.io/gorm"
 )
 
@@ -159,4 +162,151 @@ func parseEventTimeRange(fromValue, toValue string) (time.Time, time.Time, error
 		return time.Time{}, time.Time{}, fmt.Errorf("from must not be after to")
 	}
 	return from, to, nil
+}
+
+func filterEventProvenanceSQL(q *gorm.DB, db *gorm.DB, ingressMode, domainID string) *gorm.DB {
+	switch ingressMode {
+	case protocol.IngressWAFTraction:
+		q = q.Where("tags LIKE ?", `%"`+protocol.TagWAFTraction+`"%`)
+	case protocol.IngressDarkIPMigration:
+		q = q.Where("tags LIKE ?", `%"`+protocol.TagDarkIPMigration+`"%`)
+	case protocol.IngressDirect:
+		q = q.Where("(tags IS NULL OR (tags NOT LIKE ? AND tags NOT LIKE ?))",
+			`%"`+protocol.TagWAFTraction+`"%`, `%"`+protocol.TagDarkIPMigration+`"%`)
+	}
+	if domainID == "" {
+		return q
+	}
+	domainTag := `%"` + protocol.DomainTagPrefix + domainID + `"%`
+	anyDomainTag := `%"` + protocol.DomainTagPrefix + `%`
+	hasNodesTable := db != nil && db.Migrator().HasTable(&store.Node{})
+	if domainID == store.DefaultNetworkDomainID {
+		if hasNodesTable {
+			q = q.Where("(tags LIKE ? OR ((tags IS NULL OR tags NOT LIKE ?) AND node_id NOT IN (?)))",
+				domainTag, anyDomainTag,
+				db.Unscoped().Model(&store.Node{}).Select("id").Where("primary_domain_id <> '' AND primary_domain_id <> ?", domainID))
+		} else {
+			q = q.Where("(tags LIKE ? OR tags IS NULL OR tags NOT LIKE ?)", domainTag, anyDomainTag)
+		}
+	} else {
+		if hasNodesTable {
+			q = q.Where("(tags LIKE ? OR ((tags IS NULL OR tags NOT LIKE ?) AND node_id IN (?)))",
+				domainTag, anyDomainTag,
+				db.Unscoped().Model(&store.Node{}).Select("id").Where("primary_domain_id = ?", domainID))
+		} else {
+			q = q.Where("tags LIKE ?", domainTag)
+		}
+	}
+	return q
+}
+
+func (a *API) listAnalyticsEventsFiltered(ctx context.Context, base analytics.EventFilter, pagination eventPagination, ingressMode, domainID string) ([]store.AttackEvent, uint64, bool, *analytics.Cursor, error) {
+	nodeDomains := map[string]eventNodeView{}
+	if a.db != nil && a.db.Migrator().HasTable(&store.Node{}) {
+		var nodes []eventNodeView
+		if a.db.Unscoped().Model(&store.Node{}).Select("id", "name", "ip", "public_ip", "primary_domain_id").Scan(&nodes).Error == nil {
+			for _, n := range nodes {
+				nodeDomains[n.ID] = n
+			}
+		}
+	}
+	matches := func(ev store.AttackEvent) bool {
+		mode, dID, _, _ := extractEventProvenance(ev, nodeDomains[ev.NodeID], nil, false)
+		if ingressMode != "" && mode != ingressMode {
+			return false
+		}
+		if domainID != "" && dID != domainID {
+			return false
+		}
+		return true
+	}
+
+	const chunkSize = 200
+	const maxScanned = 5000
+
+	if pagination.CursorMode {
+		cur := pagination.Cursor
+		collected := make([]store.AttackEvent, 0, pagination.PageSize+1)
+		scanned := 0
+		for scanned < maxScanned && len(collected) <= pagination.PageSize {
+			f := base
+			f.CursorMode = true
+			f.Cursor = cur
+			f.SkipTotal = true
+			f.Limit = chunkSize
+			f.Offset = 0
+			res, err := a.analytics.List(ctx, f)
+			if err != nil {
+				return nil, 0, false, nil, err
+			}
+			for _, raw := range res.Items {
+				scanned++
+				item := analytics.ToAttackEvent(raw)
+				normalizeEventDetections(&item)
+				if matches(item) {
+					collected = append(collected, item)
+					if len(collected) > pagination.PageSize {
+						break
+					}
+				}
+			}
+			if !res.HasMore || res.NextCursor == nil || len(res.Items) == 0 {
+				break
+			}
+			cur = res.NextCursor
+		}
+		hasMore := len(collected) > pagination.PageSize
+		if hasMore {
+			collected = collected[:pagination.PageSize]
+		}
+		var next *analytics.Cursor
+		if hasMore && len(collected) > 0 {
+			last := collected[len(collected)-1]
+			next = &analytics.Cursor{EventTime: last.Timestamp, EventID: last.EventID}
+		}
+		return collected, 0, hasMore, next, nil
+	}
+
+	wantStart := (pagination.Page - 1) * pagination.PageSize
+	wantEnd := wantStart + pagination.PageSize
+	matchedCount := 0
+	pageItems := make([]store.AttackEvent, 0, pagination.PageSize)
+	hasMoreAfterPage := false
+
+	var cur *analytics.Cursor
+	scanned := 0
+	for scanned < maxScanned {
+		f := base
+		f.CursorMode = true
+		f.Cursor = cur
+		f.SkipTotal = true
+		f.Limit = chunkSize
+		f.Offset = 0
+		res, err := a.analytics.List(ctx, f)
+		if err != nil {
+			return nil, 0, false, nil, err
+		}
+		for _, raw := range res.Items {
+			scanned++
+			item := analytics.ToAttackEvent(raw)
+			normalizeEventDetections(&item)
+			if !matches(item) {
+				continue
+			}
+			if matchedCount >= wantStart && matchedCount < wantEnd {
+				pageItems = append(pageItems, item)
+			} else if matchedCount >= wantEnd {
+				hasMoreAfterPage = true
+			}
+			matchedCount++
+			if !pagination.IncludeTotal && hasMoreAfterPage {
+				break
+			}
+		}
+		if (!pagination.IncludeTotal && hasMoreAfterPage) || !res.HasMore || res.NextCursor == nil || len(res.Items) == 0 {
+			break
+		}
+		cur = res.NextCursor
+	}
+	return pageItems, uint64(matchedCount), hasMoreAfterPage, nil, nil
 }

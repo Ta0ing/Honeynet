@@ -32,11 +32,14 @@ type nodeHealth struct {
 
 type nodeView struct {
 	store.Node
-	CanRecheck             bool                     `json:"can_recheck"`
-	Health                 nodeHealth               `json:"health"`
-	Delivery               *protocol.DeliveryStatus `json:"delivery"`
-	Forecast               *queueForecast           `json:"queue_forecast,omitempty"`
-	ForecastExpired        bool                     `json:"queue_forecast_expired,omitempty"`
+	PrimaryDomainName      string                      `json:"primary_domain_name,omitempty"`
+	ParsedInterfaces       []protocol.NetworkInterface `json:"interfaces"`
+	DomainBindings         []nodeDomainBindingView     `json:"domain_bindings,omitempty"`
+	CanRecheck             bool                        `json:"can_recheck"`
+	Health                 nodeHealth                  `json:"health"`
+	Delivery               *protocol.DeliveryStatus    `json:"delivery"`
+	Forecast               *queueForecast              `json:"queue_forecast,omitempty"`
+	ForecastExpired        bool                        `json:"queue_forecast_expired,omitempty"`
 	potObservationMismatch bool
 }
 
@@ -50,7 +53,14 @@ func disconnectedNode(id, status string) nodeView {
 // Recheck the current session and targets at read time. No per-node database
 // queries or expiry timers are needed, including during the disconnect grace.
 func (g *AgentGateway) nodeView(node store.Node, now time.Time) nodeView {
-	v := nodeView{Node: node, Health: nodeHealth{State: "unknown", Reason: "offline"}}
+	if node.TransportMode == "" {
+		node.TransportMode = protocol.TransportDirect
+	}
+	v := nodeView{
+		Node:             node,
+		ParsedInterfaces: decodeNodeInterfaces(node.Interfaces),
+		Health:           nodeHealth{State: "unknown", Reason: "offline"},
+	}
 	v.QueuedEvents = 0
 	if node.Status != "online" && node.Status != "degraded" {
 		return v
@@ -145,5 +155,11 @@ func (v nodeView) heartbeatMessage() gin.H {
 	m := v.statusMessage()
 	m["last_heartbeat_at"], m["ip"], m["address_mode"] = v.LastHeartbeatAt, v.IP, v.AddressMode
 	m["public_ip"], m["public_ips"], m["private_ips"] = v.PublicIP, v.PublicIPs, v.PrivateIPs
+	m["primary_domain_id"] = store.EffectiveDomainID(v.PrimaryDomainID)
+	m["transport_mode"] = v.TransportMode
+	m["interfaces"] = v.ParsedInterfaces
+	m["dark_ip_revision"] = v.DarkIPRevision
+	m["dark_ip_applied_revision"] = v.DarkIPAppliedRevision
+	m["dark_ip_sync_status"] = v.DarkIPSyncStatus
 	return m
 }

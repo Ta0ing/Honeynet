@@ -66,7 +66,9 @@ func (g *AgentGateway) sendPotApplyLocked(client *agentConnection) error {
 			if pot.TemplateID != nil && pot.Template == nil {
 				return errors.New("pot template missing from snapshot")
 			}
-			command.Pots = append(command.Pots, potProtocolTarget(pot).WireTarget())
+			wireTarget := potProtocolTarget(pot).WireTarget()
+			injectWireTractionConfig(tx, pot, &wireTarget)
+			command.Pots = append(command.Pots, wireTarget)
 		}
 		return nil
 	})

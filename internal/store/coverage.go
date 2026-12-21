@@ -6,6 +6,7 @@ import "gorm.io/datatypes"
 // Addresses contains only the canonical host addresses they supplied.
 type CoverageScope struct {
 	Base
+	DomainID  string         `json:"network_domain_id" gorm:"column:domain_id;size:36;not null;default:'';index"`
 	Name      string         `json:"name" gorm:"size:64;not null"`
 	NameKey   *string        `json:"-" gorm:"size:64;uniqueIndex"` // cleared on soft deletion
 	CIDR      string         `json:"cidr" gorm:"column:cidr;size:64;not null"`

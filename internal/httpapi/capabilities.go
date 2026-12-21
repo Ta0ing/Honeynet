@@ -11,7 +11,7 @@ import (
 	"gorm.io/datatypes"
 )
 
-const maxNodeCapabilities = 128
+const maxNodeCapabilities = 256
 
 func normalizeCapabilities(values []string) datatypes.JSON {
 	return reportedCapabilities(values, true)

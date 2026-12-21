@@ -42,6 +42,40 @@ type operationsTotals struct {
 	Alerts       pendingAlertCounts `json:"alerts"`
 	addresses    *addressCoverage
 	interactions *piInteractionCoverage
+	steering     *piSteeringSummary
+}
+
+type piSteeringSummary struct {
+	NetworkDomains        int64 `json:"network_domains"`
+	ActiveTractionLeases  int64 `json:"active_traction_leases"`
+	ActiveDarkIPLeases    int64 `json:"active_darkip_leases"`
+	ConflictYieldedLeases int64 `json:"conflict_yielded_leases"`
+}
+
+func (p *piSteeringSummary) enabled() bool {
+	return p != nil && (p.NetworkDomains > 1 || p.ActiveTractionLeases > 0 || p.ActiveDarkIPLeases > 0 || p.ConflictYieldedLeases > 0)
+}
+
+func readPiSteeringSummary(tx *gorm.DB, now time.Time) *piSteeringSummary {
+	if tx == nil {
+		return nil
+	}
+	var out piSteeringSummary
+	_ = tx.Model(&store.NetworkDomain{}).Count(&out.NetworkDomains).Error
+	expCol, expBound := sqlClock(tx, "expires_at")
+	_ = tx.Model(&store.TractionLease{}).
+		Where("status = ? AND active_slot IS NOT NULL AND "+expCol+" > "+expBound, "active", now).
+		Count(&out.ActiveTractionLeases).Error
+	_ = tx.Model(&store.DarkIPLease{}).
+		Where("status = ? AND active_slot IS NOT NULL", "active").
+		Count(&out.ActiveDarkIPLeases).Error
+	_ = tx.Model(&store.DarkIPLease{}).
+		Where("status = ?", "conflict_yielded").
+		Count(&out.ConflictYieldedLeases).Error
+	if !out.enabled() {
+		return nil
+	}
+	return &out
 }
 
 type operationsSnapshot struct {
@@ -147,6 +181,7 @@ func (a *API) readOperations(tx *gorm.DB, includeInteractions bool) (operationsS
 	if err != nil {
 		return s, err
 	}
+	s.steering = readPiSteeringSummary(tx, s.ObservedAt)
 
 	instances := make(map[string]potCounts, len(pots))
 	for _, p := range pots {

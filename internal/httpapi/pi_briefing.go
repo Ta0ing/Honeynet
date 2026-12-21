@@ -514,5 +514,8 @@ func (run *piRun) report(priority []string) gin.H {
 	if run.totals.interactions.enabled() {
 		report["interactions"] = run.totals.interactions
 	}
+	if run.totals.steering.enabled() {
+		report["steering"] = run.totals.steering
+	}
 	return report
 }

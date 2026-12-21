@@ -37,6 +37,7 @@ import (
 	"github.com/honeynet/honeynet/internal/detection"
 	"github.com/honeynet/honeynet/internal/geoip"
 	"github.com/honeynet/honeynet/internal/nodepki"
+	"github.com/honeynet/honeynet/internal/steering"
 	"github.com/honeynet/honeynet/internal/store"
 	"github.com/honeynet/honeynet/internal/threatintel"
 	"golang.org/x/crypto/bcrypt"
@@ -53,6 +54,7 @@ type API struct {
 	hub           *Hub
 	agents        *AgentGateway
 	alerts        *alerting.Dispatcher
+	steering      *steering.Dispatcher
 	pki           *nodepki.Authority
 	updateSigner  *agentupdate.Signer
 	upgrades      *UpgradeManager
@@ -143,6 +145,22 @@ func NewRuntimeWithAnalytics(ctx context.Context, cfg config.Config, db *gorm.DB
 	}
 	api.agents = NewAgentGateway(db, api.hub)
 	api.agents.SetUpdateTrust(signer.PublicKey(), signer.KeyID())
+	api.steering = steering.NewDispatcher(db, api.resolveSteeringEndpoint)
+	api.steering.SetOnUpdate(api.onSteeringDeliveryUpdated)
+	api.steering.Start(ctx)
+	api.agents.protectedResolver = func(tx *gorm.DB, domainID string) []string {
+		guard, _, gErr := api.buildDomainProtectedSet(tx, domainID, "")
+		if gErr != nil || guard == nil {
+			return nil
+		}
+		return guard.ProtectedCIDRStrings()
+	}
+	api.agents.onConflictRollback = api.enqueueConflictRollback
+	api.agents.wakeSteering = func() {
+		if api.steering != nil {
+			api.steering.Notify()
+		}
+	}
 	api.upgrades = NewUpgradeManager(db, cfg, signer, api.agents, api.hub)
 	api.agents.SetUpgradeManager(api.upgrades)
 	api.upgrades.Start(ctx)
@@ -184,6 +202,7 @@ func (api *API) consoleRouter() *gin.Engine {
 
 	v1 := r.Group("/api/v1")
 	v1.POST("/auth/login", api.login)
+	api.wafIntegrationRoutes(v1)
 	// Branding and image assets are deliberately public so the login page can
 	// render its identity before a bearer token exists.
 	v1.GET("/platform/branding", api.platformOEM)
@@ -199,6 +218,8 @@ func (api *API) consoleRouter() *gin.Engine {
 	authed.GET("/dashboard/recent-events", api.dashboardRecentEvents)
 	api.operationsRoutes(authed)
 	api.coverageScopeRoutes(authed)
+	api.networkDomainRoutes(authed)
+	api.steeringRoutes(authed)
 	api.incidentRoutes(authed)
 	api.assetMarkerRoutes(authed)
 	authed.GET("/dashboard/trends", api.dashboardTrends)
@@ -719,6 +740,24 @@ func (a *API) listNodes(c *gin.Context) {
 		like := store.LikePattern(keyword)
 		q = q.Where("name LIKE ? OR ip LIKE ?", like, like)
 	}
+	if dID := queryDomainFilter(c); dID != "" {
+		hasBindingsTable := a.db.Migrator().HasTable(&store.NodeDomainBinding{})
+		if dID == store.DefaultNetworkDomainID {
+			if hasBindingsTable {
+				q = q.Where("(primary_domain_id = '' OR primary_domain_id = ? OR id IN (?))", dID,
+					a.db.Model(&store.NodeDomainBinding{}).Select("node_id").Where("domain_id = ?", dID))
+			} else {
+				q = q.Where("(primary_domain_id = '' OR primary_domain_id = ?)", dID)
+			}
+		} else {
+			if hasBindingsTable {
+				q = q.Where("(primary_domain_id = ? OR id IN (?))", dID,
+					a.db.Model(&store.NodeDomainBinding{}).Select("node_id").Where("domain_id = ?", dID))
+			} else {
+				q = q.Where("primary_domain_id = ?", dID)
+			}
+		}
+	}
 	var items []store.Node
 	total, err := loadAssetPage(q.Preload("Sense"), &items, p, s)
 	if err != nil {
@@ -730,6 +769,7 @@ func (a *API) listNodes(c *gin.Context) {
 	for i, item := range items {
 		nodes[i] = a.agents.nodeView(item, now)
 	}
+	nodes = a.enrichNodeViews(a.db.WithContext(c.Request.Context()), nodes)
 	result := pageResult(nodes, total, p, s)
 	result["server_time"] = now
 	result["local_enrollment"] = a.cfg.LocalEnrollment()
@@ -754,26 +794,41 @@ func (a *API) getNode(c *gin.Context) {
 		a.db.Model(&store.AttackEvent{}).Where("node_id = ?", item.ID).Count(&eventCount)
 	}
 	now := time.Now()
-	ok(c, gin.H{"node": a.agents.nodeView(item, now), "server_time": now, "pot_count": potCount, "event_count": eventCount})
+	enriched := a.enrichNodeViews(a.db.WithContext(c.Request.Context()), []nodeView{a.agents.nodeView(item, now)})
+	ok(c, gin.H{"node": enriched[0], "server_time": now, "pot_count": potCount, "event_count": eventCount})
 }
 func (a *API) createNode(c *gin.Context) {
 	var req struct {
-		Name        string `json:"name" binding:"required"`
-		Group       string `json:"group"`
-		IP          string `json:"ip"`
-		AddressMode string `json:"address_mode"`
-		OS          string `json:"os"`
-		Arch        string `json:"arch"`
+		Name            string `json:"name" binding:"required"`
+		Group           string `json:"group"`
+		IP              string `json:"ip"`
+		AddressMode     string `json:"address_mode"`
+		OS              string `json:"os"`
+		Arch            string `json:"arch"`
+		PrimaryDomainID string `json:"primary_domain_id"`
+		NetworkDomainID string `json:"network_domain_id"`
 	}
 	if c.ShouldBindJSON(&req) != nil {
 		fail(c, 400, "INVALID_ARGUMENT", "节点名称不能为空")
 		return
 	}
+	primaryDomain := strings.TrimSpace(req.PrimaryDomainID)
+	if primaryDomain == "" {
+		primaryDomain = strings.TrimSpace(req.NetworkDomainID)
+	}
+	storedDomain := ""
+	if primaryDomain != "" && primaryDomain != store.DefaultNetworkDomainID {
+		if !domainExists(a.db, primaryDomain) {
+			fail(c, 404, "DOMAIN_NOT_FOUND", "所属网络域不存在")
+			return
+		}
+		storedDomain = primaryDomain
+	}
 	addressMode := req.AddressMode
 	if strings.TrimSpace(addressMode) == "" && strings.TrimSpace(req.IP) != "" {
 		addressMode = nodeAddressCustom
 	}
-	node := store.Node{Base: store.NewBase(), Name: req.Name, GroupName: req.Group, OS: req.OS, Arch: req.Arch, Status: "offline", Labels: datatypes.JSON("{}"), PublicIPs: encodeNodeIPs(nil), PrivateIPs: encodeNodeIPs(nil)}
+	node := store.Node{Base: store.NewBase(), Name: req.Name, GroupName: req.Group, PrimaryDomainID: storedDomain, OS: req.OS, Arch: req.Arch, Status: "offline", Labels: datatypes.JSON("{}"), PublicIPs: encodeNodeIPs(nil), PrivateIPs: encodeNodeIPs(nil)}
 	if err := configureNodeAddress(&node, addressMode, req.IP); err != nil {
 		fail(c, 400, "INVALID_NODE_ADDRESS", err.Error())
 		return
@@ -793,7 +848,9 @@ func (a *API) createNode(c *gin.Context) {
 		fail(c, 500, "TOKEN_ERROR", "签发节点令牌失败")
 		return
 	}
-	created(c, gin.H{"node": node, "registration_token": token, "expires_at": node.TokenExpiresAt, "agent_url": a.cfg.AgentPublicURL, "ca_sha256": a.pki.CAFingerprint(), "mtls": true, "install_command": a.installCommand(node.ID, token), "install_commands": a.installCommands(node.ID, token)})
+	relay := a.nodeRelayMeta(node)
+	agentURL := a.effectiveAgentURL(relay)
+	created(c, gin.H{"node": node, "registration_token": token, "expires_at": node.TokenExpiresAt, "agent_url": agentURL, "ca_sha256": a.pki.CAFingerprint(), "mtls": true, "install_command": a.installCommandWithRelay(node.ID, token, relay), "install_commands": a.installCommandsWithRelay(node.ID, token, relay)})
 }
 func (a *API) updateNode(c *gin.Context) {
 	var item store.Node
@@ -802,11 +859,13 @@ func (a *API) updateNode(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Name        *string         `json:"name"`
-		Group       *string         `json:"group"`
-		IP          *string         `json:"ip"`
-		AddressMode *string         `json:"address_mode"`
-		Labels      json.RawMessage `json:"labels"`
+		Name            *string         `json:"name"`
+		Group           *string         `json:"group"`
+		IP              *string         `json:"ip"`
+		AddressMode     *string         `json:"address_mode"`
+		PrimaryDomainID *string         `json:"primary_domain_id"`
+		NetworkDomainID *string         `json:"network_domain_id"`
+		Labels          json.RawMessage `json:"labels"`
 	}
 	if c.ShouldBindJSON(&req) != nil {
 		fail(c, 400, "INVALID_ARGUMENT", "请求格式错误")
@@ -823,6 +882,22 @@ func (a *API) updateNode(c *gin.Context) {
 	}
 	if req.Group != nil {
 		updates["group_name"] = strings.TrimSpace(*req.Group)
+	}
+	domainIn := req.PrimaryDomainID
+	if domainIn == nil {
+		domainIn = req.NetworkDomainID
+	}
+	if domainIn != nil {
+		dID := store.EffectiveDomainID(*domainIn)
+		if !domainExists(a.db, dID) {
+			fail(c, 404, "DOMAIN_NOT_FOUND", "所属网络域不存在")
+			return
+		}
+		if dID == store.DefaultNetworkDomainID {
+			updates["primary_domain_id"] = ""
+		} else {
+			updates["primary_domain_id"] = dID
+		}
 	}
 	if req.AddressMode != nil || req.IP != nil {
 		mode, selected := item.AddressMode, item.IP
@@ -869,8 +944,14 @@ func (a *API) deleteNode(c *gin.Context) {
 		fail(c, 409, "NODE_IN_USE", "请先删除该节点上的蜜饵")
 		return
 	}
+	var darkLeaseCount int64
+	if err := a.db.Model(&store.DarkIPLease{}).Where("target_node_id = ? AND active_slot IS NOT NULL", item.ID).Count(&darkLeaseCount).Error; err == nil && darkLeaseCount > 0 {
+		fail(c, 409, "NODE_IN_USE", "请先撤销该节点承载的活跃空闲 IP 迁移租约")
+		return
+	}
 	a.db.Model(&item).Updates(map[string]any{"status": "revoked", "registration_token_hash": "", "agent_token_hash": ""})
 	a.agents.Revoke(item.ID)
+	_ = a.db.Delete(&store.NodeDomainBinding{}, "node_id = ?", item.ID).Error
 	a.db.Delete(&store.NodeSenseConfig{}, "node_id = ?", item.ID)
 	a.db.Delete(&item)
 	okEmpty(c)
@@ -886,7 +967,9 @@ func (a *API) rotateNodeToken(c *gin.Context) {
 		fail(c, 500, "TOKEN_ERROR", "签发节点令牌失败")
 		return
 	}
-	ok(c, gin.H{"node": item, "registration_token": token, "expires_at": item.TokenExpiresAt, "agent_url": a.cfg.AgentPublicURL, "ca_sha256": a.pki.CAFingerprint(), "mtls": true, "install_command": a.installCommand(item.ID, token), "install_commands": a.installCommands(item.ID, token)})
+	relay := a.nodeRelayMeta(item)
+	agentURL := a.effectiveAgentURL(relay)
+	ok(c, gin.H{"node": item, "registration_token": token, "expires_at": item.TokenExpiresAt, "agent_url": agentURL, "ca_sha256": a.pki.CAFingerprint(), "mtls": true, "install_command": a.installCommandWithRelay(item.ID, token, relay), "install_commands": a.installCommandsWithRelay(item.ID, token, relay)})
 }
 func (a *API) nodeInstall(c *gin.Context) {
 	var item store.Node
@@ -899,15 +982,43 @@ func (a *API) nodeInstall(c *gin.Context) {
 		fail(c, 500, "TOKEN_ERROR", "签发节点令牌失败")
 		return
 	}
-	ok(c, gin.H{"node": item, "registration_token": token, "agent_url": a.cfg.AgentPublicURL, "ca_sha256": a.pki.CAFingerprint(), "mtls": true, "install_commands": a.installCommands(item.ID, token), "expires_at": item.TokenExpiresAt})
+	relay := a.nodeRelayMeta(item)
+	agentURL := a.effectiveAgentURL(relay)
+	ok(c, gin.H{"node": item, "registration_token": token, "agent_url": agentURL, "ca_sha256": a.pki.CAFingerprint(), "mtls": true, "install_commands": a.installCommandsWithRelay(item.ID, token, relay), "expires_at": item.TokenExpiresAt})
 }
 func (a *API) needsConsoleCA() bool {
 	return a.cfg.TLSEnabled && !a.cfg.UsesExternalConsoleCertificate() && (a.consoleStatus == nil || !a.consoleStatus().Trusted)
 }
 
+func (a *API) nodeRelayMeta(node store.Node) store.DomainRelayMeta {
+	if a.db == nil {
+		return store.DomainRelayMeta{}
+	}
+	var domain store.NetworkDomain
+	if err := a.db.Select("relay_meta").First(&domain, "id = ?", store.EffectiveDomainID(node.PrimaryDomainID)).Error; err != nil {
+		return store.DomainRelayMeta{}
+	}
+	return decodeRelayMeta(domain.RelayMeta)
+}
+
+func (a *API) effectiveAgentURL(relay store.DomainRelayMeta) string {
+	if strings.TrimSpace(relay.AgentPublicURL) != "" {
+		return strings.TrimSpace(relay.AgentPublicURL)
+	}
+	return a.cfg.AgentPublicURL
+}
+
 func (a *API) installCommand(nodeID, token string) string {
+	return a.installCommandWithRelay(nodeID, token, store.DomainRelayMeta{})
+}
+
+func (a *API) installCommandWithRelay(nodeID, token string, relay store.DomainRelayMeta) string {
+	agentURL := a.effectiveAgentURL(relay)
 	arguments := fmt.Sprintf("--server %s --agent-url %s --ca-sha256 %s --node-id %s --token %s",
-		shellQuote(a.cfg.PublicURL), shellQuote(a.cfg.AgentPublicURL), shellQuote(a.pki.CAFingerprint()), shellQuote(nodeID), shellQuote(token))
+		shellQuote(a.cfg.PublicURL), shellQuote(agentURL), shellQuote(a.pki.CAFingerprint()), shellQuote(nodeID), shellQuote(token))
+	if strings.TrimSpace(relay.ProxyURL) != "" {
+		arguments += " --proxy " + shellQuote(strings.TrimSpace(relay.ProxyURL))
+	}
 	if a.needsConsoleCA() {
 		caBase64 := base64.StdEncoding.EncodeToString(a.pki.CACertificatePEM())
 		return fmt.Sprintf("umask 077; CA=$(mktemp /tmp/honeynet-console-ca.XXXXXX); INSTALLER=$(mktemp /tmp/honeynet-install.XXXXXX); cleanup(){ rm -f \"$CA\" \"$INSTALLER\"; }; trap cleanup EXIT HUP INT TERM; printf '%%s' %s | base64 -d >\"$CA\"; curl -fsSL --cacert \"$CA\" %s/download/install-agent.sh -o \"$INSTALLER\"; sudo sh \"$INSTALLER\" --console-ca \"$CA\" %s",
@@ -917,16 +1028,32 @@ func (a *API) installCommand(nodeID, token string) string {
 }
 
 func (a *API) installCommands(nodeID, token string) gin.H {
-	windowsCommand := fmt.Sprintf("$script=Join-Path $env:TEMP ('honeynet-install-'+[Guid]::NewGuid().ToString('N')+'.ps1'); try { Invoke-WebRequest -UseBasicParsing %s -OutFile $script; . $script; Install-HoneynetAgent -Server %s -AgentURL %s -CASHA256 %s -NodeID %s -Token %s } finally { Remove-Item -Force -ErrorAction SilentlyContinue $script }",
-		powerShellQuote(a.cfg.PublicURL+"/download/install-agent.ps1"), powerShellQuote(a.cfg.PublicURL), powerShellQuote(a.cfg.AgentPublicURL), powerShellQuote(a.pki.CAFingerprint()), powerShellQuote(nodeID), powerShellQuote(token))
+	return a.installCommandsWithRelay(nodeID, token, store.DomainRelayMeta{})
+}
+
+func (a *API) installCommandsWithRelay(nodeID, token string, relay store.DomainRelayMeta) gin.H {
+	agentURL := a.effectiveAgentURL(relay)
+	psExtra := ""
+	dockerExtra := ""
+	if proxyURL := strings.TrimSpace(relay.ProxyURL); proxyURL != "" {
+		psExtra = " -Proxy " + powerShellQuote(proxyURL)
+		dockerExtra = " -e HTTPS_PROXY=" + shellQuote(proxyURL) + " --proxy " + shellQuote(proxyURL)
+	}
+	windowsCommand := fmt.Sprintf("$script=Join-Path $env:TEMP ('honeynet-install-'+[Guid]::NewGuid().ToString('N')+'.ps1'); try { Invoke-WebRequest -UseBasicParsing %s -OutFile $script; . $script; Install-HoneynetAgent -Server %s -AgentURL %s -CASHA256 %s -NodeID %s -Token %s%s } finally { Remove-Item -Force -ErrorAction SilentlyContinue $script }",
+		powerShellQuote(a.cfg.PublicURL+"/download/install-agent.ps1"), powerShellQuote(a.cfg.PublicURL), powerShellQuote(agentURL), powerShellQuote(a.pki.CAFingerprint()), powerShellQuote(nodeID), powerShellQuote(token), psExtra)
 	if a.needsConsoleCA() {
 		caBase64 := base64.StdEncoding.EncodeToString(a.pki.CACertificateDER())
-		windowsCommand = fmt.Sprintf("$caPath=Join-Path $env:TEMP ('honeynet-ca-'+[Guid]::NewGuid().ToString('N')+'.cer'); $script=Join-Path $env:TEMP ('honeynet-install-'+[Guid]::NewGuid().ToString('N')+'.ps1'); $imported=$false; try { [IO.File]::WriteAllBytes($caPath,[Convert]::FromBase64String(%s)); $ca=New-Object Security.Cryptography.X509Certificates.X509Certificate2($caPath); if (-not (Get-ChildItem Cert:\\CurrentUser\\Root | Where-Object Thumbprint -eq $ca.Thumbprint)) { Import-Certificate -FilePath $caPath -CertStoreLocation Cert:\\CurrentUser\\Root | Out-Null; $imported=$true }; Invoke-WebRequest -UseBasicParsing %s -OutFile $script; . $script; Install-HoneynetAgent -Server %s -AgentURL %s -CASHA256 %s -NodeID %s -Token %s } finally { if ($imported -and $ca) { Remove-Item -Force ('Cert:\\CurrentUser\\Root\\'+$ca.Thumbprint) }; Remove-Item -Force -ErrorAction SilentlyContinue $caPath,$script }",
-			powerShellQuote(caBase64), powerShellQuote(a.cfg.PublicURL+"/download/install-agent.ps1"), powerShellQuote(a.cfg.PublicURL), powerShellQuote(a.cfg.AgentPublicURL), powerShellQuote(a.pki.CAFingerprint()), powerShellQuote(nodeID), powerShellQuote(token))
+		windowsCommand = fmt.Sprintf("$caPath=Join-Path $env:TEMP ('honeynet-ca-'+[Guid]::NewGuid().ToString('N')+'.cer'); $script=Join-Path $env:TEMP ('honeynet-install-'+[Guid]::NewGuid().ToString('N')+'.ps1'); $imported=$false; try { [IO.File]::WriteAllBytes($caPath,[Convert]::FromBase64String(%s)); $ca=New-Object Security.Cryptography.X509Certificates.X509Certificate2($caPath); if (-not (Get-ChildItem Cert:\\CurrentUser\\Root | Where-Object Thumbprint -eq $ca.Thumbprint)) { Import-Certificate -FilePath $caPath -CertStoreLocation Cert:\\CurrentUser\\Root | Out-Null; $imported=$true }; Invoke-WebRequest -UseBasicParsing %s -OutFile $script; . $script; Install-HoneynetAgent -Server %s -AgentURL %s -CASHA256 %s -NodeID %s -Token %s%s } finally { if ($imported -and $ca) { Remove-Item -Force ('Cert:\\CurrentUser\\Root\\'+$ca.Thumbprint) }; Remove-Item -Force -ErrorAction SilentlyContinue $caPath,$script }",
+			powerShellQuote(caBase64), powerShellQuote(a.cfg.PublicURL+"/download/install-agent.ps1"), powerShellQuote(a.cfg.PublicURL), powerShellQuote(agentURL), powerShellQuote(a.pki.CAFingerprint()), powerShellQuote(nodeID), powerShellQuote(token), psExtra)
 	}
+	linuxCommand := a.installCommandWithRelay(nodeID, token, relay)
+	dockerCommand := fmt.Sprintf("docker run -d --name honeynet-agent --restart unless-stopped -e HONEYPOT_IMMUTABLE_RUNTIME=1 -v honeynet-agent-state:/var/lib/honeynet-agent honeynet/agent:latest --server %s --agent-url %s --ca-sha256 %s --node-id %s --registration-token %s --disable-self-update%s",
+		shellQuote(a.cfg.PublicURL), shellQuote(agentURL), shellQuote(a.pki.CAFingerprint()), shellQuote(nodeID), shellQuote(token), dockerExtra)
 	return gin.H{
-		"linux":               a.installCommand(nodeID, token),
+		"linux":               linuxCommand,
+		"darwin":              linuxCommand,
 		"windows":             windowsCommand,
+		"docker":              dockerCommand,
 		"available":           true,
 		"console_tls_enabled": a.cfg.TLSEnabled,
 		"local_enrollment":    a.cfg.LocalEnrollment(),
@@ -1174,12 +1301,14 @@ func (a *API) updatePot(c *gin.Context) {
 		}
 		updates["port"] = *req.Port
 	}
+	candidateCfg := item.Config
 	if len(req.Config) > 0 {
 		normalizedConfig, valid := a.checkedPotConfig(c, store.Node{Base: store.Base{ID: item.NodeID}}, item.ServiceCode, req.Config)
 		if !valid {
 			return
 		}
 		updates["config"] = normalizedConfig
+		candidateCfg = datatypes.JSON(normalizedConfig)
 	}
 	if req.TemplateID != nil {
 		if item.ServiceCode != "web-template" {
@@ -1197,7 +1326,12 @@ func (a *API) updatePot(c *gin.Context) {
 	if len(updates) > 0 {
 		updates["actual_status"] = "pending"
 		updates["last_error"] = ""
-		if err := a.changePot(&item, req.TemplateID, req.Port, func(tx *gorm.DB) *gorm.DB {
+		checkPort := req.Port
+		if checkPort == nil && len(req.Config) > 0 {
+			p := item.Port
+			checkPort = &p
+		}
+		if err := a.changePotWithConfig(&item, req.TemplateID, checkPort, candidateCfg, func(tx *gorm.DB) *gorm.DB {
 			return tx.Model(&item).Updates(updates)
 		}); err != nil {
 			potChangeFailed(c, err, "UPDATE_FAILED", "更新蜜罐失败")
@@ -1303,24 +1437,48 @@ func (a *API) listEvents(c *gin.Context) {
 		fail(c, 400, "INVALID_SOURCE_MATCH", "来源地址匹配方式无效")
 		return
 	}
+	ingressMode := strings.TrimSpace(c.Query("ingress_mode"))
+	switch ingressMode {
+	case "", protocol.IngressDirect, protocol.IngressWAFTraction, protocol.IngressDarkIPMigration:
+	default:
+		fail(c, 400, "INVALID_INGRESS_MODE", "无效的流量入口类型筛选")
+		return
+	}
+	domainFilter := queryDomainFilter(c)
 	if a.analytics != nil {
-		result, err := a.analytics.List(c.Request.Context(), analytics.EventFilter{
+		baseFilter := analytics.EventFilter{
 			NodeID: c.Query("node_id"), PotID: c.Query("pot_id"), Service: c.Query("service"),
 			RiskLevel: risk,
 			EventType: c.Query("event_type"), EventClass: c.Query("event_class"), DecoyID: c.Query("decoy_id"),
 			SourceIP: source, ExactSourceIP: exactSource, ExactTargetIP: c.Query("dst_ip"),
 			From: from, To: to, Cursor: pagination.Cursor, CursorMode: pagination.CursorMode,
 			SkipTotal: !pagination.IncludeTotal, Limit: s, Offset: (p - 1) * s,
-		})
+		}
+		var (
+			items      []store.AttackEvent
+			total      uint64
+			hasMore    bool
+			nextCursor *analytics.Cursor
+			err        error
+		)
+		if ingressMode != "" || domainFilter != "" {
+			items, total, hasMore, nextCursor, err = a.listAnalyticsEventsFiltered(c.Request.Context(), baseFilter, pagination, ingressMode, domainFilter)
+		} else {
+			result, rErr := a.analytics.List(c.Request.Context(), baseFilter)
+			err = rErr
+			if err == nil {
+				items = make([]store.AttackEvent, 0, len(result.Items))
+				for _, event := range result.Items {
+					item := analytics.ToAttackEvent(event)
+					normalizeEventDetections(&item)
+					items = append(items, item)
+				}
+				total, hasMore, nextCursor = result.Total, result.HasMore, result.NextCursor
+			}
+		}
 		if err != nil {
 			fail(c, 503, "ANALYTICS_UNAVAILABLE", "安全事件分析服务暂不可用")
 			return
-		}
-		items := make([]store.AttackEvent, 0, len(result.Items))
-		for _, event := range result.Items {
-			item := analytics.ToAttackEvent(event)
-			normalizeEventDetections(&item)
-			items = append(items, item)
 		}
 		views := a.enrichEventThreatIntelligence(loadEventViewsWithDisclosure(a.db, items, disclosure))
 		if disclosure.explicitReveal {
@@ -1330,16 +1488,16 @@ func (a *API) listEvents(c *gin.Context) {
 			}
 		}
 		if pagination.CursorMode {
-			nextCursor, encodeErr := encodeEventCursor(result.NextCursor)
+			encodedCursor, encodeErr := encodeEventCursor(nextCursor)
 			if encodeErr != nil {
 				fail(c, http.StatusServiceUnavailable, "EVENT_PAGINATION_FAILED", "安全事件分页状态生成失败")
 				return
 			}
-			ok(c, gin.H{"items": views, "total": nil, "total_known": false, "page_size": s, "pagination": "cursor", "next_cursor": nextCursor, "has_more": result.HasMore})
+			ok(c, gin.H{"items": views, "total": nil, "total_known": false, "page_size": s, "pagination": "cursor", "next_cursor": encodedCursor, "has_more": hasMore})
 		} else {
-			response := gin.H{"items": views, "total": nil, "total_known": false, "page": p, "page_size": s, "pagination": "page", "max_page": maxEventPage, "has_more": result.HasMore}
+			response := gin.H{"items": views, "total": nil, "total_known": false, "page": p, "page_size": s, "pagination": "page", "max_page": maxEventPage, "has_more": hasMore}
 			if pagination.IncludeTotal {
-				response["total"] = int64(result.Total)
+				response["total"] = int64(total)
 				response["total_known"] = true
 			}
 			ok(c, response)
@@ -1348,6 +1506,7 @@ func (a *API) listEvents(c *gin.Context) {
 	}
 	q := a.db.WithContext(c.Request.Context()).Model(&store.AttackEvent{})
 	q = filterEventRisk(q, risk)
+	q = filterEventProvenanceSQL(q, a.db, ingressMode, domainFilter)
 	if value := c.Query("node_id"); value != "" {
 		q = q.Where("node_id = ?", value)
 	}
@@ -2155,17 +2314,20 @@ func (a *API) registerAgent(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Version string   `json:"version"`
-		IP      string   `json:"ip"`
-		IPs     []string `json:"ips"`
-		OS      string   `json:"os"`
-		Arch    string   `json:"arch"`
+		Version       string                      `json:"version"`
+		IP            string                      `json:"ip"`
+		IPs           []string                    `json:"ips"`
+		Interfaces    []protocol.NetworkInterface `json:"interfaces"`
+		TransportMode string                      `json:"transport_mode"`
+		Domain        string                      `json:"domain"`
+		OS            string                      `json:"os"`
+		Arch          string                      `json:"arch"`
 	}
 	if c.ShouldBindJSON(&req) != nil {
 		fail(c, 400, "INVALID_ARGUMENT", "节点信息格式错误")
 		return
 	}
-	if len(req.Version) > 64 || len(req.OS) > 64 || len(req.Arch) > 64 || len(req.IPs) > 128 {
+	if len(req.Version) > 64 || len(req.OS) > 64 || len(req.Arch) > 64 || len(req.IPs) > 128 || len(req.Interfaces) > 64 {
 		fail(c, 400, "INVALID_ARGUMENT", "节点信息字段超过允许范围")
 		return
 	}
@@ -2195,6 +2357,17 @@ func (a *API) registerAgent(c *gin.Context) {
 		updates := map[string]any{
 			"registration_token_hash": "", "agent_token_hash": "", "token_expires_at": nil,
 			"version": req.Version, "ip": node.IP, "address_mode": node.AddressMode, "public_ip": node.PublicIP, "public_ips": node.PublicIPs, "private_ips": node.PrivateIPs, "os": req.OS, "arch": req.Arch,
+			"transport_mode": normalizeTransportMode(req.TransportMode),
+		}
+		if len(req.Interfaces) > 0 {
+			updates["interfaces"] = normalizeNodeInterfaces(req.Interfaces)
+		}
+		if node.PrimaryDomainID == "" && strings.TrimSpace(req.Domain) != "" {
+			hint := strings.TrimSpace(req.Domain)
+			var dom store.NetworkDomain
+			if tx.Where("id = ? OR slug = ?", hint, strings.ToLower(hint)).First(&dom).Error == nil && dom.ID != store.DefaultNetworkDomainID {
+				updates["primary_domain_id"] = dom.ID
+			}
 		}
 		if hasCurrentCertificate {
 			// A reinstall is a staged certificate rotation. Keep the currently
@@ -2468,6 +2641,18 @@ func (a *API) ingestEvents(c *gin.Context) {
 				eventTags = appendUniqueStrings(eventTags, threatintel.EventTags(intelligence)...)
 			}
 		}
+		prov := protocol.ReadProvenance(payloadMap, eventTags)
+		resolvedDomainID := resolveEventDomainID(a.db, node, in.Dst.IP, prov)
+		_, hasIncomingProv := payloadMap[protocol.ProvenanceKey]
+		if prov.IngressMode != protocol.IngressDirect || resolvedDomainID != store.DefaultNetworkDomainID || hasIncomingProv {
+			prov.DomainID = resolvedDomainID
+			ev := protocol.Event{Payload: payloadMap, Tags: eventTags}
+			protocol.AttachProvenance(&ev, prov)
+			if encodedPayload, mErr := json.Marshal(ev.Payload); mErr == nil {
+				in.Payload = encodedPayload
+			}
+			eventTags = ev.Tags
+		}
 		in.Tags, _ = json.Marshal(eventTags)
 		location, asn := a.eventLocation(in.Src.IP, in.Geo, in.ASN)
 		item := store.AttackEvent{EventID: in.EventID, NodeID: node.ID, PotID: in.PotID, DecoyID: in.DecoyID, Service: in.Service, EventType: in.EventType, Timestamp: eventTime, SrcIP: in.Src.IP, SrcPort: in.Src.Port, DstIP: in.Dst.IP, DstPort: in.Dst.Port, Geo: location, ASN: asn, RawPacket: in.RawPacket, Payload: datatypes.JSON(in.Payload), Tags: datatypes.JSON(in.Tags), Detections: datatypes.JSON(detectionData), AgentRuleRevision: in.RuleRevision, ServerRuleRevision: serverRuleRevision, CreatedAt: receivedAt}
@@ -2582,6 +2767,19 @@ func (a *API) ingestEvents(c *gin.Context) {
 			continue
 		}
 		acks = append(acks, item.EventID)
+		if item.EventType == protocol.DarkIPConflictEvent && a.agents != nil {
+			pm := map[string]any{}
+			_ = json.Unmarshal(item.Payload, &pm)
+			var et []string
+			_ = json.Unmarshal(item.Tags, &et)
+			pv := protocol.ReadProvenance(pm, et)
+			yieldIP := pv.MigratedIP
+			if yieldIP == "" {
+				yieldIP = item.DstIP
+			}
+			reason, _ := pm["reason"].(string)
+			a.agents.handleDarkIPConflictYield(node.ID, pv.LeaseID, yieldIP, reason)
+		}
 		a.alerts.Notify()
 		a.hub.Broadcast("event.new", a.realtimeEventView(item))
 		for _, alert := range alerts {
@@ -2802,6 +3000,7 @@ func truncateEventProcessingError(message string) string {
 func (a *API) processEventBusinessEffects(ctx context.Context, event store.AttackEvent, laterAtSameTime ...string) ([]store.Alert, []store.AttackEvent, error) {
 	createdAlerts := []store.Alert{}
 	relatedEvents := []store.AttackEvent{}
+	var triggeredLeases []store.TractionLease
 	err := a.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if event.DecoyID != "" && strings.HasPrefix(event.EventType, "decoy.") {
 			if err := recordDecoyHit(tx, event.DecoyID, event.NodeID, event.Timestamp); err != nil {
@@ -2819,6 +3018,7 @@ func (a *API) processEventBusinessEffects(ctx context.Context, event store.Attac
 		}
 		relatedEvents = append(relatedEvents, related...)
 		createdAlerts = append(createdAlerts, relatedAlerts...)
+		triggeredLeases = a.evaluateTractionOnEvent(ctx, tx, event, createdAlerts)
 		now := time.Now()
 		result := tx.Model(&store.EventReceipt{}).Where("event_id = ? AND node_id = ? AND processed_at IS NULL", event.EventID, event.NodeID).Updates(map[string]any{"processed_at": now, "last_error": ""})
 		if result.Error != nil {
@@ -2831,6 +3031,21 @@ func (a *API) processEventBusinessEffects(ctx context.Context, event store.Attac
 	})
 	if err != nil {
 		return nil, nil, err
+	}
+	if len(triggeredLeases) > 0 {
+		if a.steering != nil {
+			a.steering.Notify()
+		}
+		if a.hub != nil {
+			for _, lease := range triggeredLeases {
+				a.hub.Broadcast("steering.lease", gin.H{
+					"kind":              "traction",
+					"id":                lease.ID,
+					"network_domain_id": store.EffectiveDomainID(lease.DomainID),
+					"status":            lease.Status,
+				})
+			}
+		}
 	}
 	return createdAlerts, relatedEvents, nil
 }
@@ -2961,18 +3176,20 @@ func wildcardSQL(pattern string) string {
 func (a *API) agentHeartbeat(c *gin.Context) {
 	node := c.MustGet("agent.node").(store.Node)
 	var req struct {
-		Version string   `json:"version"`
-		IP      string   `json:"ip"`
-		IPs     []string `json:"ips"`
-		OS      string   `json:"os"`
-		Arch    string   `json:"arch"`
-		Healthy bool     `json:"healthy"`
+		Version       string                      `json:"version"`
+		IP            string                      `json:"ip"`
+		IPs           []string                    `json:"ips"`
+		Interfaces    []protocol.NetworkInterface `json:"interfaces"`
+		TransportMode string                      `json:"transport_mode"`
+		OS            string                      `json:"os"`
+		Arch          string                      `json:"arch"`
+		Healthy       bool                        `json:"healthy"`
 	}
 	if c.ShouldBindJSON(&req) != nil {
 		fail(c, 400, "INVALID_ARGUMENT", "心跳格式错误")
 		return
 	}
-	if len(req.Version) > 64 || len(req.OS) > 64 || len(req.Arch) > 64 || len(req.IPs) > 128 {
+	if len(req.Version) > 64 || len(req.OS) > 64 || len(req.Arch) > 64 || len(req.IPs) > 128 || len(req.Interfaces) > 64 {
 		fail(c, 400, "INVALID_ARGUMENT", "心跳字段超过允许范围")
 		return
 	}
@@ -2991,8 +3208,17 @@ func (a *API) agentHeartbeat(c *gin.Context) {
 		status = "degraded"
 	}
 	now := time.Now()
-	a.db.Model(&node).Updates(map[string]any{"version": req.Version, "os": req.OS, "arch": req.Arch,
-		"status": status, "last_heartbeat_at": now, "health_observation": nil, "queued_events": 0})
+	hbUpdates := map[string]any{
+		"version": req.Version, "os": req.OS, "arch": req.Arch,
+		"status": status, "last_heartbeat_at": now, "health_observation": nil, "queued_events": 0,
+	}
+	if req.TransportMode != "" {
+		hbUpdates["transport_mode"] = normalizeTransportMode(req.TransportMode)
+	}
+	if len(req.Interfaces) > 0 {
+		hbUpdates["interfaces"] = normalizeNodeInterfaces(req.Interfaces)
+	}
+	a.db.Model(&node).Updates(hbUpdates)
 	reportedIPs := req.IPs
 	if req.IP != "" {
 		reportedIPs = append(append([]string(nil), reportedIPs...), req.IP)

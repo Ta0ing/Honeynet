@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/honeynet/honeynet/internal/agent/protocol"
 	"github.com/honeynet/honeynet/internal/analytics"
 	"gorm.io/gorm"
 )
@@ -67,6 +68,75 @@ func sqlSourceActivity(db *gorm.DB, from, to time.Time, source string) ([]analyt
 	return items, rows.Err()
 }
 
+type sourceActivityView struct {
+	analytics.AttackerCount
+	WAFTractionCount uint64 `json:"waf_traction_count,omitempty"`
+	DarkIPCount      uint64 `json:"darkip_count,omitempty"`
+}
+
+func (a *API) enrichSourceSteeringCounts(ctx context.Context, from, to time.Time, items []analytics.AttackerCount) []sourceActivityView {
+	views := make([]sourceActivityView, len(items))
+	for i := range items {
+		views[i] = sourceActivityView{AttackerCount: items[i]}
+	}
+	if len(views) == 0 {
+		return views
+	}
+	if a.analytics != nil {
+		for i := range views {
+			res, err := a.analytics.List(ctx, analytics.EventFilter{
+				ExactSourceIP: views[i].SourceIP,
+				From:          from,
+				To:            to,
+				SkipTotal:     true,
+				Limit:         500,
+			})
+			if err != nil {
+				continue
+			}
+			for _, ev := range res.Items {
+				ae := analytics.ToAttackEvent(ev)
+				for _, tag := range decodeStringArray(ae.Tags) {
+					switch tag {
+					case protocol.TagWAFTraction:
+						views[i].WAFTractionCount++
+					case protocol.TagDarkIPMigration:
+						views[i].DarkIPCount++
+					}
+				}
+			}
+		}
+		return views
+	}
+	if a.db == nil {
+		return views
+	}
+	ips := make([]string, len(views))
+	byIP := make(map[string]int, len(views))
+	for i, it := range views {
+		ips[i] = it.SourceIP
+		byIP[it.SourceIP] = i
+	}
+	var rows []struct {
+		SrcIP    string
+		Traction uint64
+		DarkIP   uint64
+	}
+	q := `SELECT src_ip,
+		SUM(CASE WHEN tags LIKE ? THEN 1 ELSE 0 END) AS traction,
+		SUM(CASE WHEN tags LIKE ? THEN 1 ELSE 0 END) AS dark_ip
+		FROM events WHERE ` + eventWindowSQL(a.db) + ` AND src_ip IN ? GROUP BY src_ip`
+	if err := a.db.WithContext(ctx).Raw(q, "%\""+protocol.TagWAFTraction+"\"%", "%\""+protocol.TagDarkIPMigration+"\"%", from, to, ips).Scan(&rows).Error; err == nil {
+		for _, r := range rows {
+			if idx, ok := byIP[r.SrcIP]; ok {
+				views[idx].WAFTractionCount = r.Traction
+				views[idx].DarkIPCount = r.DarkIP
+			}
+		}
+	}
+	return views
+}
+
 func (a *API) sourceActivity(c *gin.Context) {
 	window := 24 * time.Hour
 	switch c.DefaultQuery("window", "24h") {
@@ -95,7 +165,8 @@ func (a *API) sourceActivity(c *gin.Context) {
 	to = to.Truncate(time.Millisecond)
 	from := to.Add(-window)
 	if items, available := a.readSourceActivity(c, from, to, source); available {
-		ok(c, gin.H{"from": from, "to": to, "items": items})
+		views := a.enrichSourceSteeringCounts(c.Request.Context(), from, to, items)
+		ok(c, gin.H{"from": from, "to": to, "items": views})
 	}
 }
 

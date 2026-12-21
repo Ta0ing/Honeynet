@@ -134,7 +134,11 @@ func (a *API) templateBundle(format string) (string, string, bool) {
 }
 
 func (a *API) agentBuild(osName, arch string) (string, string, bool) {
-	allowed := map[string]bool{"linux/386": true, "linux/amd64": true, "linux/arm": true, "linux/arm64": true, "linux/loong64": true, "windows/386": true, "windows/amd64": true}
+	allowed := map[string]bool{
+		"linux/386": true, "linux/amd64": true, "linux/arm": true, "linux/arm64": true, "linux/loong64": true,
+		"darwin/amd64": true, "darwin/arm64": true,
+		"windows/386": true, "windows/amd64": true, "windows/arm64": true,
+	}
 	if !allowed[osName+"/"+arch] {
 		return "", "", false
 	}
@@ -150,7 +154,10 @@ func (a *API) agentBuild(osName, arch string) (string, string, bool) {
 }
 
 func (a *API) agentGuardBuild(osName, arch string) (string, string, bool) {
-	allowed := map[string]bool{"linux/386": true, "linux/amd64": true, "linux/arm": true, "linux/arm64": true, "linux/loong64": true}
+	allowed := map[string]bool{
+		"linux/386": true, "linux/amd64": true, "linux/arm": true, "linux/arm64": true, "linux/loong64": true,
+		"darwin/amd64": true, "darwin/arm64": true,
+	}
 	if !allowed[osName+"/"+arch] {
 		return "", "", false
 	}
@@ -172,6 +179,8 @@ CA_SHA256=""
 NODE_ID=""
 TOKEN=""
 CONSOLE_CA=""
+PROXY_URL=""
+DOMAIN_HINT=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --server) SERVER="$2"; shift 2 ;;
@@ -180,6 +189,8 @@ while [ "$#" -gt 0 ]; do
     --node-id) NODE_ID="$2"; shift 2 ;;
     --token) TOKEN="$2"; shift 2 ;;
     --console-ca) CONSOLE_CA="$2"; shift 2 ;;
+    --proxy) PROXY_URL="$2"; shift 2 ;;
+    --domain) DOMAIN_HINT="$2"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -214,6 +225,11 @@ TEMPLATE_ARCHIVE=/tmp/honeynet-web-templates-$$.tar.gz
 GUARD_DOWNLOAD=/tmp/honeynet-agent-guard-$$
 trap 'rm -f "$BIN_DOWNLOAD" "$TEMPLATE_ARCHIVE" "$GUARD_DOWNLOAD"' EXIT INT TERM
 mkdir -p "$CONFIG_DIR" "$STATE_DIR" "$PREFIX/bin" "$TEMPLATE_DIR"
+if [ -n "$PROXY_URL" ]; then
+  HTTPS_PROXY="$PROXY_URL"
+  HTTP_PROXY="$PROXY_URL"
+  export HTTPS_PROXY HTTP_PROXY
+fi
 if command -v curl >/dev/null 2>&1; then
   download_file() { if [ -n "$CONSOLE_CA" ]; then curl -fsSL --cacert "$CONSOLE_CA" "$1" -o "$2"; else curl -fsSL "$1" -o "$2"; fi; }
   download_text() { if [ -n "$CONSOLE_CA" ]; then curl -fsSL --cacert "$CONSOLE_CA" "$1"; else curl -fsSL "$1"; fi; }
@@ -277,7 +293,10 @@ rm -f "$GUARD_DOWNLOAD"
 rm -rf "$TEMPLATE_DIR/services"
 tar -xzf "$TEMPLATE_ARCHIVE" -C "$TEMPLATE_DIR"
 [ -f "$TEMPLATE_DIR/services/config.json" ] || { echo "Template package is incomplete" >&2; exit 1; }
-"$BIN" --config "$CONFIG_DIR/agent.json" --server "$SERVER" --agent-url "$AGENT_URL" --ca-sha256 "$CA_SHA256" --node-id "$NODE_ID" --registration-token "$TOKEN" --force-enroll --state-dir "$STATE_DIR" --template-root "$TEMPLATE_DIR/services" --init-only
+set -- --config "$CONFIG_DIR/agent.json" --server "$SERVER" --agent-url "$AGENT_URL" --ca-sha256 "$CA_SHA256" --node-id "$NODE_ID" --registration-token "$TOKEN" --force-enroll --state-dir "$STATE_DIR" --template-root "$TEMPLATE_DIR/services" --init-only
+if [ -n "$PROXY_URL" ]; then set -- "$@" --proxy "$PROXY_URL"; fi
+if [ -n "$DOMAIN_HINT" ]; then set -- "$@" --domain "$DOMAIN_HINT"; fi
+"$BIN" "$@"
 "$BIN" --config "$CONFIG_DIR/agent.json" --enroll-only
 if command -v systemctl >/dev/null 2>&1; then
   cat > /etc/systemd/system/honeynet-agent.service <<'UNIT'
@@ -314,8 +333,8 @@ echo "Honeynet Agent installed for node $NODE_ID"
 func (a *API) installPowerShell(c *gin.Context) {
 	c.Header("Content-Type", "text/plain; charset=utf-8")
 	c.String(http.StatusOK, `function Install-HoneynetAgent {
-	param([Parameter(Mandatory=$true)][string]$Server,[Parameter(Mandatory=$true)][string]$AgentURL,[Parameter(Mandatory=$true)][string]$CASHA256,[Parameter(Mandatory=$true)][string]$NodeID,[Parameter(Mandatory=$true)][string]$Token)
-  $arch = if ([Environment]::Is64BitOperatingSystem) { "amd64" } else { "386" }
+	param([Parameter(Mandatory=$true)][string]$Server,[Parameter(Mandatory=$true)][string]$AgentURL,[Parameter(Mandatory=$true)][string]$CASHA256,[Parameter(Mandatory=$true)][string]$NodeID,[Parameter(Mandatory=$true)][string]$Token,[string]$Proxy="",[string]$Domain="")
+  $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64" -or $env:PROCESSOR_ARCHITEW6432 -eq "ARM64") { "arm64" } elseif ([Environment]::Is64BitOperatingSystem) { "amd64" } else { "386" }
   $base = Join-Path $env:ProgramData "Honeynet"
   if ((Test-Path -LiteralPath (Join-Path $base 'server.yaml')) -or
       (Test-Path -LiteralPath (Join-Path $base 'builtin-agent.json'))) {
@@ -348,7 +367,10 @@ func (a *API) installPowerShell(c *gin.Context) {
 	Expand-Archive -Force $templateArchive $templateBase
 	Remove-Item -Force $templateArchive
   if (-not (Test-Path (Join-Path $templateRoot "config.json"))) { throw "Honeypot template package is incomplete" }
-  & $bin --config $config --server $Server --agent-url $AgentURL --ca-sha256 $CASHA256 --node-id $NodeID --registration-token $Token --force-enroll --state-dir (Join-Path $base "state") --template-root $templateRoot --init-only
+  $extraArgs = @()
+  if ($Proxy -ne "") { $extraArgs += @("--proxy", $Proxy) }
+  if ($Domain -ne "") { $extraArgs += @("--domain", $Domain) }
+  & $bin --config $config --server $Server --agent-url $AgentURL --ca-sha256 $CASHA256 --node-id $NodeID --registration-token $Token --force-enroll --state-dir (Join-Path $base "state") --template-root $templateRoot --init-only @extraArgs
   if ($LASTEXITCODE -ne 0) { throw "Failed to initialize Honeynet Agent" }
   & $bin --config $config --enroll-only
   if ($LASTEXITCODE -ne 0) { throw "Failed to enroll Honeynet Agent with the IPv4/IPv6 gateway" }
