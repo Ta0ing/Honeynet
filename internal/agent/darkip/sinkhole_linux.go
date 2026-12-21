@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/honeynet/honeynet/internal/agent/protocol"
+	"golang.org/x/sys/unix"
 )
 
 type linuxBackend struct {
@@ -56,11 +57,8 @@ func (b *linuxBackend) AddL3Sinkhole(prefix netip.Prefix) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := nlEnsureRule(RulePriority, RouteTableID, prefix.Addr().Is6()); err != nil {
-		return nil, fmt.Errorf("ensure policy rule pref %d table %d: %w", RulePriority, RouteTableID, err)
-	}
-	if err := nlAddLocalRoute(prefix, loIndex, RouteTableID, RouteProtoID); err != nil {
-		return nil, fmt.Errorf("add local sinkhole route %s: %w", prefix, err)
+	if err := nlAddLocalRoute(prefix, loIndex, unix.RT_TABLE_LOCAL, RouteProtoID); err != nil {
+		return nil, fmt.Errorf("add local sinkhole route %s in table local (proto %d): %w", prefix, RouteProtoID, err)
 	}
 	if prefix.Addr().Is4() {
 		return checkStrictRPFilterWarnings(), nil
@@ -76,7 +74,10 @@ func (b *linuxBackend) DelL3Sinkhole(prefix netip.Prefix) error {
 	if err != nil {
 		return err
 	}
-	return nlDelLocalRoute(prefix, loIndex, RouteTableID, RouteProtoID)
+	err = nlDelLocalRoute(prefix, loIndex, unix.RT_TABLE_LOCAL, RouteProtoID)
+	// Defensively clear any legacy table 190 route for the same prefix if present.
+	_ = nlDelLocalRoute(prefix, loIndex, LegacyRouteTableID, RouteProtoID)
+	return err
 }
 
 func (b *linuxBackend) AddL2Claim(
@@ -143,7 +144,10 @@ func (b *linuxBackend) FlushAll(manifest Manifest) error {
 	}
 	var firstErr error
 	if loIndex, err := b.loopbackIndex(); err == nil {
-		if err := nlFlushOwnedRoutes(loIndex, RouteTableID, RouteProtoID); err != nil {
+		if err := nlFlushOwnedRoutes(loIndex, unix.RT_TABLE_LOCAL, RouteProtoID); err != nil {
+			firstErr = err
+		}
+		if err := nlFlushLegacySinkhole(loIndex); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}

@@ -365,6 +365,11 @@ func renderVyOSFRR(mode string, dark, nextHop netip.Addr, meta DeviceMeta, bypas
 	return a.String(), r.String()
 }
 
+// renderLinuxPBR emits transit-router forwarding rules for an upstream Linux
+// router using an isolated custom PBR table (default 58900) via the Agent's
+// next-hop IP. Host-local RTN_LOCAL termination runs on the target Agent node
+// itself in RT_TABLE_LOCAL (table local, 255) tagged with proto 190 so Linux
+// validates outbound SYN-ACK/UDP source addresses cleanly.
 func renderLinuxPBR(mode string, dark, nextHop netip.Addr, meta DeviceMeta, bypass []netip.Prefix, shortID string) (string, string) {
 	ipFlag := "-4"
 	nftFamily := "ip"
@@ -381,7 +386,7 @@ func renderLinuxPBR(mode string, dark, nextHop netip.Addr, meta DeviceMeta, bypa
 		bypassElems = append(bypassElems, pfx.String())
 	}
 	var a, r strings.Builder
-	fmt.Fprintf(&a, "# Linux iproute2 + nftables isolated PBR table (table=%d prio=%d lease=%s)\n", meta.RouteTableID, meta.RulePriority, shortID)
+	fmt.Fprintf(&a, "# Upstream Linux transit router iproute2 + nftables isolated PBR table (table=%d prio=%d lease=%s; Agent node installs local sinkhole in table local proto 190)\n", meta.RouteTableID, meta.RulePriority, shortID)
 	a.WriteString("nft add table inet honeynet_pbr\n")
 	fmt.Fprintf(&a, "nft 'add set inet honeynet_pbr protected_%s { type %s; flags interval; }'\n", nftFamily, nftAddrType)
 	if len(bypassElems) > 0 {

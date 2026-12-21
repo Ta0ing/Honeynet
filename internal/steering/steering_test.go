@@ -226,6 +226,15 @@ func TestNetDeviceRenderAllVendorsProtectedBypassAndInjectionGuard(t *testing.T)
 					t.Fatalf("%s PBR did not emit protected bypass before target redirect:\n%s", vendor, pair.ApplyCommands)
 				}
 			}
+			// Linux PBR renders transit forwarding (via <nextHop>) in custom table, never RTN_LOCAL in custom table.
+			if vendor == steering.VendorLinuxPBR {
+				if !strings.Contains(pair.ApplyCommands, "ip -4 route replace 192.0.2.50/32 via 192.0.2.10 table 58900 proto 190") {
+					t.Fatalf("linux_pbr missing expected transit forwarding route:\n%s", pair.ApplyCommands)
+				}
+				if strings.Contains(pair.ApplyCommands, "route replace local") || strings.Contains(pair.ApplyCommands, "route add local") {
+					t.Fatalf("linux_pbr transit router snippet must not emit local route into custom table:\n%s", pair.ApplyCommands)
+				}
+			}
 		}
 	}
 }

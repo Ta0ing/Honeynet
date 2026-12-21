@@ -13,13 +13,20 @@ import (
 )
 
 const (
-	// Dedicated Linux routing table, protocol marker, and policy rule priority.
-	// Using a numeric table avoids mutating /etc/iproute2/rt_tables (read-only
-	// under systemd ProtectSystem=strict), and RouteProtoID guarantees cleanup
-	// only ever removes Honeynet-owned routes.
-	RouteTableID = 190
+	// RouteTableID is Linux RT_TABLE_LOCAL (255). Linux's
+	// inet_addr_type_dev_table() validates outbound SYN-ACK / UDP reply source
+	// addresses strictly against RT_TABLE_LOCAL, so host-local RTN_LOCAL
+	// sinkhole routes must live in table local rather than a custom table.
+	// Tagging every Honeynet-owned route with RouteProtoID (190) keeps them
+	// strictly isolated from system RTPROT_KERNEL (2) routes without needing
+	// custom policy routing rules or mutating /etc/iproute2/rt_tables.
+	RouteTableID = 255
 	RouteProtoID = 190
-	RulePriority = 19000
+
+	// LegacyRouteTableID and LegacyRulePriority are only cleaned up defensively
+	// during flush/startup in case an older Agent left table 190 / rule 19000 behind.
+	LegacyRouteTableID = 190
+	LegacyRulePriority = 19000
 
 	manifestFilename = "darkip-leases.json"
 )

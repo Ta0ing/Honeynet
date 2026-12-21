@@ -31,6 +31,7 @@
   - 控制面下发：`PotTarget.Config["traction"]` 仅在 Server 向 Agent 发送 `cmd.pot.apply` 时于内存注入，永不写入 `pot_instances.config` 或由 `GET /api/v1/pots` 返回。
 - **空闲 IP 控制指令（`cmd.darkip.apply` / `operation: "darkip"`）**：
   - 下发载荷：`{"node_id": "...", "revision": 3, "protected_cidrs": ["192.0.2.1/32"], "leases": [{"lease_id": "...", "domain_id": "...", "ip": "192.0.2.200", "prefix_len": 32, "mode": "l3_sinkhole_route", "interface": "eth0", "expires_at": 1797052500}]}`。
+  - Linux Agent 本机 L3 接收路由：在 `RT_TABLE_LOCAL`（`table local`，编号 `255`）中安装 `RTN_LOCAL` 路由并标记 `proto 190`，无需额外 `ip rule`，确保内核 `inet_addr_type_dev_table()` 对外发 `SYN-ACK` / UDP 回包源地址校验通过；清理及 `agent-guard` 崩溃回收严格按 `rtm_table == 255 && rtm_protocol == 190 && rtm_type == RTN_LOCAL` 过滤（并兼容回收旧版 `table 190` / `rule 19000`），绝不触碰 `RTPROT_KERNEL` 系统路由。上游 `linux_pbr` 路由器仍使用独立自定义路由表（默认 `58900`）经 `via <next_hop_ip>` 转发至目标 Agent。
   - 回执与让位：`status` 取值 `active` | `conflict_yielded` | `error` | `stopped`；二层冲突让位同时上报 `darkip.conflict_yielded` 事件。
 - **统一事件溯源投影（保持 ClickHouse v2 表结构与旧版 `events` 零破坏）**：
   - 事件入库标准标签：`waf-traction`、`darkip-migration`、`domain:<domain_id>`。

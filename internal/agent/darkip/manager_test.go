@@ -170,7 +170,7 @@ func TestManagerGuardrailsManifestLookupAndConflictYield(t *testing.T) {
 		t.Fatalf("Lookup(192.0.2.200) = %+v, %v", prov, ok)
 	}
 
-	// Verify atomic manifest written to disk.
+	// Verify atomic manifest written to disk with RT_TABLE_LOCAL (255) and proto 190.
 	raw, err := os.ReadFile(filepath.Join(dir, manifestFilename))
 	if err != nil {
 		t.Fatal(err)
@@ -178,6 +178,14 @@ func TestManagerGuardrailsManifestLookupAndConflictYield(t *testing.T) {
 	var manifest Manifest
 	if err := json.Unmarshal(raw, &manifest); err != nil || len(manifest.Entries) != 2 {
 		t.Fatalf("unexpected manifest: %s (%v)", string(raw), err)
+	}
+	if RouteTableID != 255 || RouteProtoID != 190 || LegacyRouteTableID != 190 || LegacyRulePriority != 19000 {
+		t.Fatalf("unexpected route constants: table=%d proto=%d legacyTable=%d legacyRule=%d", RouteTableID, RouteProtoID, LegacyRouteTableID, LegacyRulePriority)
+	}
+	for _, entry := range manifest.Entries {
+		if entry.LeaseID == "l-sinkhole" && (entry.TableID != 255 || entry.ProtoID != 190) {
+			t.Fatalf("l-sinkhole manifest entry = %+v, want TableID=255 ProtoID=190", entry)
+		}
 	}
 
 	// Trigger async L2 conflict yield (simulating a real host coming online).
@@ -251,5 +259,34 @@ func TestManagerTTLExpiryAutoWithdraws(t *testing.T) {
 	}
 	if len(fb.l3Deleted) != 1 {
 		t.Fatalf("expected 1 DelL3Sinkhole call, got %d", len(fb.l3Deleted))
+	}
+}
+
+func TestCleanupStateDirClearsCurrentAndLegacyManifestEntries(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, manifestFilename)
+	seed := Manifest{
+		Revision: 7,
+		Entries: []ManifestEntry{
+			{LeaseID: "l-cur", CIDR: "198.51.100.42/32", Mode: protocol.DarkIPModeL3Sinkhole, TableID: RouteTableID, ProtoID: RouteProtoID},
+			{LeaseID: "l-legacy", CIDR: "198.51.100.43/32", Mode: protocol.DarkIPModeL3Sinkhole, TableID: LegacyRouteTableID, ProtoID: RouteProtoID},
+		},
+	}
+	if err := writeManifestAtomic(path, seed); err != nil {
+		t.Fatal(err)
+	}
+	if err := CleanupStateDir(dir); err != nil {
+		t.Fatalf("CleanupStateDir: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Manifest
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Revision != 7 || len(got.Entries) != 0 {
+		t.Fatalf("post-cleanup manifest = %+v, want Revision=7 and empty Entries", got)
 	}
 }
