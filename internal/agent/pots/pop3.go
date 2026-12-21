@@ -21,7 +21,7 @@ type POP3Service struct {
 }
 
 func (s *POP3Service) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
-	listener, err := net.Listen("tcp", listenAddress(target))
+	listener, err := listenTCP(ctx, target)
 	if err != nil {
 		return err
 	}
@@ -32,7 +32,7 @@ func (s *POP3Service) Start(ctx context.Context, target protocol.PotTarget, sink
 		}
 	}
 	s.listener = listener
-	go acceptLoop(ctx, listener, func(conn net.Conn) { s.handle(conn, sink) })
+	go acceptLoop(ctx, listener, func(conn net.Conn) { s.handle(conn, sinkForConn(conn, sink)) })
 	return nil
 }
 

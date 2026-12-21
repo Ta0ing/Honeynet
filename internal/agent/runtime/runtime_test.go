@@ -192,3 +192,44 @@ func waitTCPState(t *testing.T, port int, open bool) {
 		time.Sleep(25 * time.Millisecond)
 	}
 }
+
+func TestRuntimeAttachesDarkIPProvenanceWithoutOverridingTraction(t *testing.T) {
+	events := make(chan protocol.Event, 4)
+	r := New(func(ev protocol.Event) { events <- ev })
+	defer r.Shutdown()
+	r.SetDarkIPLookup(func(dstIP string) (protocol.Provenance, bool) {
+		if dstIP == "127.0.0.1" {
+			return protocol.Provenance{
+				IngressMode: protocol.IngressDarkIPMigration,
+				DomainID:    "dom-dark",
+				LeaseID:     "lease-dark-1",
+				DarkIPMode:  protocol.DarkIPModeL3Sinkhole,
+				MigratedIP:  dstIP,
+			}, true
+		}
+		return protocol.Provenance{}, false
+	})
+
+	port := freeTCPPort(t)
+	target := protocol.PotTarget{
+		ID: "dark-http", Service: "http", Port: port, DesiredStatus: "running",
+		Config: map[string]any{"bind": "127.0.0.1"},
+	}
+	requireResult(t, r.Apply(t.Context(), []protocol.PotTarget{target}), "running", true)
+
+	resp, err := (&http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: nil}}).Get("http://127.0.0.1:" + strconv.Itoa(port) + "/probe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	select {
+	case ev := <-events:
+		prov := protocol.ReadProvenance(ev.Payload, ev.Tags)
+		if prov.IngressMode != protocol.IngressDarkIPMigration || prov.LeaseID != "lease-dark-1" || prov.DomainID != "dom-dark" {
+			t.Fatalf("unexpected dark-IP provenance: %+v (tags=%v)", prov, ev.Tags)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timeout waiting for dark-IP attributed event")
+	}
+}

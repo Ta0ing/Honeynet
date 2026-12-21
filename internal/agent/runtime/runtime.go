@@ -30,12 +30,21 @@ func (i *instance) running() bool {
 }
 
 type Runtime struct {
-	mu        sync.Mutex
-	instances map[string]*instance
-	applied   bool
-	sink      pots.Sink
-	tls       pots.TLSProvider
-	templates string
+	mu           sync.Mutex
+	instances    map[string]*instance
+	applied      bool
+	sink         pots.Sink
+	tls          pots.TLSProvider
+	templates    string
+	darkIPLookup func(dstIP string) (protocol.Provenance, bool)
+}
+
+// SetDarkIPLookup installs an O(1) destination-IP matcher that attaches
+// darkip_migration provenance to events arriving on migrated Dark IPs.
+func (r *Runtime) SetDarkIPLookup(fn func(dstIP string) (protocol.Provenance, bool)) {
+	r.mu.Lock()
+	r.darkIPLookup = fn
+	r.mu.Unlock()
 }
 
 type serviceProvider struct {
@@ -98,11 +107,17 @@ func (r *Runtime) Apply(ctx context.Context, targets []protocol.PotTarget) []pro
 		unsupported := errors.Is(err, pots.ErrUnsupportedService)
 		var done <-chan struct{}
 		if err == nil {
+			lookup := r.darkIPLookup
 			sink := func(event protocol.Event) {
 				event.PotID = target.ID
 				event.Service = target.Service
 				if event.Dst.Port == 0 {
 					event.Dst.Port = target.Port
+				}
+				if lookup != nil && event.Dst.IP != "" && protocol.ReadProvenance(event.Payload, event.Tags).IngressMode == protocol.IngressDirect {
+					if prov, ok := lookup(event.Dst.IP); ok {
+						protocol.AttachProvenance(&event, prov)
+					}
 				}
 				r.sink(event)
 			}

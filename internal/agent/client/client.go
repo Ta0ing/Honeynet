@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"log"
 	"math/rand"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -25,7 +24,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/honeynet/honeynet/internal/agent/config"
+	"github.com/honeynet/honeynet/internal/agent/darkip"
 	"github.com/honeynet/honeynet/internal/agent/decoy"
+	"github.com/honeynet/honeynet/internal/agent/netinfo"
 	"github.com/honeynet/honeynet/internal/agent/potcert"
 	"github.com/honeynet/honeynet/internal/agent/pots"
 	"github.com/honeynet/honeynet/internal/agent/protocol"
@@ -48,7 +49,11 @@ type Client struct {
 	potMu    sync.Mutex
 	decoys   *decoy.Manager
 	sense    *sense.Manager
+	darkip   *darkip.Manager
 	updater  *agentupdate.Manager
+	// Active control session for async notifications (e.g. L2 conflict yield).
+	sessionMu     sync.RWMutex
+	activeSession *wsSession
 	// Owned by the serial control reader. Heartbeat senders see a per-session copy.
 	pendingCheck *versionCheck
 	rulesMu      sync.RWMutex
@@ -89,7 +94,7 @@ const (
 
 func New(cfg *config.Config, version string) (*Client, error) {
 	client := &Client{cfg: cfg, version: version, serverSilenceTimeout: agentServerSilence}
-	client.updater = &agentupdate.Manager{StateDir: cfg.StateDir, CurrentVersion: version, PublicKey: cfg.UpdatePublicKey, DownloadBaseURL: cfg.AgentURL, ServiceName: "HoneynetAgent"}
+	client.updater = &agentupdate.Manager{StateDir: cfg.StateDir, CurrentVersion: version, PublicKey: cfg.UpdatePublicKey, DownloadBaseURL: cfg.AgentURL, ServiceName: "HoneynetAgent", Disabled: cfg.DisableSelfUpdate}
 	if err := client.updater.CheckStartup(); err != nil {
 		return nil, err
 	}
@@ -118,6 +123,13 @@ func New(cfg *config.Config, version string) (*Client, error) {
 	client.sense = sense.New(func(event protocol.Event) {
 		client.enqueueEvent(event)
 	})
+	client.darkip, err = darkip.New(cfg.StateDir, cfg.NodeID, func(event protocol.Event) {
+		client.enqueueEvent(event)
+	}, client.handleAsyncDarkIPYield)
+	if err != nil {
+		return nil, fmt.Errorf("initialize dark-IP manager: %w", err)
+	}
+	client.runtime.SetDarkIPLookup(client.darkip.Lookup)
 	return client, nil
 }
 
@@ -173,9 +185,11 @@ func (c *Client) Run(ctx context.Context) error {
 	}()
 	go c.runUploader(runCtx)
 	go c.runCertificateRenewal(runCtx)
+	c.darkip.Start(runCtx)
 	defer c.runtime.Shutdown()
 	defer c.decoys.Shutdown()
 	defer c.sense.Shutdown()
+	defer c.darkip.Shutdown()
 	if saved, exists, err := c.loadSenseConfig(); err != nil {
 		log.Printf("load passive sensing config: %v", err)
 	} else if exists {
@@ -237,7 +251,19 @@ func (c *Client) register(ctx context.Context) error {
 		return errors.New("registration_token is required for first connection")
 	}
 	addresses := localIPs()
-	body, _ := json.Marshal(map[string]any{"version": c.version, "ip": firstLocalIP(addresses), "ips": addresses, "os": runtime.GOOS, "arch": runtime.GOARCH})
+	regPayload := map[string]any{
+		"version":        c.version,
+		"ip":             firstLocalIP(addresses),
+		"ips":            addresses,
+		"interfaces":     netinfo.CollectInterfaces(),
+		"transport_mode": c.cfg.TransportMode(),
+		"os":             runtime.GOOS,
+		"arch":           runtime.GOARCH,
+	}
+	if c.cfg.NetworkDomainHint != "" {
+		regPayload["network_domain_hint"] = c.cfg.NetworkDomainHint
+	}
+	body, _ := json.Marshal(regPayload)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.AgentURL+"/agent/v1/register", bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -305,7 +331,11 @@ func (c *Client) bootstrapHTTPClient() (*http.Client, error) {
 			return verifyPinnedCA(state, expected, c.cfg.TLSServerName, c.cfg.AgentURL)
 		}
 	}
-	return &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: tlsConfig}}, nil
+	transport, err := buildHTTPTransport(c.cfg.ProxyURL, tlsConfig)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Client{Timeout: 20 * time.Second, Transport: transport}, nil
 }
 
 func verifyPinnedCA(state tls.ConnectionState, expected, serverName, agentURL string) error {
@@ -377,7 +407,11 @@ func (c *Client) configureMTLS() error {
 		Certificates: []tls.Certificate{certificate},
 		ServerName:   c.cfg.TLSServerName,
 	}
-	httpClient := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: tlsConfig}}
+	transport, err := buildHTTPTransport(c.cfg.ProxyURL, tlsConfig)
+	if err != nil {
+		return err
+	}
+	httpClient := &http.Client{Timeout: 20 * time.Second, Transport: transport}
 	c.clientMu.Lock()
 	oldClient := c.http
 	c.http = httpClient
@@ -501,7 +535,10 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 	c.clientMu.RLock()
 	tlsConfig := c.tls.Clone()
 	c.clientMu.RUnlock()
-	dialer := websocket.Dialer{HandshakeTimeout: 15 * time.Second, TLSClientConfig: tlsConfig, Proxy: http.ProxyFromEnvironment}
+	dialer, err := buildWebsocketDialer(c.cfg.ProxyURL, tlsConfig)
+	if err != nil {
+		return false, err
+	}
 	conn, response, err := dialer.DialContext(ctx, wsURL.String(), nil)
 	if err != nil {
 		if response != nil {
@@ -512,7 +549,17 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 	established := true
 	session := &wsSession{conn: conn, heartbeatNow: make(chan struct{}, 1)}
 	session.resumeCheck(c.pendingCheck)
-	defer conn.Close()
+	c.sessionMu.Lock()
+	c.activeSession = session
+	c.sessionMu.Unlock()
+	defer func() {
+		c.sessionMu.Lock()
+		if c.activeSession == session {
+			c.activeSession = nil
+		}
+		c.sessionMu.Unlock()
+		_ = conn.Close()
+	}()
 	silenceTimeout := c.serverSilenceTimeout
 	if silenceTimeout <= 0 {
 		silenceTimeout = agentServerSilence
@@ -523,9 +570,23 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 	}
 	conn.SetPongHandler(func(string) error { return refreshReadDeadline() })
 	log.Printf("control channel connected to %s", wsURL.Redacted())
-	capabilities := agentCapabilities(c.cfg.TemplateRoot)
+	capabilities := c.capabilities()
 	ruleRevision, ruleCount := c.detectionRuleStatus()
-	if err := session.write("hello", map[string]any{"version": c.version, "hostname": hostname(), "os": runtime.GOOS, "arch": runtime.GOARCH, "capabilities": capabilities, "rule_revision": ruleRevision, "rule_count": ruleCount}); err != nil {
+	helloPayload := map[string]any{
+		"version":        c.version,
+		"hostname":       hostname(),
+		"os":             runtime.GOOS,
+		"arch":           runtime.GOARCH,
+		"interfaces":     netinfo.CollectInterfaces(),
+		"transport_mode": c.cfg.TransportMode(),
+		"capabilities":   capabilities,
+		"rule_revision":  ruleRevision,
+		"rule_count":     ruleCount,
+	}
+	if c.cfg.NetworkDomainHint != "" {
+		helloPayload["network_domain_hint"] = c.cfg.NetworkDomainHint
+	}
+	if err := session.write("hello", helloPayload); err != nil {
 		return established, err
 	}
 	done := make(chan struct{})
@@ -597,6 +658,11 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 				return established, err
 			}
 			// Publish initial readiness and changes without waiting a full interval.
+			session.requestHeartbeat()
+		case protocol.DarkIPApplyCommand:
+			if err := c.applyDarkIPCommand(ctx, session, envelope); err != nil {
+				return established, err
+			}
 			session.requestHeartbeat()
 		case "cmd.decoy.apply":
 			var payload struct {
@@ -686,6 +752,7 @@ func (c *Client) observation(s *wsSession, ref string) map[string]any {
 	return map[string]any{
 		"observation_ref": ref, "healthy": healthy, "queued_events": pending, "delivery": delivery,
 		"pot_revision": s.potRevision, "pot_ref_id": s.potRefID, "pots": c.runtime.Statuses(),
+		"darkip_revision": c.darkip.Revision(), "darkip": c.darkip.Statuses(),
 		"rule_revision": ruleRevision, "rule_count": ruleCount,
 	}
 }
@@ -717,14 +784,20 @@ func (c *Client) heartbeats(done <-chan struct{}, session *wsSession, errs chan<
 		healthy, upgrade := c.checkReadiness(session)
 		revision, ref, statuses := session.potRevision, session.potRefID, c.runtime.Statuses()
 		c.potMu.Unlock()
-		return session.writeMessage("heartbeat", map[string]any{
+		beatPayload := map[string]any{
 			"version": c.version, "ip": firstLocalIP(addresses), "ips": addresses,
-			"os": runtime.GOOS, "arch": runtime.GOARCH, "capabilities": agentCapabilities(c.cfg.TemplateRoot),
+			"interfaces": netinfo.CollectInterfaces(), "transport_mode": c.cfg.TransportMode(),
+			"os": runtime.GOOS, "arch": runtime.GOARCH, "capabilities": c.capabilities(),
 			"healthy": healthy, "upgrade": upgrade, "queued_events": pending, "delivery": delivery,
 			"pot_revision": revision, "pot_ref_id": ref, "pots": statuses,
 			"decoys": c.decoys.Statuses(), "sense": c.sense.Status(),
+			"darkip_revision": c.darkip.Revision(), "darkip": c.darkip.Statuses(),
 			"rule_revision": ruleRevision, "rule_count": ruleCount,
-		}, upgrade)
+		}
+		if c.cfg.NetworkDomainHint != "" {
+			beatPayload["network_domain_hint"] = c.cfg.NetworkDomainHint
+		}
+		return session.writeMessage("heartbeat", beatPayload, upgrade)
 	}
 	for changesOnly := false; ; {
 		if err := send(changesOnly); err != nil {
@@ -767,18 +840,30 @@ func (c *Client) detectionRuleStatus() (int64, int) {
 	return c.ruleRevision, c.matcher.Count()
 }
 
+func (c *Client) capabilities() []string {
+	caps := agentCapabilities(c.cfg.TemplateRoot)
+	if c.darkip != nil {
+		caps = appendUnique(caps, c.darkip.Capabilities()...)
+	}
+	if !c.cfg.DisableSelfUpdate {
+		caps = appendUnique(caps, "control.self_upgrade", "upgrade.self_update")
+	}
+	return caps
+}
+
 func agentCapabilities(templateRoots ...string) []string {
 	codes := pots.SupportedCodesAt("")
 	if len(templateRoots) > 0 {
 		codes = pots.SupportedCodesAt(templateRoots[0])
 	}
-	capabilities := make([]string, 0, len(codes)+12)
+	capabilities := make([]string, 0, len(codes)+14)
 	for _, code := range codes {
 		capabilities = append(capabilities, "pot."+code)
 	}
 	capabilities = append(capabilities, "decoy.file", "decoy.credential", "decoy.network.passive", "network.ipv6",
 		protocol.AIDefenseCapability, protocol.AIInteractionCapability, protocol.AIChatCapability,
-		protocol.AITerminalCapability, protocol.PotReceiptCapability, protocol.ObservationCapability, pots.DecoyModelCapability())
+		protocol.AITerminalCapability, protocol.PotReceiptCapability, protocol.ObservationCapability,
+		protocol.DarkIPReceiptCapability, pots.DecoyModelCapability())
 	if runtime.GOOS == "linux" {
 		capabilities = append(capabilities, "sense.passive")
 	}
@@ -803,38 +888,7 @@ func (s *wsSession) writeMessage(messageType string, payload any, report *agentu
 	return s.conn.WriteJSON(envelope)
 }
 func localIPs() []string {
-	interfaces, _ := net.Interfaces()
-	var ipv4, ipv6 []string
-	seen := map[string]bool{}
-	for _, item := range interfaces {
-		if item.Flags&net.FlagUp == 0 || item.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		addrs, _ := item.Addrs()
-		for _, address := range addrs {
-			var ip net.IP
-			switch value := address.(type) {
-			case *net.IPNet:
-				ip = value.IP
-			case *net.IPAddr:
-				ip = value.IP
-			}
-			if ip == nil || !ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
-				continue
-			}
-			value := ip.String()
-			if seen[value] {
-				continue
-			}
-			seen[value] = true
-			if ip.To4() != nil {
-				ipv4 = append(ipv4, value)
-			} else {
-				ipv6 = append(ipv6, value)
-			}
-		}
-	}
-	return append(ipv4, ipv6...)
+	return netinfo.LocalIPs()
 }
 
 func firstLocalIP(addresses []string) string {

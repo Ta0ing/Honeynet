@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 )
@@ -44,6 +46,9 @@ func main() {
 		fatal(err)
 	}
 	stateDir := agentStateDir(os.Args[2:])
+	// Flush any orphaned Dark-IP sinkhole routes or L2 claims left behind by a
+	// prior SIGKILL or power loss before launching the Agent.
+	cleanupDarkIPState(stateDir)
 	statePath := filepath.Join(stateDir, "update-state.json")
 	initial, initialErr := loadState(statePath)
 	state := initial
@@ -53,6 +58,21 @@ func main() {
 	command.Env = os.Environ()
 	err = command.Start()
 	if err == nil {
+		sigCh := make(chan os.Signal, 2)
+		signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+		stopSig := make(chan struct{})
+		go func() {
+			for {
+				select {
+				case sig := <-sigCh:
+					if command.Process != nil {
+						_ = command.Process.Signal(sig)
+					}
+				case <-stopSig:
+					return
+				}
+			}
+		}()
 		done := make(chan error, 1)
 		go func() { done <- command.Wait() }()
 		if pendingAtStart && !initial.HealthDeadline.IsZero() {
@@ -85,7 +105,11 @@ func main() {
 		} else {
 			err = <-done
 		}
+		signal.Stop(sigCh)
+		close(stopSig)
 	}
+	// Guarantee no Dark-IP routes or claimed addresses remain active after exit.
+	cleanupDarkIPState(stateDir)
 	fresh, freshErr := loadState(statePath)
 	if freshErr == nil {
 		state = fresh
@@ -135,6 +159,9 @@ func agentStateDir(args []string) string {
 	}
 	if value := os.Getenv("HONEYPOT_AGENT_STATE_DIR"); value != "" {
 		return value
+	}
+	if runtime.GOOS == "darwin" {
+		return "/Library/Application Support/Honeynet/state"
 	}
 	return "/var/lib/honeynet-agent"
 }

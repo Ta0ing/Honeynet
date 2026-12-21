@@ -3,7 +3,6 @@ package pots
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"net/http"
 	"strings"
 
@@ -17,13 +16,15 @@ type ElasticsearchService struct {
 }
 
 func (s *ElasticsearchService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
-	listener, err := net.Listen("tcp", listenAddress(target))
+	listener, err := listenTCP(ctx, target)
 	if err != nil {
 		return err
 	}
+	s.traction = newTractionResolver(target.Config)
 	clusterName := configString(target.Config, "cluster_name", "production-search")
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer r.Body.Close()
+		reqSink := sinkForRequest(r, sink)
 		r, body := readEvidence(w, r, maxElasticsearchBody)
 		if r == nil {
 			return
@@ -38,9 +39,9 @@ func (s *ElasticsearchService) Start(ctx context.Context, target protocol.PotTar
 			payload["body"] = "[binary body]"
 			payload["body_base64"] = bodyBase64
 		}
-		sink(protocol.NewEvent("elasticsearch.request", src, dst, payload, "database", "http"))
+		reqSink(protocol.NewEvent("elasticsearch.request", src, dst, payload, "database", "http"))
 		if username, password, ok := r.BasicAuth(); ok {
-			sink(protocol.NewEvent("elasticsearch.credential", src, dst, map[string]any{
+			reqSink(protocol.NewEvent("elasticsearch.credential", src, dst, map[string]any{
 				"username": username, "password": password, "path": r.URL.Path,
 			}, "credential"))
 		}

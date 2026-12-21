@@ -18,7 +18,7 @@ type BACnetService struct {
 }
 
 func (s *BACnetService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
-	conn, err := net.ListenPacket("udp", listenAddress(target))
+	conn, err := listenUDP(ctx, target)
 	if err != nil {
 		return err
 	}

@@ -47,6 +47,7 @@ type httpListener struct {
 	listener net.Listener
 	server   *http.Server
 	stop     func() error
+	traction *tractionResolver
 }
 
 // All HTTP collectors must cancel the request context before interrupting
@@ -62,6 +63,7 @@ func (s *httpListener) startHTTP(ctx context.Context, listener net.Listener, han
 		mu.Unlock()
 		cancel()
 	}
+	resolver := s.traction
 	// A connection may have been accepted before shutdown without having
 	// entered the handler yet. Serialize admission with the last possible Add.
 	guarded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -74,6 +76,7 @@ func (s *httpListener) startHTTP(ctx context.Context, listener net.Listener, han
 		active.Add(1)
 		mu.Unlock()
 		defer active.Done()
+		r, _ = resolver.resolveHTTP(r)
 		handler.ServeHTTP(w, r)
 	})
 	server := &http.Server{
@@ -85,7 +88,11 @@ func (s *httpListener) startHTTP(ctx context.Context, listener net.Listener, han
 		MaxHeaderBytes:    64 << 10,
 		BaseContext:       func(net.Listener) context.Context { return base },
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
-			return context.WithValue(ctx, localAddressKey{}, c.LocalAddr())
+			ctx = context.WithValue(ctx, localAddressKey{}, c.LocalAddr())
+			if attr, ok := extractConnAttribution(c); ok {
+				ctx = context.WithValue(ctx, connAttributionKey{}, attr)
+			}
+			return ctx
 		},
 	}
 	done := make(chan struct{})

@@ -18,16 +18,27 @@ STAGE=$WORK/$NAME
 mkdir -p "$STAGE/bin" "$STAGE/scripts"
 copy_templates "$STAGE/templates/web"
 copy_release_docs "$STAGE"
-if [ "$TARGET_OS" = linux ]; then
-  build_binary linux "$TARGET_ARCH" "$STAGE/bin/honeynet-agent" agent
-  build_binary linux "$TARGET_ARCH" "$STAGE/bin/honeynet-agent-guard" agent-guard
-  mkdir -p "$STAGE/deploy/systemd"
-  cp "$ROOT/scripts/install-agent.sh" "$STAGE/scripts/"
-  cp "$ROOT/deploy/systemd/honeynet-node-agent.service" "$ROOT/deploy/systemd/honeynet-decoy.service" \
-    "$ROOT/deploy/systemd/40-decoy-local.conf" "$STAGE/deploy/systemd/"
-  chmod 0755 "$STAGE/scripts/install-agent.sh"
-else
-  build_binary windows "$TARGET_ARCH" "$STAGE/bin/honeynet-agent.exe" agent
-  cp "$ROOT/scripts/install-agent.ps1" "$STAGE/scripts/"
-fi
+case "$TARGET_OS" in
+  linux)
+    build_binary linux "$TARGET_ARCH" "$STAGE/bin/honeynet-agent" agent
+    build_binary linux "$TARGET_ARCH" "$STAGE/bin/honeynet-agent-guard" agent-guard
+    mkdir -p "$STAGE/deploy/systemd"
+    cp "$ROOT/scripts/install-agent.sh" "$STAGE/scripts/"
+    cp "$ROOT/deploy/systemd/honeynet-node-agent.service" "$ROOT/deploy/systemd/honeynet-decoy.service" \
+      "$ROOT/deploy/systemd/40-decoy-local.conf" "$STAGE/deploy/systemd/"
+    chmod 0755 "$STAGE/scripts/install-agent.sh"
+    ;;
+  darwin)
+    build_binary darwin "$TARGET_ARCH" "$STAGE/bin/honeynet-agent" agent
+    build_binary darwin "$TARGET_ARCH" "$STAGE/bin/honeynet-agent-guard" agent-guard
+    mkdir -p "$STAGE/deploy/launchd"
+    cp "$ROOT/scripts/install-agent-darwin.sh" "$STAGE/scripts/"
+    cp "$ROOT/deploy/launchd/com.honeynet.agent.plist" "$STAGE/deploy/launchd/"
+    chmod 0755 "$STAGE/scripts/install-agent-darwin.sh"
+    ;;
+  windows)
+    build_binary windows "$TARGET_ARCH" "$STAGE/bin/honeynet-agent.exe" agent
+    cp "$ROOT/scripts/install-agent.ps1" "$STAGE/scripts/"
+    ;;
+esac
 publish_release

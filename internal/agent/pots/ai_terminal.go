@@ -103,7 +103,7 @@ func runTerminalConnection(parent context.Context, conn net.Conn, model *decoyMo
 	defer stop()
 	src, dst := endpoint(conn.RemoteAddr()), endpoint(conn.LocalAddr())
 	ip, _ := netip.ParseAddr(src.IP)
-	s := &terminalSession{queue: newStatusSession(ip), model: model, src: src, dst: dst, sink: sink}
+	s := &terminalSession{queue: newStatusSession(ip), model: model, src: src, dst: dst, sink: sinkForConn(conn, sink)}
 	s.queue.terminal = true
 	handle(ctx, &terminalConn{conn, io.LimitReader(conn, terminalWireLimit)}, s)
 }

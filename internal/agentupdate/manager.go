@@ -22,6 +22,7 @@ var (
 	ErrAlreadyRunning   = errors.New("target version is already running")
 	ErrRestartRequired  = errors.New("Agent restart required to activate update")
 	ErrRollbackRequired = errors.New("Agent update health check failed; rollback activated")
+	ErrUpdatesDisabled  = errors.New("Agent self-update is disabled for this runtime")
 )
 
 type Command struct {
@@ -65,6 +66,7 @@ type Manager struct {
 	DownloadBaseURL string
 	ExecutablePath  string
 	ServiceName     string
+	Disabled        bool
 }
 
 func (m *Manager) CheckStartup() error {
@@ -159,6 +161,9 @@ func (m *Manager) WaitForHealth(ctx context.Context) error {
 }
 
 func (m *Manager) Install(ctx context.Context, client *http.Client, command Command, baseline Health) error {
+	if m.Disabled {
+		return ErrUpdatesDisabled
+	}
 	if err := baseline.Check(nil); err != nil {
 		return fmt.Errorf("upgrade baseline: %w", err)
 	}

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -29,13 +28,14 @@ func (s *TemplateHTTPService) Start(ctx context.Context, target protocol.PotTarg
 	if err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", listenAddress(target))
+	listener, err := listenTCP(ctx, target)
 	if err != nil {
 		return err
 	}
+	s.traction = newTractionResolver(target.Config)
 	defense := newAIDefense(target.Config)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.handle(w, r, target, document, sink, defense)
+		s.handle(w, r, target, document, sinkForRequest(r, sink), defense)
 	})
 	s.startHTTP(ctx, listener, handler, 128<<10)
 	return nil

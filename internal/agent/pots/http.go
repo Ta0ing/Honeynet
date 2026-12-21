@@ -23,7 +23,7 @@ func (s *HTTPService) Start(ctx context.Context, target protocol.PotTarget, sink
 	if err := validateAIInteraction(target); err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", listenAddress(target))
+	listener, err := listenTCP(ctx, target)
 	if err != nil {
 		return err
 	}
@@ -33,16 +33,18 @@ func (s *HTTPService) Start(ctx context.Context, target protocol.PotTarget, sink
 			return err
 		}
 	}
+	s.traction = newTractionResolver(target.Config)
 	title := configString(target.Config, "title", "Enterprise Management Portal")
 	body := configString(target.Config, "body", "")
 	defense := newAIDefense(target.Config)
 	interaction := newAIInteraction(target)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer r.Body.Close()
+		reqSink := sinkForRequest(r, sink)
 		// The chat namespace is private even for rejected methods, queries
 		// and malformed forms. Never snapshot a question or its headers.
 		if interaction != nil && interaction.chat && isChatPath(r.URL.Path) {
-			interaction.serveChat(w, r, defense, sink)
+			interaction.serveChat(w, r, defense, reqSink)
 			return
 		}
 		evidence, raw := readEvidence(w, r, 64<<10)
@@ -67,18 +69,18 @@ func (s *HTTPService) Start(ctx context.Context, target protocol.PotTarget, sink
 			payload["body"] = "[binary body]"
 			payload["body_base64"] = bodyBase64
 		}
-		sink(protocol.NewEvent("web.request", endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context())), payload, "http"))
+		reqSink(protocol.NewEvent("web.request", endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context())), payload, "http"))
 		username := first(form, "username", "user", "login", "email")
 		password := first(form, "password", "pass", "passwd", "pwd")
 		if username != "" || password != "" {
-			sink(protocol.NewEvent("web.credential", endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context())), map[string]any{"username": username, "password": password, "path": r.URL.Path}, "credential"))
+			reqSink(protocol.NewEvent("web.credential", endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context())), map[string]any{"username": username, "password": password, "path": r.URL.Path}, "credential"))
 		}
-		if defense.limit(w, r, raw, interaction.defenseSink(r, sink)) {
+		if defense.limit(w, r, raw, interaction.defenseSink(r, reqSink)) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Server", "nginx")
-		if interaction.serve(w, r, sink) {
+		if interaction.serve(w, r, reqSink) {
 			return
 		}
 		link := ""

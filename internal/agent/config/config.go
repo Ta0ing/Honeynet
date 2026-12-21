@@ -8,10 +8,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/honeynet/honeynet/internal/agent/protocol"
 )
 
 type Config struct {
@@ -31,17 +32,19 @@ type Config struct {
 	UpdateKeyID       string        `json:"update_key_id,omitempty"`
 	TemplateRoot      string        `json:"template_root,omitempty"`
 	StateDir          string        `json:"state_dir"`
+	ProxyURL          string        `json:"proxy_url,omitempty"`
+	NetworkDomainHint string        `json:"network_domain_hint,omitempty"`
+	DisableSelfUpdate bool          `json:"disable_self_update,omitempty"`
 	ConfigPath        string        `json:"-"`
 	InsecureTLS       bool          `json:"insecure_tls,omitempty"`
 }
 
 func DefaultPath() string {
-	if runtime.GOOS == "windows" {
-		if base := os.Getenv("ProgramData"); base != "" {
-			return filepath.Join(base, "Honeynet", "agent.json")
-		}
-	}
-	return "/etc/honeynet/agent.json"
+	return defaultConfigPath()
+}
+
+func DefaultStateDir() string {
+	return defaultStateDir()
 }
 
 func Load(path string) (Config, error) {
@@ -85,6 +88,16 @@ func (c *Config) Normalize() error {
 	if err := validateHTTPURL(c.AgentURL, true); err != nil {
 		return fmt.Errorf("agent_url %w", err)
 	}
+	c.ProxyURL = strings.TrimSpace(c.ProxyURL)
+	if c.ProxyURL != "" {
+		if err := validateProxyURL(c.ProxyURL); err != nil {
+			return fmt.Errorf("proxy_url %w", err)
+		}
+	}
+	c.NetworkDomainHint = strings.TrimSpace(c.NetworkDomainHint)
+	if !c.DisableSelfUpdate && immutableRuntimeEnv() {
+		c.DisableSelfUpdate = true
+	}
 	c.CAFingerprint = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(c.CAFingerprint), ":", ""))
 	if c.CAFingerprint != "" && len(c.CAFingerprint) != 64 {
 		return errors.New("ca_sha256 must be a SHA-256 hex digest")
@@ -122,14 +135,72 @@ func DefaultTemplateRoot() string {
 			current = parent
 		}
 	}
-	if runtime.GOOS == "windows" {
-		base := os.Getenv("ProgramFiles")
-		if base == "" {
-			base = `C:\Program Files`
+	return defaultTemplateRoot()
+}
+
+// TransportMode reports how the Agent reaches the Server gateway.
+func (c Config) TransportMode() string {
+	if raw := strings.TrimSpace(c.ProxyURL); raw != "" {
+		if parsed, err := url.Parse(raw); err == nil {
+			switch strings.ToLower(parsed.Scheme) {
+			case "socks5", "socks5h":
+				return protocol.TransportSOCKS5
+			case "http", "https":
+				return protocol.TransportHTTPProxy
+			}
 		}
-		return filepath.Join(base, "Honeynet", "templates", "web", "services")
 	}
-	return "/opt/honeynet-agent/templates/web/services"
+	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
+		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+			if parsed, err := url.Parse(value); err == nil {
+				switch strings.ToLower(parsed.Scheme) {
+				case "socks5", "socks5h":
+					return protocol.TransportSOCKS5
+				default:
+					return protocol.TransportHTTPProxy
+				}
+			}
+			return protocol.TransportHTTPProxy
+		}
+	}
+	if strings.TrimSpace(c.TLSServerName) != "" {
+		if agentParsed, err := url.Parse(c.AgentURL); err == nil && !strings.EqualFold(agentParsed.Hostname(), strings.TrimSpace(c.TLSServerName)) {
+			return protocol.TransportRelay
+		}
+	}
+	return protocol.TransportDirect
+}
+
+func immutableRuntimeEnv() bool {
+	for _, key := range []string{"HONEYPOT_IMMUTABLE_RUNTIME", "HONEYPOT_DISABLE_SELF_UPDATE"} {
+		switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+		case "1", "true", "yes", "on":
+			return true
+		}
+	}
+	return false
+}
+
+func validateProxyURL(value string) error {
+	parsed, err := url.Parse(strings.TrimSpace(value))
+	if err != nil || parsed.Host == "" || parsed.Hostname() == "" {
+		return errors.New("must be an absolute proxy URL")
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return errors.New("must use http, https, socks5, or socks5h")
+	}
+	if portText := parsed.Port(); portText != "" {
+		port, err := strconv.Atoi(portText)
+		if err != nil || port < 1 || port > 65535 {
+			return errors.New("port must be between 1 and 65535")
+		}
+	}
+	if strings.Contains(parsed.Hostname(), ":") && !strings.HasPrefix(parsed.Host, "[") {
+		return errors.New("IPv6 host must be enclosed in brackets")
+	}
+	return nil
 }
 
 func templateManifestExists(root string) bool {

@@ -20,7 +20,7 @@ func (s *TelnetService) Start(ctx context.Context, target protocol.PotTarget, si
 	if err := validateAIInteraction(target); err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", listenAddress(target))
+	listener, err := listenTCP(ctx, target)
 	if err != nil {
 		return err
 	}
@@ -31,7 +31,7 @@ func (s *TelnetService) Start(ctx context.Context, target protocol.PotTarget, si
 		})
 		return nil
 	}
-	s.stopTerminal = startLegacyTerminal(ctx, listener, func(conn net.Conn) { s.handle(conn, sink) })
+	s.stopTerminal = startLegacyTerminal(ctx, listener, func(conn net.Conn) { s.handle(conn, sinkForConn(conn, sink)) })
 	return nil
 }
 func (s *TelnetService) Stop() error {

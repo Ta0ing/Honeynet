@@ -44,7 +44,7 @@ func (s *SSHService) Start(ctx context.Context, target protocol.PotTarget, sink 
 		}
 	}
 	config.AddHostKey(signer)
-	listener, err := net.Listen("tcp", listenAddress(target))
+	listener, err := listenTCP(ctx, target)
 	if err != nil {
 		return err
 	}
@@ -67,7 +67,15 @@ func (s *SSHService) Stop() error {
 func (s *SSHService) handle(raw net.Conn, config *gossh.ServerConfig, sink Sink) {
 	defer raw.Close()
 	_ = raw.SetDeadline(time.Now().Add(5 * time.Minute))
-	serverConn, channels, requests, err := gossh.NewServerConn(raw, config)
+	connSink := sinkForConn(raw, sink)
+	connCfg := *config
+	if !connCfg.NoClientAuth {
+		connCfg.PasswordCallback = func(meta gossh.ConnMetadata, password []byte) (*gossh.Permissions, error) {
+			connSink(protocol.NewEvent("ssh.credential", endpoint(meta.RemoteAddr()), endpoint(meta.LocalAddr()), map[string]any{"username": meta.User(), "password": string(password)}, "credential"))
+			return nil, nil
+		}
+	}
+	serverConn, channels, requests, err := gossh.NewServerConn(raw, &connCfg)
 	if err != nil {
 		return
 	}
@@ -75,7 +83,7 @@ func (s *SSHService) handle(raw net.Conn, config *gossh.ServerConfig, sink Sink)
 	var workers sync.WaitGroup
 	workers.Go(func() { gossh.DiscardRequests(requests) })
 	src, dst := endpoint(serverConn.RemoteAddr()), endpoint(serverConn.LocalAddr())
-	sink(protocol.NewEvent("ssh.session", src, dst, map[string]any{"username": serverConn.User(), "client_version": string(serverConn.ClientVersion())}, "session"))
+	connSink(protocol.NewEvent("ssh.session", src, dst, map[string]any{"username": serverConn.User(), "client_version": string(serverConn.ClientVersion())}, "session"))
 	for newChannel := range channels {
 		if newChannel.ChannelType() != "session" {
 			_ = newChannel.Reject(gossh.UnknownChannelType, "unsupported channel")
@@ -85,7 +93,7 @@ func (s *SSHService) handle(raw net.Conn, config *gossh.ServerConfig, sink Sink)
 		if err != nil {
 			continue
 		}
-		workers.Go(func() { s.handleChannel(channel, reqs, src, dst, sink) })
+		workers.Go(func() { s.handleChannel(channel, reqs, src, dst, connSink) })
 	}
 	workers.Wait()
 }

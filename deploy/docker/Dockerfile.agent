@@ -1,0 +1,29 @@
+# Multi-stage immutable container image for Honeynet Agent (pure Go, CGO_ENABLED=0).
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine AS builder
+ARG VERSION=0.28.2-dev
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -mod=readonly -buildvcs=false -trimpath \
+    -ldflags "-s -w -X main.version=${VERSION}" \
+    -o /out/honeynet-agent ./cmd/agent
+
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates
+WORKDIR /opt/honeynet-agent
+COPY --from=builder /out/honeynet-agent /opt/honeynet-agent/bin/honeynet-agent
+COPY honeypot-templates-server/services /opt/honeynet-agent/templates/web/services
+
+ENV HONEYPOT_IMMUTABLE_RUNTIME=1 \
+    HONEYPOT_DISABLE_SELF_UPDATE=1 \
+    HONEYPOT_TEMPLATE_ROOT=/opt/honeynet-agent/templates/web/services
+
+VOLUME ["/etc/honeynet", "/var/lib/honeynet-agent"]
+ENTRYPOINT ["/opt/honeynet-agent/bin/honeynet-agent", "--disable-self-update", "--config", "/etc/honeynet/agent.json", "--state-dir", "/var/lib/honeynet-agent"]

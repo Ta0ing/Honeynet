@@ -5,7 +5,7 @@ TARGET_ARCH ?= amd64
 export VERSION TARGET_OS TARGET_ARCH
 
 .PHONY: dev-server dev-agent dev-web build build-server build-agent agents release release-server release-server-only release-agent release-agents release-all test smoke-pot-control clickhouse-install clickhouse-migrate clickhouse-smoke clickhouse-uninstall
-.PHONY: test-offsite test-soar test-backup test-capacity test-coverage test-scripts test-release test-windows test-windows-cross test-linux-installer test-linux-upgrade
+.PHONY: test-offsite test-soar test-backup test-capacity test-coverage test-scripts test-release test-windows test-windows-cross test-agent-cross test-linux-installer test-linux-upgrade
 
 dev-server:
 	go run ./cmd/server
@@ -55,7 +55,7 @@ test-scripts:
 	bash -n scripts/check-migration.sh
 	bash -n scripts/test-migration-rehearsal.sh
 	@set -e; for script in build-release build-agent-downloads build-agent-release build-all-agent-releases \
-		install-agent install-server install-clickhouse migrate-clickhouse smoke-clickhouse uninstall-clickhouse; do \
+		install-agent install-agent-darwin install-server install-clickhouse migrate-clickhouse smoke-clickhouse uninstall-clickhouse; do \
 		test -x "scripts/$$script.sh" || { echo "Missing executable scripts/$$script.sh"; exit 1; }; \
 		sh -n "scripts/$$script.sh"; done
 	@set -e; for script in scripts/lib/*.sh; do sh -n "$$script"; done
@@ -71,8 +71,17 @@ test-windows:
 	pwsh -NoProfile -NonInteractive -File scripts/test-windows-installers.ps1
 
 test-windows-cross:
-	@set -e; for arch in amd64 386; do \
+	@set -e; for arch in amd64 386 arm64; do \
 		pwsh -NoProfile -NonInteractive -File scripts/test-windows-runtime.ps1 -CompileOnly -Arch "$$arch"; done
+
+test-agent-cross:
+	@set -e; for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64 darwin/amd64 darwin/arm64; do \
+		os=$${target%/*}; arch=$${target#*/}; \
+		CGO_ENABLED=0 GOOS="$$os" GOARCH="$$arch" go build -trimpath -o /dev/null ./cmd/agent; \
+		if [ "$$os" != "windows" ]; then \
+			CGO_ENABLED=0 GOOS="$$os" GOARCH="$$arch" go build -trimpath -o /dev/null ./cmd/agent-guard; \
+		fi; \
+	done
 
 test-backup:
 	./scripts/test-backup.sh

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Shared by the release entry points. Keep targets in sync with the signed
 # Agent builds supported by internal/httpapi/upgrades.go.
-AGENT_TARGETS='linux/386 linux/amd64 linux/arm linux/arm64 linux/loong64 windows/386 windows/amd64'
+AGENT_TARGETS='linux/386 linux/amd64 linux/arm linux/arm64 linux/loong64 darwin/amd64 darwin/arm64 windows/386 windows/amd64 windows/arm64'
 ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 . "$SCRIPT_DIR/lib/go-version.sh"
 
@@ -73,7 +73,7 @@ publish_release() {
   python3 -I -B "$SCRIPT_DIR/lib/public-assets.py" docs "$WORK/$NAME" --version "$VERSION"
   case "$TARGET_OS" in
     windows) archive=$NAME.zip ;;
-    linux) archive=$NAME.tar.gz ;;
+    linux|darwin) archive=$NAME.tar.gz ;;
   esac
   python3 "$SCRIPT_DIR/lib/archive.py" "$WORK" "$WORK/$archive" --package "$NAME"
   mv -f "$WORK/$archive" "$WORK/$archive.sha256" "$OUTPUT/"

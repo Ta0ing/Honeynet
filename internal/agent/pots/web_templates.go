@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"mime"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -184,7 +183,7 @@ func (s *WebTemplateService) Start(ctx context.Context, target protocol.PotTarge
 	if err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", listenAddress(target))
+	listener, err := listenTCP(ctx, target)
 	if err != nil {
 		return err
 	}
@@ -195,9 +194,10 @@ func (s *WebTemplateService) Start(ctx context.Context, target protocol.PotTarge
 		}
 	}
 	s.template = template
+	s.traction = newTractionResolver(target.Config)
 	defense := newAIDefense(target.Config)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.handle(w, r, sink, defense)
+		s.handle(w, r, sinkForRequest(r, sink), defense)
 	})
 	s.startHTTP(ctx, listener, handler, 128<<10)
 	return nil

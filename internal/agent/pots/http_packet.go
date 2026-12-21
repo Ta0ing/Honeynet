@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/honeynet/honeynet/internal/agent/protocol"
 )
 
 // Return nil for reads interrupted by replacement or for an old chat form.
@@ -32,15 +34,23 @@ func hasReportCookie(r *http.Request) bool {
 	return false
 }
 
-// Cookies are shared across ports. Keep the session token out of structured
-// headers and packet snapshots, including on sibling template listeners.
-// Preserve the untouched request for the local interaction state machine.
+// Cookies are shared across ports. Keep the session token and traction HMAC
+// signature out of structured headers and packet snapshots, including on
+// sibling template listeners. Preserve the untouched request for local state.
 func evidenceRequest(r *http.Request) *http.Request {
-	if !hasReportCookie(r) {
+	hasCookie := hasReportCookie(r)
+	hasSig := r.Header.Get(protocol.TractionHeaderSig) != ""
+	if !hasCookie && !hasSig {
 		return r
 	}
 	clean := r.WithContext(r.Context())
 	clean.Header = r.Header.Clone()
+	if hasSig {
+		clean.Header.Del(protocol.TractionHeaderSig)
+	}
+	if !hasCookie {
+		return clean
+	}
 	clean.Header.Del("Cookie")
 	for _, header := range r.Header.Values("Cookie") {
 		var keep []string

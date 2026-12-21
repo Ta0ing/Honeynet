@@ -5,10 +5,13 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"os"
+	"strings"
 	"time"
 
 	agentclient "github.com/honeynet/honeynet/internal/agent/client"
 	agentconfig "github.com/honeynet/honeynet/internal/agent/config"
+	"github.com/honeynet/honeynet/internal/agent/relay"
 	"github.com/honeynet/honeynet/internal/agentupdate"
 	"github.com/honeynet/honeynet/internal/platformservice"
 )
@@ -16,6 +19,10 @@ import (
 var version = "0.28.2-dev"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "relay" {
+		runRelay(os.Args[2:])
+		return
+	}
 	configPath := flag.String("config", agentconfig.DefaultPath(), "path to agent configuration")
 	server := flag.String("server", "", "Honeynet Server URL")
 	agentURL := flag.String("agent-url", "", "mTLS Agent gateway URL")
@@ -26,6 +33,9 @@ func main() {
 	caSHA256 := flag.String("ca-sha256", "", "Agent gateway CA SHA-256 fingerprint")
 	caCert := flag.String("ca-cert", "", "path to trusted Agent gateway CA certificate")
 	tlsServerName := flag.String("tls-server-name", "", "override Agent gateway TLS server name")
+	proxyURL := flag.String("proxy", "", "HTTP/HTTPS/SOCKS5 proxy URL for control and upload connections")
+	domainHint := flag.String("domain", "", "network domain slug or ID hint for node registration")
+	disableSelfUpdate := flag.Bool("disable-self-update", false, "disable in-place Agent self-updates (recommended for immutable containers)")
 	stateDir := flag.String("state-dir", "", "state directory")
 	templateRoot := flag.String("template-root", "", "honeypot-templates-server services directory")
 	insecureTLS := flag.Bool("insecure-tls", false, "allow an untrusted Server TLS certificate (development only)")
@@ -88,6 +98,15 @@ func main() {
 	if *tlsServerName != "" {
 		cfg.TLSServerName = *tlsServerName
 	}
+	if *proxyURL != "" {
+		cfg.ProxyURL = *proxyURL
+	}
+	if *domainHint != "" {
+		cfg.NetworkDomainHint = *domainHint
+	}
+	if *disableSelfUpdate {
+		cfg.DisableSelfUpdate = true
+	}
 	if *stateDir != "" {
 		cfg.StateDir = *stateDir
 	}
@@ -128,5 +147,35 @@ func main() {
 	log.Printf("Honeynet Agent %s starting for node %s", version, cfg.NodeID)
 	if err := platformservice.Run("HoneynetAgent", client.Run); err != nil {
 		log.Fatalf("agent stopped: %v", err)
+	}
+}
+
+func runRelay(args []string) {
+	fs := flag.NewFlagSet("relay", flag.ExitOnError)
+	listenAddr := fs.String("listen", ":8443", "relay listen host:port")
+	upstream := fs.String("upstream", "", "upstream Honeynet Agent gateway host:port")
+	mode := fs.String("mode", relay.ModeAuto, "relay mode: auto, tcp, or connect")
+	allowCIDRs := fs.String("allow-cidrs", "", "comma-separated allowed source CIDRs (empty allows all)")
+	maxConns := fs.Int("max-conns", 256, "maximum concurrent relayed connections")
+	_ = fs.Parse(args)
+	var cidrs []string
+	for part := range strings.SplitSeq(*allowCIDRs, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			cidrs = append(cidrs, trimmed)
+		}
+	}
+	srv, err := relay.New(relay.Config{
+		ListenAddr: *listenAddr,
+		Upstream:   *upstream,
+		Mode:       *mode,
+		AllowCIDRs: cidrs,
+		MaxConns:   *maxConns,
+	})
+	if err != nil {
+		log.Fatalf("configure agent relay: %v", err)
+	}
+	log.Printf("Honeynet Agent relay %s listening on %s -> %s (mode=%s)", version, *listenAddr, *upstream, *mode)
+	if err := platformservice.Run("HoneynetAgentRelay", srv.Run); err != nil {
+		log.Fatalf("agent relay stopped: %v", err)
 	}
 }

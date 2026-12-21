@@ -20,7 +20,7 @@ def check_release_docs():
     # A source archive already omits this file.
     reviews.discard("sample/docs/reviews/" + excluded)
     reviews.add("sample/docs/reviews/2026-12-13-model.md")
-    for platform, version, ref in (("linux", VERSION, "master"), ("windows", "0.0.0", "v0.0.0")):
+    for platform, version, ref in (("linux", VERSION, "master"), ("darwin", VERSION, "master"), ("windows", "0.0.0", "v0.0.0")):
         with tempfile.TemporaryDirectory(prefix="release docs ") as tmp:
             subprocess.run(["sh", "-ec", """
                 SCRIPT_DIR=$1 OUTPUT=$2 TARGET_OS=$3 VERSION=$4
@@ -89,7 +89,7 @@ def check_package(work, kind, platform, arch):
     binaries = {}
     required = ["LICENSE", "THIRD_PARTY_NOTICES.md", "SECURITY.md", "CHANGELOG.md", "README.md",
                 "docs/guide.md", "docs/reviews/2026-12-13-model.md", "docs/screenshots/overview.png"]
-    if not windows and kind != "server-only":
+    if platform == "linux" and kind != "server-only":
         required += ["deploy/systemd/honeynet-decoy.service", "deploy/systemd/40-decoy-local.conf"]
     if kind != "agent":
         required += ["web/dist/index.html", "configs/server.example.yaml", "scripts/install-server" + ext,
@@ -117,15 +117,21 @@ def check_package(work, kind, platform, arch):
         if not windows:
             binaries["bin/honeynet-agent-guard"] = (platform, arch)
         if kind == "agent":
-            required.append("scripts/install-agent" + ext)
-            if not windows:
-                required.append("deploy/systemd/honeynet-node-agent.service")
+            if platform == "darwin":
+                required += ["scripts/install-agent-darwin.sh", "deploy/launchd/com.honeynet.agent.plist"]
+            elif platform == "linux":
+                required += ["scripts/install-agent.sh", "deploy/systemd/honeynet-node-agent.service"]
+            else:
+                required.append("scripts/install-agent" + ext)
         else:
             required += ["downloads/honeypot-templates-server" + suffix for suffix in (".zip", ".tar.gz")]
             for target in ("386", "amd64", "arm", "arm64", "loong64"):
                 for name in ("agent", "agent-guard"):
                     binaries[f"downloads/honeynet-{name}-linux-{target}"] = ("linux", target)
-            for target in ("386", "amd64"):
+            for target in ("amd64", "arm64"):
+                for name in ("agent", "agent-guard"):
+                    binaries[f"downloads/honeynet-{name}-darwin-{target}"] = ("darwin", target)
+            for target in ("386", "amd64", "arm64"):
                 binaries[f"downloads/honeynet-agent-windows-{target}.exe"] = ("windows", target)
 
     with (zipfile.ZipFile(archive) if windows else tarfile.open(archive)) as package:
@@ -188,6 +194,8 @@ if __name__ == "__main__":
         check_package(work, "server", "linux", "amd64")
         check_package(work, "server-only", "windows", "amd64")
         check_package(work, "agent", "linux", "arm64")
+        check_package(work, "agent", "darwin", "arm64")
+        check_package(work, "agent", "windows", "arm64")
         first = check_package(work, "agent", "windows", "amd64")
         if first != check_package(work, "agent", "windows", "amd64"):
             raise ValueError("Repeated Windows Agent builds are not byte-identical")
