@@ -1,6 +1,21 @@
 # 更新记录
 
-## v0.28.2（未发布）
+## v0.29.0（未发布）
+
+本版新增多平台节点数据面、多网络域隔离管理，以及 WAF 流量牵引与网络设备空闲 IP 迁移控制面。
+
+### 多平台节点与多网络域
+
+- Agent 交付覆盖 Linux（`amd64`、`arm64`、`386`、`arm`、`loong64`）、macOS（`arm64`、`amd64`，`launchd` 守护与 `honeynet-agent-guard`）、Windows（`amd64`、`386`、`arm64`）与不可变容器运行时，支持 HTTP(S)/SOCKS5 出口代理、mTLS TCP 透传中继（`honeynet-agent relay`）及多网卡清单上报。
+- 新增网络域（`flat`、`vlan`、`vrf`、`vpc`、`dmz`、`ot`）与多网卡域绑定管理，内置默认网络域保持单网段部署零配置兼容；按域隔离受保护关键地址、已知活跃资产（IP / CIDR 台账离线导入）及节点安装网关/代理参数。
+
+### WAF 流量牵引与空闲 IP 迁移
+
+- 支持 OpenResty、Nginx、雷池 SafeLine、Envoy 与通用 Webhook 的 WAF 牵引连接器、策略与租约管理，提供一次性密钥签发/轮换、Pull Feed `ETag`/`304` 增量同步及按连接器或网络域的紧急熔断（Kill-Switch）。
+- Agent 蜜罐监听支持可信代理 CIDR 与 `X-Honeynet-Traction-Sig` HMAC-SHA256 `v1` 时间窗验签，入库前自动剥离签名头还原真实攻击源 IP，记录 `waf_traction` 流量来源并抑制重复牵引环路。
+- 支持基于纯离线集合差集的零扫描候选空闲 IP 预览，生成华为 VRP、华三 Comware、思科 IOS-XE、锐捷 RGOS 与 Linux `iproute2` 的三层黑洞路由及策略路由（PBR，含受保护地址优先旁路规则）命令与回滚命令，支持 SHA-256 摘要回执确认与 Agent 侧被动 ARP/NDP 冲突检测自动让位（`conflict_yielded`）。
+
+## [v0.28.2](https://github.com/Ta0ing/Honeynet/releases/tag/v0.28.2) · 2026-12-20
 
 本次运行时修复都在 Agent 端。已有节点需更新 Agent 才能生效。
 
