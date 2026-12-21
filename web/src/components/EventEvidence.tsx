@@ -8,7 +8,7 @@ import { api, errorMessage, formatTime } from '../api';
 import { eventTypeLabel, formatHostPort, serviceName } from '../presentation';
 import { useAuth } from '../store';
 import {
-  artifactsOf, canaryAttributionOf, CanaryPivotTag, darkipModeLabel, detectionsOf, DetectionRisk,
+  artifactKindLabel, artifactsOf, canaryAttributionOf, CanaryPivotTag, darkipModeLabel, detectionsOf, DetectionRisk,
   displayNodeAddress, displayNodeName, ingressModeMeta, ingressModeOf, observedNodeAddress, interactionEvents,
   interactionValue, payloadOf, provenanceOf, readableEvidenceValue, threatIntelOf, ThreatIntelTags,
   verifiedByLabel,
@@ -39,7 +39,7 @@ const fieldLabels: Record<string, string> = {
 function normalizedFields(row: any, serviceNames: Map<string, string>) {
   const payload = payloadOf(row);
   const interaction = interactionEvents.includes(row.event_type);
-  return Object.entries(payload).filter(([key]) => !['raw_request', 'body_base64', 'provenance'].includes(key) &&
+  return Object.entries(payload).filter(([key]) => !['raw_request', 'body_base64', 'provenance', 'canary_attribution', 'artifacts', 'auth_attempt'].includes(key) &&
     !(interaction && key === 'page' && (payload.stage === 'chat' || payload.stage === 'terminal'))).map(([key, value]) => ({
     key,
     label: row.event_type === 'web.ai_defense' && key === 'action' ? '防御动作' : Object.hasOwn(fieldLabels, key) ? fieldLabels[key] : key,
@@ -320,7 +320,7 @@ function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceConte
       {artifacts.map((art, index) => <div className="artifact-card" key={`${art.sha256 || art.name || index}-${index}`}>
         <div className="artifact-card-head">
           <Space size={6} wrap>
-            <Tag size="small" color="arcoblue">{art.kind || 'payload'}</Tag>
+            <Tag size="small" color="arcoblue">{artifactKindLabel(art.kind)}</Tag>
             <Typography.Text bold>{art.name || `样本 #${index + 1}`}</Typography.Text>
             {art.content_type && <Tag size="small">{art.content_type}</Tag>}
           </Space>

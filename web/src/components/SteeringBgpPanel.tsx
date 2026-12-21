@@ -248,7 +248,7 @@ export default function SteeringBgpPanel({
     },
     {
       title: '下一跳与策略属性',
-      width: 210,
+      width: 235,
       render: (_: unknown, r: any) => <div className="entity-cell">
         <Typography.Text type="secondary">
           {r.next_hop_mode === 'explicit' ? `指定 ${r.explicit_next_hop || '—'}` : '节点地址 (node_ip)'} · LP {r.local_pref ?? 200}

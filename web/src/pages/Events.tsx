@@ -7,9 +7,9 @@ import { api, formatTime } from '../api';
 import PageHeader from '../components/PageHeader';
 import { EventEvidenceDrawer, useOpenEvidence } from '../components/EventEvidence';
 import {
-  CanaryPivotTag, detectionsOf, DetectionRisk, displayNodeAddress, displayNodeName, eventColor, evidenceByteLength,
-  hasCanaryPivot, ingressModeMeta, observedNodeAddress, payloadOf, ProvenanceTag, interactionEvents, requestSummary,
-  threatIntelOf, ThreatIntelTags, useNarrowEventList,
+  artifactKindLabel, CanaryPivotTag, detectionsOf, DetectionRisk, displayNodeAddress, displayNodeName, eventColor,
+  evidenceByteLength, hasCanaryPivot, ingressModeMeta, observedNodeAddress, payloadOf, ProvenanceTag,
+  interactionEvents, requestSummary, threatIntelOf, ThreatIntelTags, useNarrowEventList,
 } from '../components/eventPresentation';
 import '../components/canary.css';
 import { domainLabel, useNetworkDomains } from '../domains';
@@ -389,7 +389,7 @@ function EventList({ filters, pageSize, setPageSize }: { filters: EventFilters; 
           noDataElement={<Empty description="暂无二阶段载荷样本" />}
           scroll={{ x: 960 }}
           columns={[
-            { title: '样本名称 / 类型', width: 210, render: (_: unknown, r: any) => <div className="entity-cell"><Typography.Text bold>{r.name || '未命名样本'}</Typography.Text><Space size={4}><Tag size="small" color="arcoblue">{r.kind}</Tag><Typography.Text type="secondary">{r.size ?? 0} 字节</Typography.Text></Space></div> },
+            { title: '样本名称 / 类型', width: 210, render: (_: unknown, r: any) => <div className="entity-cell"><Typography.Text bold>{r.name || '未命名样本'}</Typography.Text><Space size={4}><Tag size="small" color="arcoblue">{artifactKindLabel(r.kind)}</Tag><Typography.Text type="secondary">{r.size ?? 0} 字节</Typography.Text></Space></div> },
             { title: 'SHA-256 摘要', width: 220, render: (_: unknown, r: any) => <Typography.Text code copyable>{r.sha256 || '—'}</Typography.Text> },
             { title: '载荷预览 / 提取 URL', render: (_: unknown, r: any) => <div className="entity-cell">{r.preview && <Typography.Text code ellipsis={{ showTooltip: true }}>{r.preview}</Typography.Text>}{Array.isArray(r.urls) && r.urls.length > 0 && <Typography.Text type="secondary">{r.urls.join(' · ')}</Typography.Text>}</div> },
             { title: '命中 / 来源', width: 150, render: (_: unknown, r: any) => <div><Typography.Text bold>{r.hit_count ?? 1} 次</Typography.Text><br/><Typography.Text type="secondary">{r.distinct_sources ?? 1} 个来源</Typography.Text></div> },

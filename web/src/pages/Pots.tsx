@@ -380,8 +380,9 @@ export default function Pots() {
                 validator: (value, callback) => {
                   const text = String(value || '').trim();
                   if (!text) return callback();
-                  if (/[\r\n]/.test(text) || !/^SSH-2\.0-[\x20-\x7E]+$/.test(text)) {
-                    return callback('必须为可打印 ASCII 且以 SSH-2.0- 开头（禁止换行）');
+                  const byteLen = new TextEncoder().encode(text).length;
+                  if (byteLen > 253 || /[\r\n]/.test(text) || !/^SSH-2\.0-[\x20-\x7E]+$/.test(text)) {
+                    return callback('必须为可打印 ASCII（≤253 字节）且以 SSH-2.0- 开头后接版本标识（禁止换行）');
                   }
                   callback();
                 },

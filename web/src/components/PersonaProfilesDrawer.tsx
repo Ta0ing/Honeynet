@@ -19,6 +19,7 @@ const osFamilyLabel: Record<string, string> = {
   linux: 'Linux',
   appliance: '边界设备',
   ics: '工控/OT',
+  industrial: '工控/OT',
 };
 
 export default function PersonaProfilesDrawer({
@@ -38,6 +39,7 @@ export default function PersonaProfilesDrawer({
   const [tab, setTab] = useState<'catalog' | 'coherence'>('catalog');
   const [selectedPersonaID, setSelectedPersonaID] = useState<string>('');
   const [targetNodeID, setTargetNodeID] = useState<string>(initialNodeID || '');
+  const [targetBindIP, setTargetBindIP] = useState<string>('0.0.0.0');
   const [applyResult, setApplyResult] = useState<any>(null);
   const [form] = Form.useForm();
   const watchNodeID = Form.useWatch('node_id', form);
@@ -46,8 +48,9 @@ export default function PersonaProfilesDrawer({
   useEffect(() => {
     if (visible && tab === 'catalog' && targetNodeID) {
       form.setFieldValue('node_id', targetNodeID);
+      if (targetBindIP) form.setFieldValue('bind_ip', targetBindIP);
     }
-  }, [visible, tab, targetNodeID, form]);
+  }, [visible, tab, targetNodeID, targetBindIP, form]);
 
   const personas = useQuery<any>({
     queryKey: ['personas', 'catalog'],
@@ -94,10 +97,12 @@ export default function PersonaProfilesDrawer({
       const v = await form.validate();
       const personaID = selectedPersonaID || personaItems[0]?.id;
       if (!personaID) throw new Error('请选择主机人格模板');
+      const rawBind = String(v.bind_ip || '').trim();
+      const bindIP = !rawBind || rawBind === '0.0.0.0' || rawBind === '::' ? undefined : rawBind;
       return api.post<unknown, any>('/personas/apply', {
         node_id: v.node_id,
         persona_id: personaID,
-        bind_ip: v.bind_ip || undefined,
+        bind_ip: bindIP,
         replace_existing: v.replace_existing === true,
         auto_start: v.auto_start !== false,
         deploy_decoys: v.deploy_decoys === true,
@@ -157,7 +162,7 @@ export default function PersonaProfilesDrawer({
           >
             <div className="persona-card-head">
               <strong>{persona.name}</strong>
-              <Tag size="small" color={persona.os_family === 'windows' ? 'arcoblue' : persona.os_family === 'ics' ? 'orange' : 'purple'}>
+              <Tag size="small" color={persona.os_family === 'windows' ? 'arcoblue' : (persona.os_family === 'ics' || persona.os_family === 'industrial') ? 'orange' : 'purple'}>
                 {osFamilyLabel[persona.os_family] || persona.os_family}
               </Tag>
             </div>
@@ -264,16 +269,18 @@ export default function PersonaProfilesDrawer({
         ? <Empty description="暂无节点反指纹巡检记录" />
         : coherenceItems.map((item) => {
           const meta = coherenceStatusMeta[item.status] || { label: item.status || '未知', color: 'gray' };
-          return <div key={item.node_id} className={`persona-coherence-card status-${item.status}`}>
+          return <div key={`${item.node_id}:${item.bind_ip || '*'}`} className={`persona-coherence-card status-${item.status}`}>
             <div className="persona-coherence-title">
               <Space size={8} wrap>
                 {item.status === 'coherent' ? <IconCheckCircle style={{ color: '#00b42a' }} /> : <IconExclamationCircle style={{ color: '#f53f3f' }} />}
                 <Typography.Text bold>{item.node_name || item.node_id}</Typography.Text>
+                <Tag size="small">{item.bind_ip || '0.0.0.0 (通配)'}</Tag>
                 <Tag size="small">{item.node_os || 'unknown'}</Tag>
                 <Tag size="small" color={meta.color}>{meta.label} · {item.score ?? '—'} 分</Tag>
               </Space>
               {canManage && item.status !== 'coherent' && <Button size="mini" type="outline" onClick={() => {
                 setTargetNodeID(item.node_id);
+                setTargetBindIP(item.bind_ip || '0.0.0.0');
                 setTab('catalog');
               }}>编排人格修复</Button>}
             </div>

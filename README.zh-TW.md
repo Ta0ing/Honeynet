@@ -4,7 +4,7 @@
 
 **Honeynet** 是面向 Linux、macOS (Darwin)、Windows 與容器環境的主動欺騙防禦與蜜網維運平台——透過多網路域隔離、L7/L3/L2 主動流量牽引與回執驅動的控制閉環，將分散的靜態誘捕升級為可證明、可回滾、零偽造歸因的企業級欺騙防線。
 
-[發行版下載 (v0.29.0)](https://github.com/Ta0ing/Honeynet/releases/tag/v0.29.0) · [架構本質](#架構本質與三維平面) · [全景導覽 (21 圖)](#全景主控台導覽) · [安全不變量](#核心工程與安全不變量) · [全平台矩陣](#元件與全平台支援矩陣) · [Linux 試用](#linux-單機試用) · [操作手冊](docs/guide.md) · [更新紀錄](CHANGELOG.md)
+[發行版下載 (v0.30.0)](https://github.com/Ta0ing/Honeynet/releases/tag/v0.30.0) · [架構本質](#架構本質與三維平面) · [全景導覽 (25 圖)](#全景主控台導覽) · [安全不變量](#核心工程與安全不變量) · [全平台矩陣](#元件與全平台支援矩陣) · [Linux 試用](#linux-單機試用) · [操作手冊](docs/guide.md) · [更新紀錄](CHANGELOG.md)
 
 > **合規與安全邊界**：僅限在自有或取得明確書面授權的網路中使用，並遵守 [PolyForm 非商業授權條款 1.0.0](LICENSE)。正式部署須嚴格隔離管理平面與誘捕平面；攻擊事件預設保留原始封包且不啟用顯示遮蔽，上線前請先檢視[存取權限與敏感資料遮蔽設定](docs/guide.md#规则与敏感数据)。
 
@@ -16,74 +16,76 @@
 
 Honeynet 從第一性原理出發，將欺騙防禦解耦為**三個正交平面**（詳見[多網路域與流量牽引控制契約](docs/reviews/2026-12-21-traffic-steering-and-domains.md)）：
 
-1. **拓撲與多平台執行平面（Topology & Multi-Platform Runtime）**：以 `(network_domain, ip)` 二元組作為全域尋址基石，徹底消除跨 `flat` / `vlan` / `vrf` / `vpc` / `dmz` / `ot` 重疊私網衝突；`100% Pure-Go`（`CGO_ENABLED=0`）Agent 涵蓋 **10 種作業系統/架構**與不可變容器，支援多網路卡精細域綁定、`HTTP/HTTPS/SOCKS5` 出口代理，以及零金鑰（Zero-PKI）L4 TCP / HTTP `CONNECT` TLS 1.3 mTLS 透傳中繼（`honeynet-agent relay`）。
-2. **主動流量牽引平面（Unified Traffic Steering）**：統一 **L7 來源導向牽引**（聯動 OpenResty、Nginx、Envoy、雷池 SafeLine 將命中規則的攻擊來源透明切入蜜罐，憑藉「可信代理 CIDR + `X-Honeynet-Traction-Sig` HMAC-SHA256 時間窗驗簽」雙門禁達成零偽造來源溯源、寫入前剝離簽章標頭與一鍵緊急熔斷 Kill-Switch）與 **L3/L2 目的導向遷移**（基於純離線清冊集合差集**零掃描**識別空閒 IP，成對產生華為 VRP、H3C Comware、Cisco IOS-XE、VyOS / FRR、Linux `iproute2` PBR 下發與回滾腳本並強制校驗 SHA-256 摘要回執；Agent 端透過純 Go Netlink `RT_TABLE_LOCAL`（`proto 190`）+ `IP_FREEBIND` 蜜洞終結流量，或在 L2 模式下遵循 RFC 5227 實現 `<50ms` 即時衝突禮讓）。
-3. **高保真鑑識與控制論維運平面（Forensics & Receipt-Driven Ops）**：所有蜜罐執行個體、牽引租約、偵測規則與告警通知外發皆以單調遞增 `revision` 對齊實測回執（Receipt），嚴格區分「設定已下發」與「現場已生效」；系統**預設無需大型語言模型即可完整運作**，可依執行個體開啟本機 Web 探測限流、[動態業務互動](docs/reviews/2026-12-12-ai-interaction.md)、[中英文對話](docs/reviews/2026-12-12-chat.md)與唯讀 [SSH/Telnet 模擬終端機](docs/reviews/2026-12-12-simulated-terminal.md)，全鏈路還原 `直連命中`、`WAF 牽引` 與 `空閒 IP 遷移` 證據軌跡。
+1. **拓撲與多平台執行平面（Topology & Multi-Platform Runtime）**：以 `(network_domain, ip)` 二元組作為全域尋址基石，徹底消除跨 `flat` / `vlan` / `vrf` / `vpc` / `dmz` / `ot` 重疊私網衝突；`100% Pure-Go`（`CGO_ENABLED=0`）Agent 涵蓋 **10 種作業系統/架構**與不可變容器，原生支援 Linux `inotify`、macOS `kqueue` 與 Windows `ReadDirectoryChanges` 無鎖共用控制碼蜜餌監控、主機人格反指紋（`tls_profile` / `ssh_banner` / `stateful_sandbox` 有界 CoW 沙箱）、多網路卡域綁定、`HTTP/HTTPS/SOCKS5` 出口代理及零金鑰 L4 TCP / HTTP `CONNECT` TLS 1.3 mTLS 透傳中繼（`honeynet-agent relay`）。
+2. **主動流量牽引平面（Unified Traffic Steering & BGP）**：統一 **L7 來源導向牽引**（聯動 OpenResty、Nginx、Envoy、雷池 SafeLine，憑藉「可信代理 CIDR + `X-Honeynet-Traction-Sig` HMAC-SHA256 時間窗驗簽」雙門禁達成零偽造來源溯源與一鍵緊急熔斷 Kill-Switch）與 **L3/L2 目的導向遷移及 BGP `/32` 動態宣告**（基於純離線清冊集合差集**零掃描**識別空閒 IP；內建 100% Pure-Go RFC 4271 BGP-4 `/32` 黑洞引流 Speaker 支援 `COMMUNITIES` 與秒級 `withdraw-all`；成對產生多廠牌 PBR 腳本並強制校驗 SHA-256 摘要回執；Agent 端透過純 Go Netlink `RT_TABLE_LOCAL`、`IP_FREEBIND`、可選 `darkip.catchall` 全連接埠兜底握手與 RFC 5227 `<50ms` 衝突禮讓終結流量）。
+3. **高保真鑑識與控制論維運平面（Forensics & Receipt-Driven Ops）**：模組化控制面搭配自動化前後端路由零漂移契約門禁（`TestFrontendAPIRoutesMatchRegisteredServerContract`），以單調遞增 `revision` 對齊實測回執；整合**染色憑證失陷源因果圖譜（Patient-Zero Causal Graph）**與靜態唯讀**二階段載荷樣本庫（Artifact Vault）**；系統**預設無需大型語言模型即可完整運作**，可依執行個體開啟本機 Web 探測限流、[動態業務互動](docs/reviews/2026-12-12-ai-interaction.md)、[中英文對話](docs/reviews/2026-12-12-chat.md)與唯讀 [SSH/Telnet 模擬終端機](docs/reviews/2026-12-12-simulated-terminal.md)，全鏈路還原 `直連命中`、`WAF 牽引`、`空閒 IP 遷移` 與 `染色憑證橫向移動` 證據軌跡。
 
 ```mermaid
 flowchart LR
-  subgraph Steering["1. 主動流量牽引平面 (Unified Traffic Steering)"]
+  subgraph Steering["1. 主動流量牽引平面 (Unified Traffic Steering & BGP)"]
     Direct["直連探測與橫向連線"]
     WAF["L7 WAF 來源牽引 (OpenResty / Nginx / Envoy / SafeLine)"]
-    Router["L3/L2 空閒 IP 遷移 (VRP / Comware / IOS-XE / VyOS / Linux PBR)"]
+    Router["L3/L2 空閒 IP 遷移 · Pure-Go BGP-4 /32 黑洞宣告"]
   end
 
   subgraph Runtime["2. 拓撲與多平台執行平面 (Domain-Scoped Pure-Go Runtime)"]
-    Verify["雙門禁 HMAC 驗簽 · Netlink RT_TABLE_LOCAL · RFC 5227 禮讓"]
-    Pots["103 項蜜罐服務 · 蜜餌監控 · AF_PACKET 掃描感知 · 唯讀模擬互動"]
+    Verify["HMAC 雙門禁 · Netlink RT_TABLE_LOCAL · 全連接埠兜底 · RFC 5227 禮讓"]
+    Pots["103 項蜜罐 · 主機人格反指紋 · CoW 狀態沙箱 · 跨平台蜜餌監控"]
     Transport["直連 / HTTP(S) & SOCKS5 代理 / 零金鑰 TLS 1.3 mTLS 透傳中繼"]
   end
 
-  subgraph Control["3. 高保真鑑識與控制論維運平面 (Forensics & Receipt-Driven Ops)"]
+  subgraph Control["3. 高保真鑑識與控制論維運平面 (Forensics & Causal Ops)"]
     Gateway["mTLS 1.3 節點閘道 (:8443 SPIFFE 身分隔離)"]
-    Engine["控制閉環 (:8080 Revision 回執 · 規則複核 · Pi 簡報 · Kill-Switch)"]
+    Engine["模組化控制閉環 (:8080 Revision 回執 · 失陷源因果圖譜 · 二階段樣本庫)"]
     Storage["雙儲存引擎 (MySQL 8 控制交易 + 選用 ClickHouse 事件分析)"]
   end
 
   Direct --> Pots
   WAF -->|"Trusted CIDR + HMAC-SHA256"| Verify
-  Router -->|"受保護位址旁路 + 摘要回執"| Verify
+  Router -->|"受保護位址旁路 + /32 NLRI + 摘要回執"| Verify
   Verify --> Pots
   Pots --> Transport
-  Transport <-->|"mTLS 1.3 (斷點續傳佇列 / 設定與租約同步)"| Gateway
+  Transport <-->|"mTLS 1.3 (斷點續傳佇列 / 設定與信標同步)"| Gateway
   Gateway <--> Engine
   Engine <--> Storage
   Engine -.->|"ETag 增量 Feed / Webhook / 熔斷"| WAF
-  Engine -.->|"離線差集候選 / PBR 下發與回滾指令"| Router
+  Engine -.->|"離線差集候選 / BGP UPDATE / PBR 指令"| Router
 ```
 
 ---
 
 ## 全景主控台導覽
 
-以下 21 幅 `16:10 @2x` 介面截圖皆取自隔離實驗環境（僅使用 RFC 5737 / RFC 3849 文件保留位址與合成樣本），完整呈現從流量編排、節點治理到溯源研判與值班交接的維運閉環。*（註：Web 主控台介面、操作手冊與安裝包內建文件統一使用簡體中文。）*
+以下 25 幅 `16:10 @2x` 介面截圖皆取自隔離實驗環境（僅使用 RFC 5737 / RFC 3849 文件保留位址與合成樣本），完整呈現從流量編排、節點人格治理到染色因果溯源與值班交接的維運閉環。*（註：Web 主控台介面、操作手冊與安裝包內建文件統一使用簡體中文。）*
 
 ![Honeynet 主控台總覽](docs/screenshots/overview.png)
 <sub>**全域維運總覽（`overview`）** — 一屏整合待確認高危警示、近 24 小時攻擊趨勢、多網路域牽引態勢、節點傳送健康與業務位址涵蓋範圍巡檢。</sub>
 
-### 篇章一：主動流量牽引與多網路域編排
+### 篇章一：主動流量牽引、BGP 黑洞與多網路域編排
 
-| 流量牽引與網路域控制面 | 接入程式碼、路由腳本與涵蓋核驗 |
+| 流量牽引、BGP 與網路域控制面 | 接入程式碼、路由腳本、涵蓋核驗與節點健康 |
 | --- | --- |
 | ![WAF 攻擊流量牽引](docs/screenshots/steering-waf.png)<br><sub>**WAF 來源牽引工作台** — 依網路域管理 OpenResty / Nginx / Envoy / 雷池連接器、牽引策略、活躍租約與一鍵緊急熔斷（Kill-Switch）。</sub> | ![WAF 接入程式碼片段](docs/screenshots/steering-waf-snippets.png)<br><sub>**WAF 接入程式碼與驗簽範本** — 自動產生含 HMAC-SHA256 `v1` 時間窗簽章標頭、`ETag` 增量拉取與故障旁路邏輯的設定片段。</sub> |
-| ![空閒 IP 遷移工作台](docs/screenshots/steering-darkip.png)<br><sub>**空閒 IP 目的導向遷移** — 純離線集合差集預覽安全候選暗 IP，追蹤節點 Netlink / L2 同步狀態與二層衝突自動禮讓紀錄。</sub> | ![多廠牌 PBR 下發與回滾腳本](docs/screenshots/steering-pbr-commands.png)<br><sub>**多廠牌路由/PBR 腳本與摘要回執** — 成對產生華為 VRP、H3C Comware、Cisco IOS-XE、VyOS 與 Linux PBR 指令（前置受保護位址旁路）並核驗 SHA-256 回執。</sub> |
-| ![多網路域與保護位址管理](docs/screenshots/network-domains.png)<br><sub>**多網路域與受保護位址清冊** — 依 `flat` / `vlan` / `vrf` / `vpc` / `dmz` / `ot` 隔離網段、受保護關鍵業務 IP、已知活躍資產與域級代理/中繼參數。</sub> | ![業務位址涵蓋範圍核查](docs/screenshots/coverage-scopes.png)<br><sub>**依域隔離的業務位址涵蓋核查** — 基於 `(network_domain, ip)` 比對授權清單、明確監聽綁定與有效心跳，消除重疊私網段歸屬歧義。</sub> |
+| ![空閒 IP 遷移工作台](docs/screenshots/steering-darkip.png)<br><sub>**空閒 IP 目的導向遷移與全連接埠兜底** — 純離線集合差集預覽安全候選暗 IP，支援 `catch_all_ports` 全連接埠握手與節點 Netlink / L2 同步回執。</sub> | ![多廠牌 PBR 下發與回滾腳本](docs/screenshots/steering-pbr-commands.png)<br><sub>**多廠牌路由/PBR 腳本與摘要回執** — 成對產生華為 VRP、H3C Comware、Cisco IOS-XE、VyOS 與 Linux PBR 指令（前置受保護位址旁路）並核驗 SHA-256 回執。</sub> |
+| ![BGP /32 黑洞引流對等體](docs/screenshots/steering-bgp.png)<br><sub>**Pure-Go RFC 4271 BGP-4 `/32` 黑洞宣告** — 即時觀測 `Established` 工作階段狀態、ASN 與 Communities (`65000:666`)、已宣告 `/32` 前綴計數及一鍵全量撤回。</sub> | ![多網路域與保護位址管理](docs/screenshots/network-domains.png)<br><sub>**多網路域與受保護位址清冊** — 依 `flat` / `vlan` / `vrf` / `vpc` / `dmz` / `ot` 隔離網段、受保護關鍵業務 IP、已知活躍資產與域級代理/中繼參數。</sub> |
+| ![業務位址涵蓋範圍核查](docs/screenshots/coverage-scopes.png)<br><sub>**依域隔離的業務位址涵蓋核查** — 基於 `(network_domain, ip)` 比對授權清單、明確監聽綁定與有效心跳，消除重疊私網段歸屬歧義。</sub> | ![節點運作健康與佇列水位](docs/screenshots/agent-health.png)<br><sub>**多平台節點健康與自適應傳送** — 逐節點檢視多網路卡清單、設定與規則修訂號回執、待傳佇列水位、確認延遲與承壓趨勢預測。</sub> |
 
-### 篇章二：多平台節點拓撲、蜜罐與蜜餌治理
+### 篇章二：主機人格編排、蜜罐矩陣與染色因果圖譜
 
-| 節點健康、蜜罐矩陣與蜜餌治理 | 跨平台接入、執行個體與範本設定 |
+| 節點接入、執行個體與染色蜜餌治理 | 能力矩陣、主機人格、因果圖譜與掃描感知 |
 | --- | --- |
-| ![節點運作健康與佇列水位](docs/screenshots/agent-health.png)<br><sub>**多平台節點健康與自適應傳送** — 逐節點檢視多網路卡清單、設定與規則修訂號回執、待傳佇列水位、確認延遲與承壓趨勢預測。</sub> | ![跨平台節點接入精靈](docs/screenshots/node-onboarding.png)<br><sub>**跨平台節點一鍵接入** — 為 Linux、macOS (`launchd`)、Windows Service 與 Docker 容器產生一次性 mTLS 註冊指令，自動注入所屬域代理或中繼位址。</sub> |
-| ![蜜罐服務能力矩陣](docs/screenshots/pots-matrix.png)<br><sub>**103 項蜜罐服務能力矩陣** — 涵蓋 Web、SSH/Telnet、資料庫、訊息佇列、郵件目錄及 Modbus/S7comm/BACnet 工控協定，即時對照節點回報能力。</sub> | ![蜜罐執行個體精細設定](docs/screenshots/instances.png)<br><sub>**蜜罐執行個體綁定與互動策略** — 精細指定網路卡位址與連接埠，對照期望狀態與節點實測回執，依執行個體啟用本機探測限流或模擬互動。</sub> |
-| ![檔案與憑證蜜餌治理](docs/screenshots/decoys.png)<br><sub>**檔案、憑證與網路蜜餌管理** — 追蹤合成誘餌部署摘要、所有權清單與存取警示；停用時僅清理內容未變的自有檔案，嚴守宿主機安全邊界。</sub> | ![唯讀合成 Web 範本](docs/screenshots/templates.png)<br><sub>**唯讀合成 Web 資源與 YAML 範本** — 內建 67 套無外連靜態合成頁面，支援透過嚴格校驗的自訂 YAML 路由快速編排業務誘捕入口。</sub> |
+| ![跨平台節點接入精靈](docs/screenshots/node-onboarding.png)<br><sub>**跨平台節點一鍵接入** — 為 Linux、macOS (`launchd`)、Windows Service 與 Docker 容器產生一次性 mTLS 註冊指令，自動注入所屬域代理或中繼位址。</sub> | ![蜜罐服務能力矩陣](docs/screenshots/pots-matrix.png)<br><sub>**103 項蜜罐服務能力矩陣** — 涵蓋 Web、SSH/Telnet、資料庫、訊息佇列、郵件目錄及 Modbus/S7comm/BACnet 工控協定，即時對照節點回報能力。</sub> |
+| ![蜜罐執行個體精細設定](docs/screenshots/instances.png)<br><sub>**蜜罐執行個體綁定與反指紋設定** — 精細指定網路卡位址、TLS 擬真畫像、SSH Banner 與 CoW 狀態化沙箱，即時核對期望狀態與節點回執。</sub> | ![主機人格編排與一致性巡檢](docs/screenshots/host-personas.png)<br><sub>**5 套主機人格與跨 OS 一致性巡檢** — 一鍵編排 Windows 網域、Linux 應用、K8s Worker、邊界閘道或工控 PLC 人格，自動識別混用指紋矛盾。</sub> |
+| ![檔案與憑證蜜餌治理](docs/screenshots/decoys.png)<br><sub>**多平台檔案與結構化憑證蜜餌** — 原生跨平台無鎖監控 `env` / `ssh_config` / `kubeconfig` / `git_credentials` / `db_profile` / `rdp_profile`，停用時僅清理自有未修改檔案。</sub> | ![失陷源因果溯源圖譜](docs/screenshots/canary-causal-graph.png)<br><sub>**失陷源因果溯源圖譜（Patient Zero）** — 以唯一高熵染色憑證貫通 `失陷源節點 -> 蜜餌路徑 -> 攻擊跳板 IP -> 目標蜜罐` 完整橫向移動鏈條。</sub> |
+| ![唯讀合成 Web 範本](docs/screenshots/templates.png)<br><sub>**唯讀合成 Web 資源與 YAML 範本** — 內建 67 套無外連靜態合成頁面，支援透過嚴格校驗的自訂 YAML 路由快速編排業務誘捕入口。</sub> | ![被動連接埠掃描感知](docs/screenshots/scan-awareness.png)<br><sub>**AF_PACKET 被動掃描感知** — 零額外連接埠佔用、零防火牆改寫，被動聚合到達網路卡的 TCP SYN / UDP 掃描行為並識別橫向探測峰值。</sub> |
 
-### 篇章三：警示歸併、溯源鑑識與互動重播
+### 篇章三：警示歸併、二階段樣本庫與互動重播
 
-| 警示檔案、封包證據與來源畫像 | 事件溯源流、互動軌跡與掃描感知 |
+| 警示檔案、封包證據與工作階段軌跡 | 事件溯源流、二階段載荷樣本庫與來源畫像 |
 | --- | --- |
-| ![警示研判與事件檔案](docs/screenshots/alerts-incidents.png)<br><sub>**警示研判與調查檔案歸併** — 聚焦高危待確認警示，支援將同來源、同時間窗關聯警示歸併為結構化調查事件檔案並追蹤 SOAR 外發狀態。</sub> | ![多維溯源攻擊事件流](docs/screenshots/attack-events.png)<br><sub>**全量攻擊事件與路徑溯源** — 支援依網路域與來源路徑（`直連命中` / `WAF 牽引` / `空閒 IP 遷移`）、協定及偵測規則毫秒級檢索過濾。</sub> |
-| ![原始封包證據與歸因憑證](docs/screenshots/event-evidence.png)<br><sub>**高保真封包證據與驗簽歸因** — 完整呈現原始請求載荷、WAF 牽引 HMAC 驗簽憑證、原始目標 Host/URI、離線情資標籤與敏感原文查閱稽核。</sub> | ![工作階段互動時間軸](docs/screenshots/interaction-timeline.png)<br><sub>**64 步工作階段互動重播軌跡** — 依工作階段還原 Web 狀態頁、中英文業務問答與唯讀 SSH/Telnet 模擬終端機的意圖識別、回應來源及本機回退原因。</sub> |
-| ![攻擊來源聚合畫像](docs/screenshots/attack-sources.png)<br><sub>**攻擊來源畫像與跨服務軌跡** — 聚合同一攻擊來源在 24 小時 / 7 天內觸達的網路域、目標服務、WAF 牽引命中次數與空閒 IP 觸碰頻次。</sub> | ![被動連接埠掃描感知](docs/screenshots/scan-awareness.png)<br><sub>**AF_PACKET 被動掃描感知** — 零額外連接埠佔用、零防火牆改寫，被動聚合到達網路卡的 TCP SYN / UDP 掃描行為並識別橫向探測峰值。</sub> |
+| ![警示研判與事件檔案](docs/screenshots/alerts-incidents.png)<br><sub>**警示研判與調查檔案歸併** — 聚焦高危待確認警示與染色信標緊急警示，支援將關聯警示歸併為結構化調查檔案並追蹤 SOAR 外發狀態。</sub> | ![多維溯源攻擊事件流](docs/screenshots/attack-events.png)<br><sub>**全量攻擊事件與路徑溯源** — 支援依網路域、來源路徑（`直連命中` / `WAF 牽引` / `空閒 IP 遷移`）、染色命中標記與含載荷條件檢索過濾。</sub> |
+| ![原始封包證據與歸因憑證](docs/screenshots/event-evidence.png)<br><sub>**高保真封包證據與驗簽歸因** — 完整呈現原始請求載荷、WAF 牽引 HMAC 驗簽憑證、原始目標 Host/URI、離線情資標籤與敏感原文查閱稽核。</sub> | ![染色溯源與二階段載荷樣本庫](docs/screenshots/artifact-vault.png)<br><sub>**染色歸因與二階段載荷樣本庫（Artifact Vault）** — 自動聚合去重 SHA-256 載荷摘要、擷取外連 URL 與唯讀靜態指令預覽，絕不自動執行或外連。</sub> |
+| ![工作階段互動時間軸](docs/screenshots/interaction-timeline.png)<br><sub>**64 步工作階段互動重播軌跡** — 依工作階段還原 Web 狀態頁、中英文業務問答與唯讀 SSH/Telnet 模擬終端機的意圖識別、回應來源及本機回退原因。</sub> | ![攻擊來源聚合畫像](docs/screenshots/attack-sources.png)<br><sub>**攻擊來源畫像與跨服務軌跡** — 聚合同一攻擊來源在 24 小時 / 7 天內觸達的網路域、目標服務、WAF 牽引命中次數與空閒 IP 觸碰頻次。</sub> |
 
 ### 篇章四：值班交接簡報與即時態勢看板
 
@@ -99,8 +101,8 @@ Honeynet 將正式環境的安全邊界編碼為不可繞過的執行期不變�
 
 | 安全不變量 | 工程實作與故障閉鎖機制 |
 | --- | --- |
-| **受保護位址聯集閉鎖**<br>`Protected-IP Fail-Closed` | 自動取各網路域 `protected_addrs`、閘道及節點管理 IP 之聯集：WAF 牽引命中立即回傳 `HTTP 409 PROTECTED_ADDRESS`；多廠牌 PBR 腳本強制前置最高優先級 `return/permit` 旁路規則；Agent 底層拒絕綁定或宣告任何受保護位址。 |
-| **零未授權網段掃描**<br>`Zero Subnet Scanning` | 空閒 IP 候選推導與[業務位址涵蓋範圍核查](docs/reviews/2026-12-12-coverage.md)完全基於離線清冊集合差集（`CIDR \ (受保護位址 ∪ 已知活躍資產 ∪ 已綁定監聽)`），絕不向正式網段主動發送探測封包。 |
+| **受保護位址聯集閉鎖**<br>`Protected-IP Fail-Closed` | 自動取各網路域 `protected_addrs`、閘道、BGP 對等體及節點管理 IP 之聯集：WAF 牽引命中立即回傳 `HTTP 409 PROTECTED_ADDRESS`；BGP speaker 強制硬鎖 `/32` 並阻斷受保護位址；多廠牌 PBR 腳本前置最高優先級 `return/permit` 旁路；Agent 底層拒絕綁定或宣告任何受保護位址。 |
+| **零未授權網段掃描與靜態載荷**<br>`Zero Scan & Static Artifacts` | 空閒 IP 候選推導與[業務位址涵蓋範圍核查](docs/reviews/2026-12-12-coverage.md)完全基於離線清冊集合差集；二階段載荷與外連 URL 全程純靜態解析提取，絕不在 Agent 或 Server 執行樣本或外連 URL。 |
 | **雙門禁零偽造來源歸因**<br>`Two-Gate Zero-Spoofing` | 僅當「連線對端 IP 命中 `trusted_proxies` CIDR」**且**「`X-Honeynet-Traction-Sig` HMAC-SHA256 時間窗驗簽通過」時才採信 `waf_traction` 攻擊來源，並在寫入前剝離簽章標頭；任一校驗失敗立即降級為 `direct` 直連鑑識。 |
 | **毫秒級衝突禮讓與崩潰自癒**<br>`<50ms Yield & Guard Heal` | L2 模式遵循 RFC 5227 被動監聽 ARP/NDP，偵測到真實主機位址宣告後 `<50ms` 內主動退讓並回報 `conflict_yielded`；`honeynet-agent-guard` 每次啟動前依 `RT_TABLE_LOCAL (255) + proto 190` 精確清掃異常斷電遺留的蜜洞路由，絕不觸碰核心系統路由。 |
 | **離線優先與預設靜默 AI**<br>`Offline-First Optional AI` | 無任何雲端服務或模型即可完整運作；`ai.enabled: false`、`send_raw_packet: false` 與全部互動開關出廠預設關閉。[模擬終端機](docs/reviews/2026-12-12-simulated-terminal.md)與[本機專用模型](docs/reviews/2026-12-13-model.md)絕不執行真實系統指令或存取宿主機業務檔案。 |
@@ -116,9 +118,9 @@ Honeynet 將正式環境的安全邊界編碼為不可繞過的執行期不變�
 | **`honeynet-agent`**<br>（100% Pure-Go `CGO_ENABLED=0`） | 無需本機資料庫或 Docker。承載 103 項蜜罐服務、[蜜餌監控](docs/guide.md#蜜饵与被动感知)、AF_PACKET 掃描感知、WAF 雙門禁驗簽、Netlink / RFC 5227 空閒 IP 終結與斷點續傳事件佇列；Linux / macOS 搭配 `honeynet-agent-guard` 守護回滾與路由自癒。 | **Linux**：`amd64`、`arm64`、`386`、`arm` (ARMv7)、`loong64`（`systemd`）<br>**macOS (Darwin)**：`amd64`、`arm64`（`launchd`）<br>**Windows**：`amd64`、`arm64`、`386`（Windows Service）<br>**Docker**：不可變容器（[`deploy/docker/Dockerfile.agent`](deploy/docker/Dockerfile.agent)） |
 | **`honeynet-agent relay`**<br>（零金鑰 mTLS 透傳中繼） | 由同一 `honeynet-agent` 執行檔直接提供。以無狀態 L4 TCP 或 HTTP `CONNECT` 透傳 TLS 1.3 mTLS 位元組流，**不持有任何私鑰或憑證、不卸載 TLS**，安全打通隔離 DMZ / VLAN / OT 網段至 Server `:8443` 閘道。 | 與 `honeynet-agent` 相同（涵蓋全部 **10 種原生 OS/架構**及 Docker 容器） |
 
-> **預編譯發行版與原始碼建置說明（[`v0.29.0`](https://github.com/Ta0ing/Honeynet/releases/tag/v0.29.0)）**：
-> - **官方預編譯發行包（GitHub Releases [`v0.29.0`](https://github.com/Ta0ing/Honeynet/releases/tag/v0.29.0)）**：已於 GitHub Releases 正式發布全部 **4 個 Server 完整套件**（Linux `amd64`/`arm64` `.tar.gz`、Windows `amd64`/`386` `.zip`）與全部 **10 個獨立 Pure-Go Agent 套件**（Linux `386`/`amd64`/`arm`/`arm64`/`loong64`、macOS Darwin `amd64`/`arm64`、Windows `386`/`amd64`/`arm64`），隨附同名 `.sha256` 摘要檔與彙總 `SHA256SUMS`。
-> - **從原始碼建置**：亦可依下方[開發與驗證](#開發與驗證)透過 `make release-server VERSION=0.29.0 ...` 與 `make release-agents VERSION=0.29.0` 一鍵建置全套發行包；不可變容器節點可直接建置 [`deploy/docker/Dockerfile.agent`](deploy/docker/Dockerfile.agent)。
+> **預編譯發行版與原始碼建置說明（[`v0.30.0`](https://github.com/Ta0ing/Honeynet/releases/tag/v0.30.0)）**：
+> - **官方預編譯發行包（GitHub Releases [`v0.30.0`](https://github.com/Ta0ing/Honeynet/releases/tag/v0.30.0)）**：涵蓋全部 **4 個 Server 完整套件**（Linux `amd64`/`arm64` `.tar.gz`、Windows `amd64`/`386` `.zip`）與全部 **10 個獨立 Pure-Go Agent 套件**（Linux `386`/`amd64`/`arm`/`arm64`/`loong64`、macOS Darwin `amd64`/`arm64`、Windows `386`/`amd64`/`arm64`），隨附同名 `.sha256` 摘要檔與彙總 `SHA256SUMS`。
+> - **從原始碼建置**：亦可依下方[開發與驗證](#開發與驗證)透過 `make release-server VERSION=0.30.0 ...` 與 `make release-agents VERSION=0.30.0` 一鍵建置全套發行包；不可變容器節點可直接建置 [`deploy/docker/Dockerfile.agent`](deploy/docker/Dockerfile.agent)。
 
 ---
 
@@ -132,7 +134,7 @@ Honeynet 將正式環境的安全邊界編碼為不可繞過的執行期不變�
 
 - 確認主機具備 `systemd`、`sudo`、`bash`、`tar`、`sha256sum`、`curl` 與 `python3`（建議 3.11+，且 `curl` 與 Python 皆支援 TLS 1.3）。
 - 在 MySQL 8 中[建立專用的空白資料庫](docs/guide.md#准备数据库)，授予應用程式帳號建立資料表與結構遷移權限。
-- 從 [`v0.29.0` 發行頁](https://github.com/Ta0ing/Honeynet/releases/tag/v0.29.0)下載完整安裝包 `honeynet-server-0.29.0-linux-amd64.tar.gz` 及同名 `.sha256` 校驗檔至同一空目錄（亦可使用原始碼建置的同版本安裝包；勿使用 GitHub 自動產生的原始碼壓縮檔）。
+- 從 [`v0.30.0` 發行頁](https://github.com/Ta0ing/Honeynet/releases/tag/v0.30.0)下載完整安裝包 `honeynet-server-0.30.0-linux-amd64.tar.gz` 及同名 `.sha256` 校驗檔至同一空目錄（亦可使用原始碼建置的同版本安裝包；勿使用 GitHub 自動產生的原始碼壓縮檔）。
 
 以下範例略過 ClickHouse（無需 Docker），並將主控台、節點閘道及 5 個初始蜜罐全部限制在 `127.0.0.1` 迴路位址。跨主機分散式部署前請先閱讀[規劃網路](docs/guide.md#规划网络)。
 
@@ -141,7 +143,7 @@ Honeynet 將正式環境的安全邊界編碼為不可繞過的執行期不變�
 ```bash
 (
   set -eu
-  archive=honeynet-server-0.29.0-linux-amd64.tar.gz
+  archive=honeynet-server-0.30.0-linux-amd64.tar.gz
   sha256sum --check "$archive.sha256"
   tar -xzf "$archive"
   cd "${archive%.tar.gz}"
@@ -154,7 +156,7 @@ Honeynet 將正式環境的安全邊界編碼為不可繞過的執行期不變�
       --console-tls --listen 127.0.0.1:8080 --public-url https://127.0.0.1:8080 \
       --agent-listen 127.0.0.1:8443 --agent-public-url https://127.0.0.1:8443
   '
-  sudo python3 scripts/check-first-boot.py --version 0.29.0 --console-port 8080
+  sudo python3 scripts/check-first-boot.py --version 0.30.0 --console-port 8080
 )
 ```
 
@@ -182,7 +184,7 @@ honeynet-agent --config /etc/honeynet/agent.json \
 
 ### Windows 安裝
 
-在支援 TLS 1.3 的全新 Windows 主機上準備 MySQL 8，以系統管理員身分啟動 PowerShell。下載 `honeynet-server-0.29.0-windows-amd64.zip`（或原始碼建置套件）與對應的 `.zip.sha256`，先使用 `Get-FileHash -Algorithm SHA256` 驗證摘要無誤後再解壓縮。參照 [Windows 安裝手冊](docs/guide.md#windows-安装)核對安裝參數，單機試用保留迴路位址、`-ConsoleTLS` 與 `-LocalBuiltin` 參數執行 `.\scripts\install-server.ps1`。
+在支援 TLS 1.3 的全新 Windows 主機上準備 MySQL 8，以系統管理員身分啟動 PowerShell。下載 `honeynet-server-0.30.0-windows-amd64.zip`（或原始碼建置套件）與對應的 `.zip.sha256`，先使用 `Get-FileHash -Algorithm SHA256` 驗證摘要無誤後再解壓縮。參照 [Windows 安裝手冊](docs/guide.md#windows-安装)核對安裝參數，單機試用保留迴路位址、`-ConsoleTLS` 與 `-LocalBuiltin` 參數執行 `.\scripts\install-server.ps1`。
 
 ### 升級與復原
 
@@ -197,8 +199,8 @@ honeynet-agent --config /etc/honeynet/agent.json \
 ```bash
 npm --prefix web ci --ignore-scripts
 make test
-make release-server VERSION=0.29.0 TARGET_OS=linux TARGET_ARCH=amd64
-make release-agents VERSION=0.29.0
+make release-server VERSION=0.30.0 TARGET_OS=linux TARGET_ARCH=amd64
+make release-agents VERSION=0.30.0
 ```
 
 建置產物與 `.sha256` 校驗檔輸出至 `dist/`。更多全鏈路回歸、交叉編譯與封裝驗證（如 `make test-agent-cross`、`make test-release`）請參閱[開發與驗證手冊](docs/guide.md#开发与验证)與[貢獻指南](CONTRIBUTING.md)。

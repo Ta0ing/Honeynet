@@ -4,7 +4,7 @@
 
 **Honeynet** is an active deception and honeynet defense platform for Linux, macOS (Darwin), Windows, and Containers — transforming passive, flat-network decoys into domain-isolated L7/L3/L2 traffic steering, zero-scan dark-IP migration, and receipt-verified forensic attribution.
 
-[Download v0.29.0](https://github.com/Ta0ing/Honeynet/releases/tag/v0.29.0) · [Architecture](#architectural-essence) · [Visual Tour (21 Screens)](#visual-console-tour) · [Invariants](#engineering-and-security-invariants) · [Platform Matrix](#components-and-platform-matrix) · [Try It on Linux](#try-it-on-linux) · [Operator Guide](docs/guide.md) · [Changelog](CHANGELOG.md)
+[Download v0.30.0](https://github.com/Ta0ing/Honeynet/releases/tag/v0.30.0) · [Architecture](#architectural-essence) · [Visual Tour (25 Screens)](#visual-console-tour) · [Invariants](#engineering-and-security-invariants) · [Platform Matrix](#components-and-platform-matrix) · [Try It on Linux](#try-it-on-linux) · [Operator Guide](docs/guide.md) · [Changelog](CHANGELOG.md)
 
 > **Authorization & Safety Notice**: Deploy Honeynet only on networks and hosts you own or have explicit written authorization to defend, in compliance with the [PolyForm Noncommercial License 1.0.0](LICENSE). Isolate management planes from deception traffic. Captured events store raw payloads and display unredacted by default — review [access controls and event redaction](docs/guide.md#规则与敏感数据) prior to deployment.
 
@@ -16,74 +16,76 @@ Conventional static honeypots fail on two structural fronts: **passive waiting**
 
 From first principles, Honeynet decouples deception defense into **three orthogonal planes** (see the [Multi-Domain & Traffic Steering Control Contract](docs/reviews/2026-12-21-traffic-steering-and-domains.md)):
 
-1. **Topology & Multi-Platform Runtime Plane**: Elevates the `(network_domain, ip)` tuple to a first-class primitive, eliminating overlapping private-IP collisions across `flat`, `vlan`, `vrf`, `vpc`, `dmz`, and `ot` segments. A `100% Pure-Go` (`CGO_ENABLED=0`) Agent spans **10 native OS/architecture targets** plus immutable containers, supporting multi-NIC domain bindings, `HTTP/HTTPS/SOCKS5` egress proxies, and a stateless Zero-PKI L4 TCP / HTTP `CONNECT` TLS 1.3 mTLS passthrough relay (`honeynet-agent relay`).
-2. **Unified Traffic Steering Plane**: Combines **L7 Source-Oriented Traction** (integrating OpenResty, Nginx, Envoy, and SafeLine WAFs to transparently steer hostile sources into honeypots, backed by a two-gate `trusted_proxies` CIDR + `X-Honeynet-Traction-Sig` HMAC-SHA256 timestamp check for zero-spoofing attribution, pre-storage signature stripping, and a one-click Kill-Switch) with **L3/L2 Destination-Oriented Migration** (identifying unused dark IPs via pure offline set-difference with **zero active scanning**, generating paired apply/rollback scripts with SHA-256 digest receipts for Huawei VRP, H3C Comware, Cisco IOS-XE, VyOS / FRR, and Linux `iproute2` PBR, and terminating traffic on Agents via Pure-Go Netlink `RT_TABLE_LOCAL` (`proto 190`) + `IP_FREEBIND` or RFC 5227 `<50ms` passive L2 conflict yielding).
-3. **Forensics & Receipt-Driven Operations Plane**: Every honeypot instance, steering lease, detection rule, and alert delivery tracks a monotonically increasing `revision` reconciled against observed execution receipts. Honeynet **runs completely offline without any LLM by default**, while supporting opt-in local Web probe rate-limiting, [dynamic business interactions](docs/reviews/2026-12-12-ai-interaction.md), [bilingual chat](docs/reviews/2026-12-12-chat.md), and read-only [simulated SSH/Telnet terminals](docs/reviews/2026-12-12-simulated-terminal.md) — preserving end-to-end provenance across `Direct Hit`, `WAF Traction`, and `Dark-IP Migration`.
+1. **Topology & Multi-Platform Runtime Plane**: Elevates the `(network_domain, ip)` tuple to a first-class primitive, eliminating overlapping private-IP collisions across `flat`, `vlan`, `vrf`, `vpc`, `dmz`, and `ot` segments. A `100% Pure-Go` (`CGO_ENABLED=0`) Agent spans **10 native OS/architecture targets** plus immutable containers, featuring native lock-free decoy watchers (`inotify`, `kqueue`, `ReadDirectoryChanges`), host persona de-fingerprinting (`tls_profile`, `ssh_banner`, bounded CoW `stateful_sandbox`), multi-NIC domain bindings, `HTTP/HTTPS/SOCKS5` egress proxies, and a Zero-PKI L4 TCP / HTTP `CONNECT` TLS 1.3 mTLS passthrough relay (`honeynet-agent relay`).
+2. **Unified Traffic Steering & BGP Plane**: Combines **L7 Source-Oriented Traction** (integrating OpenResty, Nginx, Envoy, and SafeLine WAFs with a two-gate `trusted_proxies` CIDR + `X-Honeynet-Traction-Sig` HMAC-SHA256 timestamp check and one-click Kill-Switch) with **L3/L2 Destination-Oriented Migration & BGP `/32` Sinkholing** (identifying unused dark IPs via zero-scan offline set difference, announcing `/32` routes via a 100% Pure-Go RFC 4271 BGP-4 speaker with `COMMUNITIES` and instant `withdraw-all`, rendering paired apply/rollback scripts with SHA-256 receipts for Huawei VRP, H3C Comware, Cisco IOS-XE, VyOS, and Linux PBR, and terminating traffic on Agents via Netlink `RT_TABLE_LOCAL`, `IP_FREEBIND`, optional `darkip.catchall` port responder, and RFC 5227 `<50ms` L2 conflict yielding).
+3. **Forensics & Receipt-Driven Operations Plane**: A modularized control plane guarded by an automated zero-drift API route contract gate (`TestFrontendAPIRoutesMatchRegisteredServerContract`), tracking monotonically increasing `revision` receipts alongside a **Canary Breadcrumb Patient-Zero Causal Graph** and static **Second-Stage Artifact Vault**. Honeynet **runs completely offline without any LLM by default**, while supporting opt-in local Web probe rate-limiting, [dynamic business interactions](docs/reviews/2026-12-12-ai-interaction.md), [bilingual chat](docs/reviews/2026-12-12-chat.md), and read-only [simulated SSH/Telnet terminals](docs/reviews/2026-12-12-simulated-terminal.md) across `Direct Hit`, `WAF Traction`, `Dark-IP Migration`, and `Canary Pivot` trails.
 
 ```mermaid
 flowchart LR
-  subgraph Steering["1. Unified Traffic Steering Plane"]
+  subgraph Steering["1. Unified Traffic Steering & BGP Plane"]
     Direct["Direct Reconnaissance & Lateral Probes"]
     WAF["L7 WAF Source Traction (OpenResty / Nginx / Envoy / SafeLine)"]
-    Router["L3/L2 Dark-IP Migration (VRP / Comware / IOS-XE / VyOS / Linux PBR)"]
+    Router["L3/L2 Dark-IP Migration · Pure-Go BGP-4 /32 Sinkhole"]
   end
 
   subgraph Runtime["2. Topology & Multi-Platform Runtime Plane"]
-    Verify["Two-Gate HMAC Check · Netlink RT_TABLE_LOCAL · RFC 5227 L2 Yield"]
-    Pots["103 Honeypot Services · Decoys · AF_PACKET Scan Sense · Simulated I/O"]
+    Verify["HMAC Two-Gate · Netlink RT_TABLE_LOCAL · Catch-All · RFC 5227 Yield"]
+    Pots["103 Honeypots · Host Personas · CoW Sandbox · Cross-OS Decoy Watchers"]
     Transport["Direct / HTTP(S) & SOCKS5 Proxy / Zero-PKI TLS 1.3 mTLS Relay"]
   end
 
-  subgraph Control["3. Forensics & Receipt-Driven Operations Plane"]
+  subgraph Control["3. Forensics & Causal Operations Plane"]
     Gateway["mTLS 1.3 Node Gateway (:8443 SPIFFE Identity)"]
-    Engine["Control Loop (:8080 Revision Receipts · Rule Review · Pi · Kill-Switch)"]
+    Engine["Modular Control Loop (:8080 Revision Receipts · Canary Causal Graph · Artifact Vault)"]
     Storage["Dual Storage (MySQL 8 Control State + Optional ClickHouse Analytics)"]
   end
 
   Direct --> Pots
   WAF -->|"Trusted CIDR + HMAC-SHA256"| Verify
-  Router -->|"Protected-IP Bypass + Digest Receipt"| Verify
+  Router -->|"Protected-IP Bypass + /32 NLRI + Digest Receipt"| Verify
   Verify --> Pots
   Pots --> Transport
-  Transport <-->|"mTLS 1.3 (Resilient Event Queue / Config & Lease Sync)"| Gateway
+  Transport <-->|"mTLS 1.3 (Resilient Queue / Config & Breadcrumb Sync)"| Gateway
   Gateway <--> Engine
   Engine <--> Storage
   Engine -.->|"ETag Pull Feed / Webhook / Kill-Switch"| WAF
-  Engine -.->|"Offline Set-Diff Candidates / PBR Apply & Rollback"| Router
+  Engine -.->|"Offline Set-Diff / BGP UPDATE / PBR Scripts"| Router
 ```
 
 ---
 
 ## Visual Console Tour
 
-All 21 `16:10 @2x` screenshots below are captured from an isolated lab environment (using only RFC 5737 / RFC 3849 documentation addresses and synthetic assets), walking through traffic steering, multi-platform node fleet governance, forensic attribution, and shift handover. *(Note: The web console UI, bundled operator guide, and in-package README are localized in Simplified Chinese.)*
+All 25 `16:10 @2x` screenshots below are captured from an isolated lab environment (using only RFC 5737 / RFC 3849 documentation addresses and synthetic assets), walking through traffic steering, BGP sinkholing, host persona coherence, canary causal attribution, forensic evidence, and shift handover. *(Note: The web console UI, bundled operator guide, and in-package README are localized in Simplified Chinese.)*
 
 ![Honeynet Console Overview](docs/screenshots/overview.png)
 <sub>**Global Operations Overview (`overview`)** — Unifies pending high-severity alerts, 24-hour attack velocity, domain-scoped steering posture, node delivery health, and authorized coverage checks on a single screen.</sub>
 
-### Chapter 1: Active Traffic Steering & Multi-Network Domain Orchestration
+### Chapter 1: Active Traffic Steering, BGP Sinkhole & Multi-Network Domains
 
-| Traffic Steering & Domain Control Plane | Integration Snippets, PBR Scripts & Coverage Checks |
+| Traffic Steering, BGP & Domain Control Plane | Snippets, PBR Scripts, Coverage & Node Health |
 | --- | --- |
 | ![WAF Traffic Steering](docs/screenshots/steering-waf.png)<br><sub>**WAF Source Traction Workbench** — Manage domain-scoped OpenResty, Nginx, Envoy, and SafeLine connectors, steering policies, active leases, and instant Kill-Switch bypass.</sub> | ![WAF Integration Snippets](docs/screenshots/steering-waf-snippets.png)<br><sub>**WAF Integration Snippets & HMAC Templates** — Generate ready-to-deploy gateway snippets featuring HMAC-SHA256 `v1` timestamp signing, `ETag` conditional feeds, and fail-open bypass.</sub> |
-| ![Dark-IP Migration Workbench](docs/screenshots/steering-darkip.png)<br><sub>**Dark-IP Destination Migration** — Preview unused dark-IP candidates via zero-scan offline set difference and monitor Agent Netlink / L2 sync status and conflict-yield receipts.</sub> | ![Multi-Vendor PBR Commands](docs/screenshots/steering-pbr-commands.png)<br><sub>**Multi-Vendor Routing / PBR Scripts & Digest Receipts** — Render paired apply/rollback commands for Huawei VRP, H3C Comware, Cisco IOS-XE, VyOS, and Linux PBR with SHA-256 receipt verification.</sub> |
-| ![Network Domains & Protected Addresses](docs/screenshots/network-domains.png)<br><sub>**Multi-Network Domains & Protected Ledgers** — Isolate `flat`, `vlan`, `vrf`, `vpc`, `dmz`, and `ot` CIDRs, protected production IPs, known active asset imports, and domain proxy/relay metadata.</sub> | ![Authorized Coverage Scopes](docs/screenshots/coverage-scopes.png)<br><sub>**Domain-Scoped Coverage Verification** — Reconcile authorized address inventories against explicit listener bindings and live heartbeats per `(network_domain, ip)` without overlapping-subnet ambiguity.</sub> |
+| ![Dark-IP Migration Workbench](docs/screenshots/steering-darkip.png)<br><sub>**Dark-IP Migration & Catch-All Probes** — Preview unused dark-IP candidates via zero-scan offline set difference with optional `catch_all_ports` handshake capture and Netlink / L2 receipts.</sub> | ![Multi-Vendor PBR Commands](docs/screenshots/steering-pbr-commands.png)<br><sub>**Multi-Vendor Routing / PBR Scripts & Digest Receipts** — Render paired apply/rollback commands for Huawei VRP, H3C Comware, Cisco IOS-XE, VyOS, and Linux PBR with SHA-256 receipt verification.</sub> |
+| ![BGP /32 Sinkhole Peers](docs/screenshots/steering-bgp.png)<br><sub>**Pure-Go RFC 4271 BGP-4 `/32` Sinkhole Peers** — Monitor `Established` peer sessions, ASN & Communities (`65000:666`), advertised `/32` prefix counts, and instant `withdraw-all`.</sub> | ![Network Domains & Protected Addresses](docs/screenshots/network-domains.png)<br><sub>**Multi-Network Domains & Protected Ledgers** — Isolate `flat`, `vlan`, `vrf`, `vpc`, `dmz`, and `ot` CIDRs, protected production IPs, known active asset imports, and domain proxy/relay metadata.</sub> |
+| ![Authorized Coverage Scopes](docs/screenshots/coverage-scopes.png)<br><sub>**Domain-Scoped Coverage Verification** — Reconcile authorized address inventories against explicit listener bindings and live heartbeats per `(network_domain, ip)` without overlapping-subnet ambiguity.</sub> | ![Agent Health & Queue Watermarks](docs/screenshots/agent-health.png)<br><sub>**Node Health & Adaptive Delivery** — Inspect per-node NIC inventories, config/rule revision receipts, pending queue depth, ACK latency, and high-watermark pressure forecasts.</sub> |
 
-### Chapter 2: Multi-Platform Node Topology, Honeypots & Decoy Governance
+### Chapter 2: Host Personas, Honeypot Catalog & Canary Causal Graph
 
-| Node Health, Service Matrix & Decoy Lifecycle | Cross-Platform Onboarding, Instances & Templates |
+| Node Onboarding, Instances & Decoy Lifecycle | Service Matrix, Personas, Causal Graph & Scan Sense |
 | --- | --- |
-| ![Agent Health & Queue Watermarks](docs/screenshots/agent-health.png)<br><sub>**Node Health & Adaptive Delivery** — Inspect per-node NIC inventories, config/rule revision receipts, pending queue depth, ACK latency, and high-watermark pressure forecasts.</sub> | ![Cross-Platform Node Onboarding](docs/screenshots/node-onboarding.png)<br><sub>**One-Click Multi-Platform Onboarding** — Issue one-time mTLS enrollment commands for Linux, macOS (`launchd`), Windows Service, and Docker containers with automatic domain proxy/relay injection.</sub> |
-| ![Honeypot Service Matrix](docs/screenshots/pots-matrix.png)<br><sub>**103-Service Honeypot Catalog** — Span Web portals, SSH/Telnet, relational & NoSQL databases, message brokers, mail/directory protocols, and ICS/OT protocols (Modbus, S7comm, BACnet).</sub> | ![Honeypot Instance Configuration](docs/screenshots/instances.png)<br><sub>**Instance Bindings & Interaction Controls** — Bind listeners to explicit NIC addresses and ports, compare desired state against node receipts, and toggle local probe defense or simulated sessions.</sub> |
-| ![Decoy Management](docs/screenshots/decoys.png)<br><sub>**File, Credential & Network Decoys** — Track synthetic decoy ownership manifests and integrity digests; deactivation removes only unmodified self-created files to protect host integrity.</sub> | ![Custom Read-Only Web Templates](docs/screenshots/templates.png)<br><sub>**Synthetic Web Assets & YAML Templates** — Ship 67 link-free synthetic read-only Web profiles and author strictly validated custom YAML routes for tailored deception portals.</sub> |
+| ![Cross-Platform Node Onboarding](docs/screenshots/node-onboarding.png)<br><sub>**One-Click Multi-Platform Onboarding** — Issue one-time mTLS enrollment commands for Linux, macOS (`launchd`), Windows Service, and Docker containers with automatic domain proxy/relay injection.</sub> | ![Honeypot Service Matrix](docs/screenshots/pots-matrix.png)<br><sub>**103-Service Honeypot Catalog** — Span Web portals, SSH/Telnet, relational & NoSQL databases, message brokers, mail/directory protocols, and ICS/OT protocols (Modbus, S7comm, BACnet).</sub> |
+| ![Honeypot Instance Configuration](docs/screenshots/instances.png)<br><sub>**Instance Bindings & Anti-Fingerprinting** — Bind listeners to explicit NIC addresses, TLS profiles, SSH banners, and bounded CoW stateful sandboxes, reconciled against node receipts.</sub> | ![Host Persona Profiles & Coherence](docs/screenshots/host-personas.png)<br><sub>**5 Host Personas & Cross-OS Coherence Check** — Provision Windows Domain, Linux App, K8s Worker, Edge Gateway, or Industrial PLC personas and detect cross-OS fingerprint contradictions.</sub> |
+| ![Decoy Management](docs/screenshots/decoys.png)<br><sub>**Cross-OS File & Credential Decoys** — Monitor `env`, `ssh_config`, `kubeconfig`, `git_credentials`, `db_profile`, and `rdp_profile` decoys natively across Linux, macOS, and Windows without file locking.</sub> | ![Canary Patient-Zero Causal Graph](docs/screenshots/canary-causal-graph.png)<br><sub>**Canary Patient-Zero Causal Graph** — Trace unique high-entropy breadcrumbs from `Source Node -> Decoy Path -> Attacker Pivot IP -> Target Honeypot` with instant revocation.</sub> |
+| ![Custom Read-Only Web Templates](docs/screenshots/templates.png)<br><sub>**Synthetic Web Assets & YAML Templates** — Ship 67 link-free synthetic read-only Web profiles and author strictly validated custom YAML routes for tailored deception portals.</sub> | ![Passive Scan Awareness](docs/screenshots/scan-awareness.png)<br><sub>**Passive AF_PACKET Scan Awareness** — Detect TCP SYN and UDP sweep bursts directly from interface traffic with zero extra open ports and zero host firewall modifications.</sub> |
 
-### Chapter 3: Alert Triage, Forensic Attribution & Session Replay
+### Chapter 3: Alert Triage, Artifact Vault & Session Replay
 
-| Alert Incidents, Raw Evidence & Source Profiles | Provenance Event Stream, Interaction Trail & Scan Sense |
+| Alert Incidents, Raw Evidence & Timeline | Provenance Events, Artifact Vault & Source Profiles |
 | --- | --- |
-| ![Alerts & Incident Archives](docs/screenshots/alerts-incidents.png)<br><sub>**Alert Triage & Incident Archiving** — Prioritize unacknowledged high-risk alerts, group correlated multi-service hits into structured incident cases, and audit SOAR delivery tasks.</sub> | ![Provenance-Filtered Attack Events](docs/screenshots/attack-events.png)<br><sub>**Provenance-Aware Attack Event Stream** — Filter telemetry across network domains and ingress provenance (`Direct Hit`, `WAF Traction`, `Dark-IP Migration`), protocols, and detection rules.</sub> |
-| ![Raw Payload & Attribution Evidence](docs/screenshots/event-evidence.png)<br><sub>**Forensic Payload & Verification Evidence** — Audit raw request bytes, cryptographic WAF traction proofs, original target Host/URI, offline threat-intel tags, and audited sensitive-reveal logs.</sub> | ![Session Interaction Timeline](docs/screenshots/interaction-timeline.png)<br><sub>**64-Step Session Interaction Timeline** — Replay Web status pages, bilingual chat, and read-only SSH/Telnet terminal turns with classified intent, response source, and fallback reasons.</sub> |
-| ![Attack Source Intelligence](docs/screenshots/attack-sources.png)<br><sub>**Attack Source Profiles & Cross-Service Footprint** — Aggregate per-source activity over 24h / 7d windows across network domains, targeted services, WAF traction hits, and dark-IP touches.</sub> | ![Passive Scan Awareness](docs/screenshots/scan-awareness.png)<br><sub>**Passive AF_PACKET Scan Awareness** — Detect TCP SYN and UDP sweep bursts directly from interface traffic with zero extra open ports and zero host firewall modifications.</sub> |
+| ![Alerts & Incident Archives](docs/screenshots/alerts-incidents.png)<br><sub>**Alert Triage & Incident Archiving** — Prioritize unacknowledged high-risk alerts and canary pivot escalations, group correlated hits into incident cases, and audit SOAR deliveries.</sub> | ![Provenance-Filtered Attack Events](docs/screenshots/attack-events.png)<br><sub>**Provenance-Aware Attack Event Stream** — Filter telemetry across network domains, ingress provenance (`Direct Hit`, `WAF Traction`, `Dark-IP Migration`), canary hits, and captured artifacts.</sub> |
+| ![Raw Payload & Attribution Evidence](docs/screenshots/event-evidence.png)<br><sub>**Forensic Payload & Verification Evidence** — Audit raw request bytes, cryptographic WAF traction proofs, original target Host/URI, offline threat-intel tags, and audited sensitive-reveal logs.</sub> | ![Canary Attribution & Artifact Vault](docs/screenshots/artifact-vault.png)<br><sub>**Canary Attribution & Artifact Vault** — Inspect Patient-Zero breadcrumb lineage alongside deduplicated SHA-256 second-stage stagers, extracted URLs, and safe static command previews.</sub> |
+| ![Session Interaction Timeline](docs/screenshots/interaction-timeline.png)<br><sub>**64-Step Session Interaction Timeline** — Replay Web status pages, bilingual chat, and read-only SSH/Telnet terminal turns with classified intent, response source, and fallback reasons.</sub> | ![Attack Source Intelligence](docs/screenshots/attack-sources.png)<br><sub>**Attack Source Profiles & Cross-Service Footprint** — Aggregate per-source activity over 24h / 7d windows across network domains, targeted services, WAF traction hits, and dark-IP touches.</sub> |
 
 ### Chapter 4: Shift Handover Briefing & Live Posture Monitor
 
@@ -99,8 +101,8 @@ Honeynet enforces strict runtime invariants so deception infrastructure never en
 
 | Invariant | Engineering Enforcement & Fail-Closed Mechanism |
 | --- | --- |
-| **Protected-IP Union Fail-Closed Guard** | Automatically unions domain `protected_addrs`, gateways, and node management IPs: WAF traction leases targeting them fail immediately with `HTTP 409 PROTECTED_ADDRESS`; rendered PBR scripts prepend highest-priority `return/permit` bypass rules; Agents refuse to bind or claim any protected IP. |
-| **Zero Unauthorized Subnet Scanning** | Both dark-IP candidate previews and [authorized coverage checks](docs/reviews/2026-12-12-coverage.md) compute pure offline ledger set differences (`CIDR \ (Protected IPs ∪ Known Active Assets ∪ Active Bindings)`), never emitting ICMP, ARP, or port probes onto your network. |
+| **Protected-IP Union Fail-Closed Guard** | Automatically unions domain `protected_addrs`, gateways, BGP peers, and node management IPs: WAF traction leases fail with `HTTP 409 PROTECTED_ADDRESS`; BGP speakers enforce `/32`-only NLRI and block protected IPs; PBR scripts prepend highest-priority `return/permit` bypasses; Agents refuse to bind or claim protected IPs. |
+| **Zero Subnet Scanning & Static Artifacts** | Dark-IP candidate previews and [authorized coverage checks](docs/reviews/2026-12-12-coverage.md) compute pure offline ledger set differences; second-stage payloads and extracted URLs are parsed statically without ever executing commands or fetching external URLs. |
 | **Two-Gate Zero-Spoofing Attribution** | An Agent records `waf_traction` provenance only when the TCP peer matches `trusted_proxies` CIDRs **and** `X-Honeynet-Traction-Sig` passes HMAC-SHA256 `v1` timestamp verification, stripping signature headers before storage; any failure falls back to `direct` peer attribution. |
 | **Instant `<50ms` L2 Yield & Crash Self-Healing** | L2 dark-IP claims passively monitor ARP/NDP per RFC 5227 and yield within `<50ms` (`conflict_yielded`) if a real host claims the IP. Before every launch, `honeynet-agent-guard` sweeps orphaned `RT_TABLE_LOCAL (255) + proto 190` sinkhole routes left by `SIGKILL` or power loss without touching kernel routes. |
 | **Offline-First & Default-Off AI** | Runs end-to-end with zero external cloud or LLM dependencies. `ai.enabled: false`, `send_raw_packet: false`, probe rate-limiting, and interactive features default to off. [Simulated terminals](docs/reviews/2026-12-12-simulated-terminal.md) and [dedicated local models](docs/reviews/2026-12-13-model.md) never spawn system shells or read host business files. |
@@ -116,9 +118,9 @@ Honeynet enforces strict runtime invariants so deception infrastructure never en
 | **`honeynet-agent`**<br>(100% Pure-Go `CGO_ENABLED=0`) | Requires no local database or Docker. Runs 103 honeypot services, [decoy watchers](docs/guide.md#蜜饵与被动感知), AF_PACKET scan sensing, WAF two-gate HMAC verification, Netlink / RFC 5227 dark-IP termination, and resilient store-and-forward event queues. Paired with `honeynet-agent-guard` on Linux and macOS for A/B rollback and route cleanup. | **Linux**: `amd64`, `arm64`, `386`, `arm` (ARMv7), `loong64` (`systemd`)<br>**macOS (Darwin)**: `amd64`, `arm64` (`launchd`)<br>**Windows**: `amd64`, `arm64`, `386` (Windows Service)<br>**Docker**: Immutable container ([`deploy/docker/Dockerfile.agent`](deploy/docker/Dockerfile.agent)) |
 | **`honeynet-agent relay`**<br>(Zero-PKI mTLS Relay) | Built directly into the `honeynet-agent` binary. Forwards opaque TLS 1.3 mTLS streams over stateless L4 TCP or HTTP `CONNECT` **without holding any keys/certificates or terminating TLS**, bridging isolated DMZ / VLAN / OT segments to the Server `:8443` gateway. | Identical to `honeynet-agent` (all **10 native OS/architecture targets** plus Docker containers) |
 
-> **Prebuilt Binary Releases & Source Builds ([`v0.29.0`](https://github.com/Ta0ing/Honeynet/releases/tag/v0.29.0))**:
-> - **Official GitHub Release ([`v0.29.0`](https://github.com/Ta0ing/Honeynet/releases/tag/v0.29.0))**: Published on GitHub Releases with prebuilt packages for all **4 Server targets** (Linux `amd64`/`arm64` `.tar.gz`, Windows `amd64`/`386` `.zip`) and all **10 standalone Pure-Go Agent targets** (Linux `386`/`amd64`/`arm`/`arm64`/`loong64`, macOS Darwin `amd64`/`arm64`, Windows `386`/`amd64`/`arm64`), accompanied by per-archive `.sha256` digests and `SHA256SUMS`.
-> - **Reproducible Source Builds**: You can also build the full archive matrix from source via `make release-server VERSION=0.29.0 ...` and `make release-agents VERSION=0.29.0` (see [Development and Verification](#development-and-verification)), or build immutable container nodes from [`deploy/docker/Dockerfile.agent`](deploy/docker/Dockerfile.agent).
+> **Prebuilt Binary Releases & Source Builds ([`v0.30.0`](https://github.com/Ta0ing/Honeynet/releases/tag/v0.30.0))**:
+> - **Official GitHub Release ([`v0.30.0`](https://github.com/Ta0ing/Honeynet/releases/tag/v0.30.0))**: Prebuilt packages for all **4 Server targets** (Linux `amd64`/`arm64` `.tar.gz`, Windows `amd64`/`386` `.zip`) and all **10 standalone Pure-Go Agent targets** (Linux `386`/`amd64`/`arm`/`arm64`/`loong64`, macOS Darwin `amd64`/`arm64`, Windows `386`/`amd64`/`arm64`), accompanied by per-archive `.sha256` digests and `SHA256SUMS`.
+> - **Reproducible Source Builds**: You can also build the full archive matrix from source via `make release-server VERSION=0.30.0 ...` and `make release-agents VERSION=0.30.0` (see [Development and Verification](#development-and-verification)), or build immutable container nodes from [`deploy/docker/Dockerfile.agent`](deploy/docker/Dockerfile.agent).
 
 ---
 
@@ -132,7 +134,7 @@ To evaluate event delivery, queue backpressure, and crash recovery without insta
 
 - Ensure `systemd`, `sudo`, `bash`, `tar`, `sha256sum`, `curl`, and `python3` (3.11+ recommended) are installed with TLS 1.3 support.
 - [Create a dedicated empty MySQL 8 database](docs/guide.md#准备数据库) and grant schema creation and migration privileges to the application account.
-- Download `honeynet-server-0.29.0-linux-amd64.tar.gz` and its matching `.sha256` file from the [v0.29.0 release page](https://github.com/Ta0ing/Honeynet/releases/tag/v0.29.0) into an empty directory (or use a source-built archive; do not use GitHub's auto-generated source tarballs).
+- Download `honeynet-server-0.30.0-linux-amd64.tar.gz` and its matching `.sha256` file from the [v0.30.0 release page](https://github.com/Ta0ing/Honeynet/releases/tag/v0.30.0) into an empty directory (or use a source-built archive; do not use GitHub's auto-generated source tarballs).
 
 This walkthrough skips ClickHouse (no Docker required) and binds the console, node gateway, and five initial honeypots strictly to `127.0.0.1` loopback. Review [network planning](docs/guide.md#规划网络) before exposing multi-node endpoints.
 
@@ -141,7 +143,7 @@ This walkthrough skips ClickHouse (no Docker required) and binds the console, no
 ```bash
 (
   set -eu
-  archive=honeynet-server-0.29.0-linux-amd64.tar.gz
+  archive=honeynet-server-0.30.0-linux-amd64.tar.gz
   sha256sum --check "$archive.sha256"
   tar -xzf "$archive"
   cd "${archive%.tar.gz}"
@@ -154,7 +156,7 @@ This walkthrough skips ClickHouse (no Docker required) and binds the console, no
       --console-tls --listen 127.0.0.1:8080 --public-url https://127.0.0.1:8080 \
       --agent-listen 127.0.0.1:8443 --agent-public-url https://127.0.0.1:8443
   '
-  sudo python3 scripts/check-first-boot.py --version 0.29.0 --console-port 8080
+  sudo python3 scripts/check-first-boot.py --version 0.30.0 --console-port 8080
 )
 ```
 
@@ -182,7 +184,7 @@ honeynet-agent --config /etc/honeynet/agent.json \
 
 ### Windows Setup
 
-Prepare MySQL 8 on a fresh Windows host with TLS 1.3 support and open PowerShell as Administrator. Download `honeynet-server-0.29.0-windows-amd64.zip` (or a source-built archive) alongside its `.zip.sha256` file, verify the digest via `Get-FileHash -Algorithm SHA256` before extracting, and follow the [Windows installation guide](docs/guide.md#windows-安装). For a local trial, run `.\scripts\install-server.ps1` with loopback addresses, `-ConsoleTLS`, and `-LocalBuiltin`.
+Prepare MySQL 8 on a fresh Windows host with TLS 1.3 support and open PowerShell as Administrator. Download `honeynet-server-0.30.0-windows-amd64.zip` (or a source-built archive) alongside its `.zip.sha256` file, verify the digest via `Get-FileHash -Algorithm SHA256` before extracting, and follow the [Windows installation guide](docs/guide.md#windows-安装). For a local trial, run `.\scripts\install-server.ps1` with loopback addresses, `-ConsoleTLS`, and `-LocalBuiltin`.
 
 ### Upgrades and Recovery
 
@@ -197,8 +199,8 @@ Run from the repository root with Go `1.26.12`, Node.js `22.19.0+`, npm, Python 
 ```bash
 npm --prefix web ci --ignore-scripts
 make test
-make release-server VERSION=0.29.0 TARGET_OS=linux TARGET_ARCH=amd64
-make release-agents VERSION=0.29.0
+make release-server VERSION=0.30.0 TARGET_OS=linux TARGET_ARCH=amd64
+make release-agents VERSION=0.30.0
 ```
 
 Release archives and `.sha256` files are emitted to `dist/`. See [Development and verification](docs/guide.md#开发与验证) (including `make test-agent-cross` and `make test-release`) and [Contributing](CONTRIBUTING.md) for full validation workflows.

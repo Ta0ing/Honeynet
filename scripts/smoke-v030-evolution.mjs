@@ -207,7 +207,12 @@ try {
       network_domain_id: DMZ_DOMAIN_ID,
       network_domain_name: 'DMZ 业务区',
       tags: ['canary-pivot', 'credential'],
-      payload: { protocol: 'mysql', username: 'app_ro_2026', command: 'SET GLOBAL cron_drop' },
+      payload: {
+        protocol: 'mysql',
+        username: 'app_ro_2026',
+        command: 'SET GLOBAL cron_drop',
+        auth_attempt: { protocol: 'mysql', username: 'app_ro_2026' },
+      },
       canary_attribution: {
         breadcrumb_id: 'bc-1',
         token_kind: 'db_password',
@@ -282,7 +287,7 @@ try {
     {
       id: 'industrial-plc-gateway',
       name: '工控 PLC 采集网关',
-      os_family: 'ics',
+      os_family: 'industrial',
       description: 'Modbus TCP / S7 工业采集网关拟真节点',
       tls_profile: 'appliance-legacy',
       recommended_pots: [{ service_code: 'modbus', name: 'modbus-plc', port: 502, config: {} }],
@@ -468,22 +473,36 @@ try {
           contradictory_nodes: coherenceStatus === 'coherent' ? 0 : 1,
           average_score: coherenceStatus === 'coherent' ? 100 : 52,
         },
-        items: coherenceStatus === 'coherent' ? [] : [{
-          node_id: 'node-mixed-edge-01',
-          node_name: 'mixed-edge-01',
-          node_os: 'linux',
-          network_domain_id: DMZ_DOMAIN_ID,
-          detected_persona: 'mixed',
-          status: 'contradictory',
-          score: 52,
-          findings: [{
-            code: 'OS_PERSONA_CONTRADICTION',
-            severity: 'high',
-            message: '同一节点同时运行 iis-windows HTTPS 蜜罐与 Ubuntu OpenSSH Banner，易被绘测引擎识破为蜜罐',
-            pot_ids: ['pot-https-edge'],
-            remediation: '对该节点统一应用 windows-domain-server 或 linux-app-node 主机人格',
-          }],
-        }],
+        items: coherenceStatus === 'coherent' ? [] : [
+          {
+            node_id: 'node-mixed-edge-01',
+            bind_ip: '192.0.2.15',
+            node_name: 'mixed-edge-01',
+            node_os: 'linux',
+            network_domain_id: DMZ_DOMAIN_ID,
+            detected_persona: 'mixed',
+            status: 'contradictory',
+            score: 52,
+            findings: [{
+              code: 'OS_PERSONA_CONTRADICTION',
+              severity: 'high',
+              message: '同一节点同时运行 iis-windows HTTPS 蜜罐与 Ubuntu OpenSSH Banner，易被绘测引擎识破为蜜罐',
+              pot_ids: ['pot-https-edge'],
+              remediation: '对该节点统一应用 windows-domain-server 或 linux-app-node 主机人格',
+            }],
+          },
+          {
+            node_id: 'node-mixed-edge-01',
+            bind_ip: '',
+            node_name: 'mixed-edge-01',
+            node_os: 'linux',
+            network_domain_id: DMZ_DOMAIN_ID,
+            detected_persona: 'linux-app-node',
+            status: 'warning',
+            score: 85,
+            findings: [],
+          },
+        ],
         observed_at: '2026-12-21T20:10:00Z',
       });
     }
@@ -587,6 +606,9 @@ try {
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
   page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error' && msg.text().includes('same key')) errors.push(msg.text());
+  });
 
   await page.goto(base.origin + '/login');
   await page.evaluate(() => {
@@ -630,8 +652,10 @@ try {
   await evDrawer.getByText('prod-db-env · /opt/app/.env').waitFor();
   await evDrawer.getByText('password · db_password').waitFor();
   await evDrawer.getByText('捕获载荷与二阶段样本摘要（1）').waitFor();
+  await evDrawer.getByText('执行命令', { exact: true }).waitFor();
   await evDrawer.getByText('redis-cron-stage').waitFor();
   await evDrawer.getByText('http://198.51.100.88/drop.sh').first().waitFor();
+  assert.equal(await evDrawer.locator('.normalized-fields').getByText('auth_attempt').count(), 0);
   await page.locator('.arco-drawer:visible .arco-drawer-close-icon').last().click();
 
   await page.getByText('二阶段载荷样本', { exact: true }).click();
@@ -646,12 +670,24 @@ try {
   const personaDrawer = page.locator('.persona-drawer');
   await personaDrawer.getByText('Linux 业务应用节点').first().waitFor();
   await personaDrawer.getByText('Windows 域控应用主机').first().waitFor();
+  await personaDrawer.getByText('工控/OT', { exact: true }).waitFor();
   await personaDrawer.getByText('反指纹一致性巡检 (1 冲突)', { exact: true }).click();
   await personaDrawer.getByText('OS_PERSONA_CONTRADICTION').waitFor();
-  await personaDrawer.getByRole('button', { name: '编排人格修复' }).click();
+  await personaDrawer.getByText('192.0.2.15', { exact: true }).waitFor();
+  await personaDrawer.getByText('0.0.0.0 (通配)', { exact: true }).waitFor();
+  await personaDrawer.getByRole('button', { name: '编排人格修复' }).nth(1).click();
   await personaDrawer.getByRole('button', { name: '应用画像至节点' }).click();
   await personaDrawer.getByText(/已应用人格 · 一致性评分 100/).waitFor();
+  const personaApply = writes.find((w) => w.path === '/personas/apply');
+  assert.equal(personaApply.body.bind_ip, undefined);
   await page.locator('.arco-drawer:visible .arco-drawer-close-icon').last().click();
+
+  await page.getByRole('button', { name: '创建蜜罐', exact: true }).click();
+  const potModal = page.locator('.pot-editor');
+  await potModal.locator('summary').click();
+  await potModal.getByPlaceholder(/SSH-2\.0-OpenSSH/).fill(`SSH-2.0-${'a'.repeat(250)}`);
+  await potModal.getByText(/≤253 字节/).waitFor();
+  await potModal.getByRole('button', { name: '取消' }).click();
 
   // 4. P2 Steering: BGP /32 Peers + Withdraw-All + Dark-IP Catch-All
   await page.goto(base.origin + '/steering?tab=darkip');

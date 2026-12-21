@@ -272,3 +272,21 @@ export function artifactsOf(row: any): CapturedArtifactInfo[] {
   const payload = payloadOf(row);
   return Array.isArray(payload?.artifacts) ? payload.artifacts.filter((a: any) => a && typeof a === 'object') : [];
 }
+
+const artifactKindLabels: Record<string, string> = {
+  payload: '载荷样本',
+  url: '下载 URL',
+  download_url: '下载 URL',
+  command: '执行命令',
+  file: '文件样本',
+  base64_stager: 'Base64 载荷',
+  hex_stager: 'Hex 载荷',
+  cron_persistence: '计划任务持久化',
+  authorized_keys: 'SSH 公钥持久化',
+  webshell: 'WebShell 载荷',
+};
+
+export function artifactKindLabel(kind?: string) {
+  const key = String(kind || '').trim().toLowerCase();
+  return artifactKindLabels[key] || kind || '载荷样本';
+}
