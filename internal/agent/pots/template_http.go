@@ -33,15 +33,16 @@ func (s *TemplateHTTPService) Start(ctx context.Context, target protocol.PotTarg
 		return err
 	}
 	s.traction = newTractionResolver(target.Config)
+	persona := resolveHTTPPersona(target.Config)
 	defense := newAIDefense(target.Config)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.handle(w, r, target, document, sinkForRequest(r, sink), defense)
+		s.handle(w, r, target, document, sinkForRequest(r, sink), defense, persona)
 	})
 	s.startHTTP(ctx, listener, handler, 128<<10)
 	return nil
 }
 
-func (s *TemplateHTTPService) handle(w http.ResponseWriter, request *http.Request, target protocol.PotTarget, document webtemplate.Document, sink Sink, defense *aiDefense) {
+func (s *TemplateHTTPService) handle(w http.ResponseWriter, request *http.Request, target protocol.PotTarget, document webtemplate.Document, sink Sink, defense *aiDefense, persona httpPersona) {
 	defer request.Body.Close()
 	request, raw := readEvidence(w, request, maxTemplateRequestBody+1)
 	if request == nil {
@@ -65,10 +66,19 @@ func (s *TemplateHTTPService) handle(w http.ResponseWriter, request *http.Reques
 		payload["body"] = "[binary body]"
 		payload["body_base64"] = bodyBase64
 	}
+	attachArtifacts(payload, "http", request.URL.RequestURI(), string(raw))
+	values := requestValues(request, raw)
+	authUser, authPass, authToken, authMech := extractHTTPAuth(request, values)
+	if authUser != "" || authPass != "" || authToken != "" {
+		extras := map[string]any{"path": request.URL.Path}
+		if authToken != "" {
+			extras["token"] = authToken
+		}
+		attachAuthAttempt(payload, "http", authMech, authUser, authPass, extras)
+	}
 	sink(protocol.NewEvent("web.request", endpoint(remoteAddr(request.RemoteAddr)), endpoint(localAddr(request.Context())), payload, "http", "template"))
 
 	if page != nil && len(page.Capture.Fields) > 0 {
-		values := requestValues(request, raw)
 		captured := make(map[string]string, len(page.Capture.Fields))
 		for _, field := range page.Capture.Fields {
 			if value, exists := lookupValue(values, field); exists {
@@ -84,6 +94,21 @@ func (s *TemplateHTTPService) handle(w http.ResponseWriter, request *http.Reques
 			for key, value := range captured {
 				credential[key] = value
 			}
+			u, p, tok, mech := authUser, authPass, authToken, authMech
+			if u == "" {
+				u = first(values, "username", "user", "login", "email")
+			}
+			if p == "" {
+				p = first(values, "password", "pass", "passwd", "pwd")
+			}
+			if mech == "" {
+				mech = "form"
+			}
+			extras := map[string]any{"path": request.URL.Path}
+			if tok != "" {
+				extras["token"] = tok
+			}
+			attachAuthAttempt(credential, "http", mech, u, p, extras)
 			sink(protocol.NewEvent(page.Capture.EventType, endpoint(remoteAddr(request.RemoteAddr)), endpoint(localAddr(request.Context())), credential, "credential", "template"))
 		}
 	}
@@ -91,12 +116,12 @@ func (s *TemplateHTTPService) handle(w http.ResponseWriter, request *http.Reques
 	if defense.limit(w, request, raw, sink) {
 		return
 	}
-	w.Header().Set("Server", "nginx")
+	w.Header().Set("Server", persona.ServerHeader)
 	if page == nil {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusNotFound)
 		if request.Method != http.MethodHead {
-			_, _ = io.WriteString(w, "<!doctype html><title>404 Not Found</title><h1>404 Not Found</h1>")
+			_, _ = io.WriteString(w, persona.NotFoundBody)
 		}
 		return
 	}

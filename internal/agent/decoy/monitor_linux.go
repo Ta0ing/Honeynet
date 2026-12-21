@@ -11,6 +11,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// MonitorCapability reports the truthful Linux decoy file-monitoring backend.
+func MonitorCapability() string { return "decoy.monitor.inotify" }
+
 type linuxFileMonitor struct {
 	fd   int
 	once sync.Once

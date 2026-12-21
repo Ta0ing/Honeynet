@@ -73,10 +73,14 @@ func (s *PostgreSQLService) handle(conn net.Conn, sink Sink) {
 	}
 	password := strings.TrimRight(string(passwordPayload), "\x00")
 	src, dst := endpoint(conn.RemoteAddr()), endpoint(conn.LocalAddr())
-	sink(protocol.NewEvent("postgresql.credential", src, dst, map[string]any{
+	credPayload := map[string]any{
 		"username": parameters["user"], "password": password, "database": parameters["database"],
 		"application_name": parameters["application_name"],
-	}, "credential"))
+	}
+	attachAuthAttempt(credPayload, "postgresql", "password", parameters["user"], password, map[string]any{
+		"database": parameters["database"],
+	})
+	sink(protocol.NewEvent("postgresql.credential", src, dst, credPayload, "credential"))
 	if !writePostgresReady(conn) {
 		return
 	}
@@ -88,7 +92,9 @@ func (s *PostgreSQLService) handle(conn net.Conn, sink Sink) {
 		switch messageType {
 		case 'Q':
 			query := strings.TrimSpace(strings.TrimRight(string(payload), "\x00"))
-			sink(protocol.NewEvent("postgresql.query", src, dst, map[string]any{"query": query, "database": parameters["database"]}, "session"))
+			queryPayload := map[string]any{"query": query, "database": parameters["database"]}
+			attachArtifacts(queryPayload, "postgresql", query)
+			sink(protocol.NewEvent("postgresql.query", src, dst, queryPayload, "session"))
 			if strings.HasPrefix(strings.ToLower(query), "select") {
 				_ = writePostgresTextRow(conn, "PostgreSQL 14.11 on x86_64-pc-linux-gnu")
 			} else {

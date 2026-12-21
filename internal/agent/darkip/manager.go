@@ -42,6 +42,7 @@ type Manager struct {
 	leases   map[string]*activeLease
 	exactIdx map[netip.Addr]*activeLease
 	cidrIdx  []*activeLease
+	catchAll catchAllResponder
 
 	stopCh   chan struct{}
 	stopOnce sync.Once
@@ -78,6 +79,7 @@ func NewWithBackend(
 		exactIdx:     make(map[netip.Addr]*activeLease),
 		stopCh:       make(chan struct{}),
 	}
+	m.catchAll = newCatchAllResponder(m.Lookup, onEvent)
 	if err := m.cleanupPriorManifest(); err != nil {
 		return nil, err
 	}
@@ -122,6 +124,12 @@ func (m *Manager) Revision() int64 {
 
 // Apply reconciles the full desired Dark-IP lease snapshot from cmd.darkip.apply.
 func (m *Manager) Apply(ctx context.Context, cmd protocol.DarkIPApply, refID string) protocol.DarkIPReceipt {
+	return m.ApplyWithCatchAll(ctx, cmd, refID, CatchAllConfig{})
+}
+
+// ApplyWithCatchAll reconciles the desired Dark-IP lease snapshot along with
+// optional catch-all port probe responder settings.
+func (m *Manager) ApplyWithCatchAll(ctx context.Context, cmd protocol.DarkIPApply, refID string, catchAll CatchAllConfig) protocol.DarkIPReceipt {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -316,6 +324,19 @@ func (m *Manager) Apply(ctx context.Context, cmd protocol.DarkIPApply, refID str
 	m.rebuildIndexLocked()
 	_ = m.persistManifestLocked(m.revision)
 
+	if m.catchAll != nil {
+		activePrefixes := m.activePrefixesLocked()
+		caWarns, caErr := m.catchAll.Reconcile(ctx, catchAll, activePrefixes)
+		for _, w := range caWarns {
+			if !slices.Contains(warnings, w) {
+				warnings = append(warnings, w)
+			}
+		}
+		if caErr != nil {
+			warnings = append(warnings, "dark-IP catch-all responder: "+caErr.Error())
+		}
+	}
+
 	receipt.Warnings = warnings
 	receipt.Success = allOK
 	if !allOK {
@@ -442,9 +463,20 @@ func (m *Manager) Statuses() []protocol.DarkIPObservation {
 	return out
 }
 
+// CatchAllBoundPorts reports TCP ports currently bound by the catch-all responder.
+func (m *Manager) CatchAllBoundPorts() []int {
+	if m.catchAll == nil {
+		return nil
+	}
+	return m.catchAll.BoundPorts()
+}
+
 // Shutdown withdraws every managed Dark-IP route and secondary address cleanly.
 func (m *Manager) Shutdown() {
 	m.stopOnce.Do(func() { close(m.stopCh) })
+	if m.catchAll != nil {
+		_ = m.catchAll.Shutdown()
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	manifest := m.snapshotManifestLocked(m.revision)
@@ -455,8 +487,19 @@ func (m *Manager) Shutdown() {
 		delete(m.leases, id)
 	}
 	_ = m.backend.FlushAll(manifest)
+	_ = cleanupCatchAllRules()
 	m.rebuildIndexLocked()
 	_ = m.persistManifestLocked(m.revision)
+}
+
+func (m *Manager) activePrefixesLocked() []netip.Prefix {
+	out := make([]netip.Prefix, 0, len(m.leases))
+	for _, l := range m.leases {
+		if l.status == protocol.DarkIPStatusActive && l.prefix.IsValid() {
+			out = append(out, l.prefix)
+		}
+	}
+	return out
 }
 
 func (m *Manager) reapExpired() {

@@ -126,6 +126,15 @@ func handleSMB2Frame(conn net.Conn, request []byte, src, dst protocol.Endpoint, 
 		messageType := ntlmMessageType(blob)
 		if messageType == 3 {
 			authentication := parseNTLMType3(blob)
+			user, _ := authentication["username"].(string)
+			domain, _ := authentication["domain"].(string)
+			workstation, _ := authentication["workstation"].(string)
+			ntResp, _ := authentication["nt_response"].(string)
+			attachAuthAttempt(authentication, "smb", "ntlm", user, "", map[string]any{
+				"domain":      domain,
+				"workstation": workstation,
+				"nt_response": ntResp,
+			})
 			sink(protocol.NewEvent("smb.authentication", src, dst, authentication, "credential"))
 			body := make([]byte, 8)
 			binary.LittleEndian.PutUint16(body[0:2], 9)

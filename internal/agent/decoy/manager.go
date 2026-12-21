@@ -121,7 +121,7 @@ func (m *Manager) Apply(ctx context.Context, targets []protocol.DecoyTarget) []p
 }
 
 func (m *Manager) startLocked(_ context.Context, target protocol.DecoyTarget) (*instance, error) {
-	spec, err := decoyconfig.ParseMap(target.Type, target.Config)
+	spec, content, mode, err := parseTargetSpec(target)
 	if err != nil {
 		return nil, err
 	}
@@ -135,8 +135,6 @@ func (m *Manager) startLocked(_ context.Context, target protocol.DecoyTarget) (*
 	}
 	spec.Path = filepath.Clean(spec.Path)
 	current.managedPath = spec.Path
-	content := decoyconfig.Render(target.Type, target.ID, target.Name, spec)
-	mode, _ := decoyconfig.FileMode(spec)
 	if err := m.ensureFileLocked(target.ID, spec, content, os.FileMode(mode)); err != nil {
 		return nil, err
 	}
@@ -336,11 +334,14 @@ func sameTarget(left, right protocol.DecoyTarget) bool {
 }
 
 func targetPath(target protocol.DecoyTarget) string {
-	spec, err := decoyconfig.ParseMap(target.Type, target.Config)
+	spec, _, _, err := parseTargetSpec(target)
 	if err != nil {
 		return ""
 	}
-	return spec.Path
+	if spec.Path == "" {
+		return ""
+	}
+	return filepath.Clean(spec.Path)
 }
 
 func digest(content []byte) string {

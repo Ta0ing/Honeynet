@@ -56,7 +56,9 @@ func (s *TelnetService) handle(conn net.Conn, sink Sink) {
 	}
 	src, dst := endpoint(conn.RemoteAddr()), endpoint(conn.LocalAddr())
 	if user != "" || password != "" {
-		sink(protocol.NewEvent("telnet.credential", src, dst, map[string]any{"username": user, "password": password}, "credential"))
+		credPayload := map[string]any{"username": user, "password": password}
+		attachAuthAttempt(credPayload, "telnet", "password", user, password, nil)
+		sink(protocol.NewEvent("telnet.credential", src, dst, credPayload, "credential"))
 	}
 	_, _ = io.WriteString(conn, "\r\nWelcome to Ubuntu 22.04 LTS\r\n$ ")
 	for {
@@ -69,7 +71,9 @@ func (s *TelnetService) handle(conn net.Conn, sink Sink) {
 			_, _ = io.WriteString(conn, "$ ")
 			continue
 		}
-		sink(protocol.NewEvent("telnet.command", src, dst, map[string]any{"command": command}, "session"))
+		cmdPayload := map[string]any{"command": command}
+		attachArtifacts(cmdPayload, "telnet", command)
+		sink(protocol.NewEvent("telnet.command", src, dst, cmdPayload, "session"))
 		switch command {
 		case "exit", "logout":
 			_, _ = io.WriteString(conn, "logout\r\n")

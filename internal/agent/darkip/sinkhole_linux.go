@@ -33,7 +33,7 @@ func (b *linuxBackend) Capabilities() []string {
 		out = append(out, protocol.DarkIPFreebindCapability)
 	}
 	if b.caps.netAdmin {
-		out = append(out, protocol.DarkIPL3Capability, protocol.DarkIPSecondaryCapability)
+		out = append(out, protocol.DarkIPL3Capability, protocol.DarkIPSecondaryCapability, DarkIPCatchAllCapability)
 	}
 	if b.caps.netAdmin && b.caps.netRaw {
 		out = append(out, protocol.DarkIPL2Capability)
@@ -164,6 +164,9 @@ func (b *linuxBackend) FlushAll(manifest Manifest) error {
 				firstErr = err
 			}
 		}
+	}
+	if err := cleanupCatchAllRules(); err != nil && firstErr == nil {
+		firstErr = err
 	}
 	return firstErr
 }

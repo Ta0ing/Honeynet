@@ -24,7 +24,7 @@ func (s *LDAPService) Start(ctx context.Context, target protocol.PotTarget, sink
 		return err
 	}
 	if s.secure {
-		listener, err = wrapTLSListener(listener, s.tlsProvider)
+		listener, err = wrapTLSListenerForTarget(listener, s.tlsProvider, target.Config)
 		if err != nil {
 			return err
 		}
@@ -66,9 +66,17 @@ func (s *LDAPService) handle(conn net.Conn, sink Sink) {
 				_ = writeLDAPResult(conn, messageID, 0x61, 2, "invalid bind request")
 				continue
 			}
-			sink(protocol.NewEvent("ldap.bind", src, dst, map[string]any{"dn": dn, "mechanism": mechanism}, "directory", "session"))
+			proto := "ldap"
+			if s.secure {
+				proto = "ldaps"
+			}
+			bindPayload := map[string]any{"dn": dn, "mechanism": mechanism}
+			attachAuthAttempt(bindPayload, proto, mechanism, dn, password, nil)
+			sink(protocol.NewEvent("ldap.bind", src, dst, bindPayload, "directory", "session"))
 			if mechanism == "simple" {
-				sink(protocol.NewEvent("ldap.credential", src, dst, map[string]any{"username": dn, "password": password, "mechanism": mechanism}, "credential"))
+				credPayload := map[string]any{"username": dn, "password": password, "mechanism": mechanism}
+				attachAuthAttempt(credPayload, proto, mechanism, dn, password, nil)
+				sink(protocol.NewEvent("ldap.credential", src, dst, credPayload, "credential"))
 			}
 			_ = writeLDAPResult(conn, messageID, 0x61, 0, "")
 		case 0x63:
@@ -76,7 +84,9 @@ func (s *LDAPService) handle(conn net.Conn, sink Sink) {
 			if valueTag, value, _, parseErr := readBERElement(operation); parseErr == nil && valueTag == 0x04 {
 				baseDN = string(value)
 			}
-			sink(protocol.NewEvent("ldap.search", src, dst, map[string]any{"base_dn": baseDN}, "directory", "recon"))
+			searchPayload := map[string]any{"base_dn": baseDN}
+			attachArtifacts(searchPayload, "ldap", baseDN)
+			sink(protocol.NewEvent("ldap.search", src, dst, searchPayload, "directory", "recon"))
 			_ = writeLDAPResult(conn, messageID, 0x65, 0, "")
 		case 0x42:
 			sink(protocol.NewEvent("ldap.unbind", src, dst, nil, "directory", "session"))

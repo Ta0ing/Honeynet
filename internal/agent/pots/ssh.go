@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -33,14 +34,27 @@ func (s *SSHService) Start(ctx context.Context, target protocol.PotTarget, sink 
 	if err != nil {
 		return err
 	}
-	config := &gossh.ServerConfig{ServerVersion: "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.6"}
+	serverVersion, err := validateSSHBanner(configString(target.Config, "ssh_banner", ""))
+	if err != nil {
+		return err
+	}
+	config := &gossh.ServerConfig{ServerVersion: serverVersion}
 	if target.Config["ai_terminal"] == true {
 		// The isolated report console never requests credentials.
 		config.NoClientAuth = true
 	} else {
 		config.PasswordCallback = func(meta gossh.ConnMetadata, password []byte) (*gossh.Permissions, error) {
-			sink(protocol.NewEvent("ssh.credential", endpoint(meta.RemoteAddr()), endpoint(meta.LocalAddr()), map[string]any{"username": meta.User(), "password": string(password)}, "credential"))
+			payload := map[string]any{"username": meta.User(), "password": string(password)}
+			attachAuthAttempt(payload, "ssh", "password", meta.User(), string(password), nil)
+			sink(protocol.NewEvent("ssh.credential", endpoint(meta.RemoteAddr()), endpoint(meta.LocalAddr()), payload, "credential"))
 			return nil, nil
+		}
+		config.PublicKeyCallback = func(meta gossh.ConnMetadata, key gossh.PublicKey) (*gossh.Permissions, error) {
+			fp := gossh.FingerprintSHA256(key)
+			payload := map[string]any{"username": meta.User(), "ssh_key_fp": fp, "key_type": key.Type()}
+			attachAuthAttempt(payload, "ssh", "publickey", meta.User(), "", map[string]any{"ssh_key_fp": fp, "key_type": key.Type()})
+			sink(protocol.NewEvent("ssh.credential", endpoint(meta.RemoteAddr()), endpoint(meta.LocalAddr()), payload, "credential"))
+			return nil, errors.New("public key authentication rejected")
 		}
 	}
 	config.AddHostKey(signer)
@@ -71,8 +85,17 @@ func (s *SSHService) handle(raw net.Conn, config *gossh.ServerConfig, sink Sink)
 	connCfg := *config
 	if !connCfg.NoClientAuth {
 		connCfg.PasswordCallback = func(meta gossh.ConnMetadata, password []byte) (*gossh.Permissions, error) {
-			connSink(protocol.NewEvent("ssh.credential", endpoint(meta.RemoteAddr()), endpoint(meta.LocalAddr()), map[string]any{"username": meta.User(), "password": string(password)}, "credential"))
+			payload := map[string]any{"username": meta.User(), "password": string(password)}
+			attachAuthAttempt(payload, "ssh", "password", meta.User(), string(password), nil)
+			connSink(protocol.NewEvent("ssh.credential", endpoint(meta.RemoteAddr()), endpoint(meta.LocalAddr()), payload, "credential"))
 			return nil, nil
+		}
+		connCfg.PublicKeyCallback = func(meta gossh.ConnMetadata, key gossh.PublicKey) (*gossh.Permissions, error) {
+			fp := gossh.FingerprintSHA256(key)
+			payload := map[string]any{"username": meta.User(), "ssh_key_fp": fp, "key_type": key.Type()}
+			attachAuthAttempt(payload, "ssh", "publickey", meta.User(), "", map[string]any{"ssh_key_fp": fp, "key_type": key.Type()})
+			connSink(protocol.NewEvent("ssh.credential", endpoint(meta.RemoteAddr()), endpoint(meta.LocalAddr()), payload, "credential"))
+			return nil, errors.New("public key authentication rejected")
 		}
 	}
 	serverConn, channels, requests, err := gossh.NewServerConn(raw, &connCfg)
@@ -122,7 +145,9 @@ func (s *SSHService) handleChannel(channel gossh.Channel, requests <-chan *gossh
 			var command struct{ Value string }
 			_ = gossh.Unmarshal(req.Payload, &command)
 			req.Reply(true, nil)
-			sink(protocol.NewEvent("ssh.command", src, dst, map[string]any{"command": command.Value}, "session"))
+			cmdPayload := map[string]any{"command": command.Value}
+			attachArtifacts(cmdPayload, "ssh", command.Value)
+			sink(protocol.NewEvent("ssh.command", src, dst, cmdPayload, "session"))
 			_, _ = io.WriteString(channel, commandOutput(command.Value))
 			_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Status uint32 }{0}))
 			return
@@ -140,7 +165,9 @@ func (s *SSHService) shell(channel gossh.Channel, src, dst protocol.Endpoint, si
 			_, _ = io.WriteString(channel, "admin@server:~$ ")
 			continue
 		}
-		sink(protocol.NewEvent("ssh.command", src, dst, map[string]any{"command": command}, "session"))
+		cmdPayload := map[string]any{"command": command}
+		attachArtifacts(cmdPayload, "ssh", command)
+		sink(protocol.NewEvent("ssh.command", src, dst, cmdPayload, "session"))
 		if command == "exit" || command == "logout" {
 			_, _ = io.WriteString(channel, "logout\r\n")
 			return
@@ -170,4 +197,24 @@ func commandOutput(command string) string {
 	default:
 		return fmt.Sprintf("-bash: %s: command not found\r\n", strings.Fields(command)[0])
 	}
+}
+
+const defaultSSHBanner = "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.6"
+
+// validateSSHBanner validates an optional Config["ssh_banner"] value according
+// to RFC 4253 section 4.2: must begin with "SSH-2.0-", contain printable ASCII
+// only (0x20..0x7E, rejecting CR/LF injection), and fit within 253 bytes.
+func validateSSHBanner(raw string) (string, error) {
+	if raw == "" {
+		return defaultSSHBanner, nil
+	}
+	if len(raw) > 253 || !strings.HasPrefix(raw, "SSH-2.0-") || len(raw) == len("SSH-2.0-") {
+		return "", fmt.Errorf("invalid ssh_banner: must start with SSH-2.0- and be at most 253 printable ASCII bytes")
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < 0x20 || raw[i] > 0x7e {
+			return "", fmt.Errorf("invalid ssh_banner: contains non-printable or newline character")
+		}
+	}
+	return raw, nil
 }

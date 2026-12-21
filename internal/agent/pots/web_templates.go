@@ -188,7 +188,7 @@ func (s *WebTemplateService) Start(ctx context.Context, target protocol.PotTarge
 		return err
 	}
 	if template.Secure {
-		listener, err = wrapTLSListener(listener, s.tlsProvider)
+		listener, err = wrapTLSListenerForTarget(listener, s.tlsProvider, target.Config)
 		if err != nil {
 			return err
 		}
@@ -229,14 +229,24 @@ func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink
 		payload["body"] = "[binary body]"
 		payload["body_base64"] = bodyBase64
 	}
+	attachArtifacts(payload, scheme, r.URL.RequestURI(), string(raw))
+	username, password, token, mechanism := extractHTTPAuth(r, values)
+	if username != "" || password != "" || token != "" {
+		extras := map[string]any{"path": r.URL.Path}
+		if token != "" {
+			extras["token"] = token
+		}
+		attachAuthAttempt(payload, scheme, mechanism, username, password, extras)
+	}
 	sink(protocol.NewEvent("web.request", endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context())), payload, "http", s.code, "web-template"))
 
-	username, password, mechanism := webCredentials(r, values)
 	if username != "" || password != "" {
-		sink(protocol.NewEvent("web.credential", endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context())), map[string]any{
+		credPayload := map[string]any{
 			"username": username, "password": password, "mechanism": mechanism, "path": r.URL.Path,
 			"template_code": s.code, "template_source": "honeypot-templates-server",
-		}, "credential", s.code, "web-template"))
+		}
+		attachAuthAttempt(credPayload, scheme, mechanism, username, password, map[string]any{"path": r.URL.Path})
+		sink(protocol.NewEvent("web.credential", endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context())), credPayload, "credential", s.code, "web-template"))
 	}
 
 	if defense.limit(w, r, raw, sink) {

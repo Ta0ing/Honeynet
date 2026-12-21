@@ -90,6 +90,9 @@ func CleanupStateDir(stateDir string) error {
 	}
 	backend := newPlatformBackend()
 	err := backend.FlushAll(manifest)
+	if catchAllErr := cleanupCatchAllRules(); catchAllErr != nil && err == nil {
+		err = catchAllErr
+	}
 	if len(manifest.Entries) > 0 {
 		manifest.Entries = nil
 		_ = writeManifestAtomic(path, manifest)

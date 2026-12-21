@@ -864,6 +864,9 @@ func agentCapabilities(templateRoots ...string) []string {
 		protocol.AIDefenseCapability, protocol.AIInteractionCapability, protocol.AIChatCapability,
 		protocol.AITerminalCapability, protocol.PotReceiptCapability, protocol.ObservationCapability,
 		protocol.DarkIPReceiptCapability, pots.DecoyModelCapability())
+	if monitorCap := decoy.MonitorCapability(); monitorCap != "" {
+		capabilities = append(capabilities, monitorCap)
+	}
 	if runtime.GOOS == "linux" {
 		capabilities = append(capabilities, "sense.passive")
 	}

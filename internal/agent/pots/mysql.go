@@ -54,7 +54,12 @@ func (s *MySQLService) handle(conn net.Conn, sink Sink) {
 	}
 	username, auth, database := parseMySQLLogin(response)
 	src, dst := endpoint(conn.RemoteAddr()), endpoint(conn.LocalAddr())
-	sink(protocol.NewEvent("mysql.credential", src, dst, map[string]any{"username": username, "auth_response": hex.EncodeToString(auth), "database": database}, "credential"))
+	credPayload := map[string]any{"username": username, "auth_response": hex.EncodeToString(auth), "database": database}
+	attachAuthAttempt(credPayload, "mysql", "mysql_native_password", username, "", map[string]any{
+		"auth_response": hex.EncodeToString(auth),
+		"database":      database,
+	})
+	sink(protocol.NewEvent("mysql.credential", src, dst, credPayload, "credential"))
 	if writeMySQLPacket(conn, seq+1, []byte{0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00}) != nil {
 		return
 	}
@@ -71,7 +76,9 @@ func (s *MySQLService) handle(conn net.Conn, sink Sink) {
 			return
 		case 0x03:
 			query := strings.TrimSpace(string(packet[1:]))
-			sink(protocol.NewEvent("mysql.query", src, dst, map[string]any{"query": query}, "session"))
+			queryPayload := map[string]any{"query": query}
+			attachArtifacts(queryPayload, "mysql", query)
+			sink(protocol.NewEvent("mysql.query", src, dst, queryPayload, "session"))
 			message := []byte("#42000You have an error in your SQL syntax")
 			errorPacket := append([]byte{0xff, 0x28, 0x04}, message...)
 			if writeMySQLPacket(conn, sequence+1, errorPacket) != nil {

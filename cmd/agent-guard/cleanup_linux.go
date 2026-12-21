@@ -11,7 +11,8 @@ import (
 
 // cleanupDarkIPState flushes any leftover Honeynet-owned Dark-IP routes
 // (strictly rtm_table == RT_TABLE_LOCAL (255) && rtm_protocol == 190 &&
-// rtm_type == RTN_LOCAL, plus defensive legacy table 190 / rule 19000 cleanup)
+// rtm_type == RTN_LOCAL, plus defensive legacy table 190 / rule 19000 cleanup),
+// any isolated catch-all nftables table (inet honeynet_darkip_catchall),
 // and any secondary L2 addresses recorded in <stateDir>/darkip-leases.json.
 // System RTPROT_KERNEL routes in RT_TABLE_LOCAL are never touched.
 func cleanupDarkIPState(stateDir string) {

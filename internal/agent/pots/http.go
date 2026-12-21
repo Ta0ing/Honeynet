@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/honeynet/honeynet/internal/agent/protocol"
@@ -28,12 +27,13 @@ func (s *HTTPService) Start(ctx context.Context, target protocol.PotTarget, sink
 		return err
 	}
 	if s.secure {
-		listener, err = wrapTLSListener(listener, s.tlsProvider)
+		listener, err = wrapTLSListenerForTarget(listener, s.tlsProvider, target.Config)
 		if err != nil {
 			return err
 		}
 	}
 	s.traction = newTractionResolver(target.Config)
+	persona := resolveHTTPPersona(target.Config)
 	title := configString(target.Config, "title", "Enterprise Management Portal")
 	body := configString(target.Config, "body", "")
 	defense := newAIDefense(target.Config)
@@ -51,14 +51,7 @@ func (s *HTTPService) Start(ctx context.Context, target protocol.PotTarget, sink
 		if evidence == nil {
 			return
 		}
-		form := r.URL.Query()
-		if strings.Contains(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
-			if parsed, err := url.ParseQuery(string(raw)); err == nil {
-				for key, values := range parsed {
-					form[key] = values
-				}
-			}
-		}
+		form := webRequestValues(r, raw)
 		scheme := "http"
 		if r.TLS != nil {
 			scheme = "https"
@@ -69,19 +62,47 @@ func (s *HTTPService) Start(ctx context.Context, target protocol.PotTarget, sink
 			payload["body"] = "[binary body]"
 			payload["body_base64"] = bodyBase64
 		}
+		attachArtifacts(payload, scheme, r.URL.RequestURI(), string(raw))
+		username, password, token, mechanism := extractHTTPAuth(r, form)
+		if username != "" || password != "" || token != "" {
+			extras := map[string]any{"path": r.URL.Path}
+			if token != "" {
+				extras["token"] = token
+			}
+			attachAuthAttempt(payload, scheme, mechanism, username, password, extras)
+		}
 		reqSink(protocol.NewEvent("web.request", endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context())), payload, "http"))
-		username := first(form, "username", "user", "login", "email")
-		password := first(form, "password", "pass", "passwd", "pwd")
 		if username != "" || password != "" {
-			reqSink(protocol.NewEvent("web.credential", endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context())), map[string]any{"username": username, "password": password, "path": r.URL.Path}, "credential"))
+			credPayload := map[string]any{"username": username, "password": password, "mechanism": mechanism, "path": r.URL.Path}
+			attachAuthAttempt(credPayload, scheme, mechanism, username, password, map[string]any{"path": r.URL.Path})
+			reqSink(protocol.NewEvent("web.credential", endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context())), credPayload, "credential"))
 		}
 		if defense.limit(w, r, raw, interaction.defenseSink(r, reqSink)) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Server", "nginx")
+		w.Header().Set("Server", persona.ServerHeader)
 		if interaction.serve(w, r, reqSink) {
 			return
+		}
+		if persona.HasProfile && body == "" {
+			switch r.URL.Path {
+			case "/admin", "/manager/html", "/console", "/auth":
+				w.Header().Set("WWW-Authenticate", persona.WWWAuthenticate)
+				w.WriteHeader(http.StatusUnauthorized)
+				if r.Method != http.MethodHead {
+					_, _ = io.WriteString(w, persona.UnauthorizedBody)
+				}
+				return
+			case "/", "/login", "/index.html", "/index.htm":
+				// Fall through to portal login page.
+			default:
+				w.WriteHeader(http.StatusNotFound)
+				if r.Method != http.MethodHead {
+					_, _ = io.WriteString(w, persona.NotFoundBody)
+				}
+				return
+			}
 		}
 		link := ""
 		if interaction != nil {

@@ -55,13 +55,19 @@ func (s *FTPService) handle(conn net.Conn, sink Sink) {
 		command, argument, _ := strings.Cut(line, " ")
 		command = strings.ToUpper(command)
 		argument = strings.TrimSpace(argument)
-		sink(protocol.NewEvent("ftp.command", src, dst, map[string]any{"command": command, "argument": redactedFTPArgument(command, argument)}, "session"))
+		cmdPayload := map[string]any{"command": command, "argument": redactedFTPArgument(command, argument)}
+		if command != "PASS" {
+			attachArtifacts(cmdPayload, "ftp", argument)
+		}
+		sink(protocol.NewEvent("ftp.command", src, dst, cmdPayload, "session"))
 		switch command {
 		case "USER":
 			username = argument
 			_, _ = io.WriteString(conn, "331 Please specify the password.\r\n")
 		case "PASS":
-			sink(protocol.NewEvent("ftp.credential", src, dst, map[string]any{"username": username, "password": argument}, "credential"))
+			credPayload := map[string]any{"username": username, "password": argument}
+			attachAuthAttempt(credPayload, "ftp", "password", username, argument, nil)
+			sink(protocol.NewEvent("ftp.credential", src, dst, credPayload, "credential"))
 			_, _ = io.WriteString(conn, "230 Login successful.\r\n")
 		case "SYST":
 			_, _ = io.WriteString(conn, "215 UNIX Type: L8\r\n")

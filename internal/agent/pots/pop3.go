@@ -26,7 +26,7 @@ func (s *POP3Service) Start(ctx context.Context, target protocol.PotTarget, sink
 		return err
 	}
 	if s.secure {
-		listener, err = wrapTLSListener(listener, s.tlsProvider)
+		listener, err = wrapTLSListenerForTarget(listener, s.tlsProvider, target.Config)
 		if err != nil {
 			return err
 		}

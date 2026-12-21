@@ -28,4 +28,13 @@ func TestAgentCapabilitiesIncludeImplementedPots(t *testing.T) {
 	if set["sense.passive"] != (runtime.GOOS == "linux") {
 		t.Fatalf("sense.passive availability does not match %s", runtime.GOOS)
 	}
+	if set["decoy.monitor.inotify"] != (runtime.GOOS == "linux") {
+		t.Fatalf("decoy.monitor.inotify availability does not match %s", runtime.GOOS)
+	}
+	if set["decoy.monitor.kqueue"] != (runtime.GOOS == "darwin") {
+		t.Fatalf("decoy.monitor.kqueue availability does not match %s", runtime.GOOS)
+	}
+	if set["decoy.monitor.win32_fs"] != (runtime.GOOS == "windows") {
+		t.Fatalf("decoy.monitor.win32_fs availability does not match %s", runtime.GOOS)
+	}
 }
