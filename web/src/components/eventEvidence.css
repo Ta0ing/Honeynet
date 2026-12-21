@@ -103,10 +103,11 @@
   display: grid;
   align-items: center;
   gap: 12px;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr) minmax(0, 1.5fr);
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   color: var(--text-2);
   font-size: 13px;
 }
+.event-target-fields > span { grid-column: 1 / -1; }
 .event-target-fields > * { min-width: 0; }
 .event-target-condition {
   display: inline-flex;

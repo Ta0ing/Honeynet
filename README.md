@@ -2,7 +2,7 @@
 
 **简体中文** · [繁體中文](README.zh-TW.md) · [English](README.en.md)
 
-Honeynet 是面向 Linux 和 Windows 的蜜网与欺骗防御平台。在授权节点部署蜜罐和蜜饵后，你可以从告警追溯一次访问，核对哪些地址有服务监听、哪些节点仍有事件待上传。
+Honeynet 是面向 Linux、macOS (Darwin) 和 Windows 的蜜网与欺骗防御平台。在授权节点部署蜜罐、蜜饵或流量牵引后，你可以按网络域与来源路径（直连命中、WAF 牵引、空闲 IP 迁移）追溯每次访问，核对哪些地址有服务监听、哪些节点仍有事件待上传。
 
 [下载 v0.28.2](https://github.com/Ta0ing/Honeynet/releases/tag/v0.28.2) · [Linux 试运行](#linux-单机试运行) · [Windows 安装](#windows-安装) · [升级与恢复](#升级与恢复) · [操作手册](docs/guide.md) · [更新记录](CHANGELOG.md)
 
@@ -19,7 +19,8 @@ Honeynet 是面向 Linux 和 Windows 的蜜网与欺骗防御平台。在授权�
 | 任务 | 可以核对的内容 | 隔离环境截图 |
 | --- | --- | --- |
 | [部署蜜罐](docs/guide.md#创建蜜罐) | 按节点能力选择协议、Web 资源或自定义模板，检查配置回执和监听状态。 | [实例设置](docs/screenshots/instances.png) |
-| [调查告警](docs/guide.md#值班排查) | 打开触发告警的事件，核对同一来源在这段时间访问过哪些服务。 | [监控大屏](docs/screenshots/monitor.png) |
+| [流量牵引](docs/guide.md#流量牵引与空闲-ip-迁移) | 按网络域管理 WAF 牵引（OpenResty / Nginx / 雷池）与空闲 IP 迁移，核对路由摘要回执与紧急熔断。 | — |
+| [调查告警](docs/guide.md#值班排查) | 打开触发告警的事件，核对同一来源在这段时间访问过哪些服务及流量来源归因。 | [监控大屏](docs/screenshots/monitor.png) |
 | [回看交互](docs/reviews/2026-12-12-honeynet-interactions.md) | 在相关事件中逐步核对 Web 状态页、中英文对话或 SSH、Telnet 模拟终端的响应来源。 | [交互轨迹](docs/screenshots/interaction-timeline.png) |
 | [排查投递](docs/guide.md#投递异常) | 对照节点心跳、待传事件数和确认延迟，判断队列是否在排空。 | [节点健康](docs/screenshots/agent-health.png) |
 | [交接值班](docs/guide.md#pi-运营简报) | 在 Pi 简报中区分部署回执、模型配置和实际响应，把待核实项加入[我的跟进](docs/reviews/2026-12-12-operations-followup.md)。 | [Pi 简报](docs/screenshots/pi-review.png) |

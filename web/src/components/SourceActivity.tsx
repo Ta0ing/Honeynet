@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
-import { Alert, Button, Empty, Input, Spin } from '@arco-design/web-react';
+import { Alert, Button, Empty, Input, Spin, Tag } from '@arco-design/web-react';
 import { IconArrowRight, IconClockCircle, IconRefresh, IconSearch } from '@arco-design/web-react/icon';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
@@ -16,6 +16,8 @@ type Source = {
   node_count: number;
   service_count: number;
   pot_count: number;
+  waf_traction_count?: number;
+  darkip_count?: number;
 };
 type Activity = { from: string; to: string; items: Source[] };
 
@@ -55,7 +57,14 @@ function SourceRows({ data, period, ip }: { data: Activity; period: string; ip: 
         <th scope="row">
           <div className="source-identity">
             {!ip && <span className="source-rank">{index + 1}</span>}
-            <div><strong>{addressText(row.src_ip)}</strong><small>{row.geo?.trim() || '位置未记录'}</small></div>
+            <div>
+              <strong>{addressText(row.src_ip)}</strong>
+              <small>{row.geo?.trim() || '位置未记录'}</small>
+              {(Number(row.waf_traction_count) > 0 || Number(row.darkip_count) > 0) && <div className="source-provenance">
+                {Number(row.waf_traction_count) > 0 && <Tag size="small" color="arcoblue">WAF 牵引 {metric(Number(row.waf_traction_count))}</Tag>}
+                {Number(row.darkip_count) > 0 && <Tag size="small" color="purple">空闲 IP {metric(Number(row.darkip_count))}</Tag>}
+              </div>}
+            </div>
           </div>
         </th>
         <td className="source-volume">

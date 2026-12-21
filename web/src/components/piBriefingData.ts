@@ -54,12 +54,19 @@ export type Objective = 'shift' | 'coverage' | 'delivery';
 type Metric = { label: string; value: number; focus?: 'urgent' | 'aging' | 'addresses' };
 export type Evidence = { topic: Topic; metrics: Metric[] };
 export type Snapshot = { observedAt: string; topics: Topic[]; records: Evidence[] };
+export type SteeringSummarySnapshot = {
+  domain_count?: number;
+  waf_active_leases?: number;
+  darkip_active_leases?: number;
+  kill_switch_active?: number;
+};
 export type Briefing = {
   runID: string;
   expiresAt: string;
   summary_source: 'snapshot' | 'model';
   summary: string;
   interactions?: InteractionReview;
+  steering?: SteeringSummarySnapshot;
   recommendations: { topic: Topic; reason: string; action: string; path: string }[];
 };
 export type Plan = { run_id: string; observed_at: string; expires_at: string; topics: Topic[] };
@@ -85,15 +92,22 @@ export function readMetrics(item: Evidence, topic: Topic) {
   }));
 }
 
+function validSteering(steering: SteeringSummarySnapshot | undefined) {
+  if (steering === undefined) return true;
+  return Boolean(steering) && [steering.domain_count, steering.waf_active_leases, steering.darkip_active_leases, steering.kill_switch_active]
+    .every((v) => v === undefined || isCount(v));
+}
+
 export function readReport(answer: Report, plan: Plan): Briefing | undefined {
   if (!hasText(answer?.summary) || !['snapshot', 'model'].includes(answer.summary_source) ||
       (answer.interactions !== undefined && (!plan.topics.includes('coverage') || !validInteractions(answer.interactions))) ||
+      !validSteering(answer.steering) ||
       !Array.isArray(answer.recommendations) || !answer.recommendations.every((item) =>
         plan.topics.includes(item?.topic) && hasText(item.reason) && hasText(item.action) &&
         (item.path === links[item.topic] || item.topic === 'coverage' && item.path === addressPath)) ||
       new Set(answer.recommendations.map(({ topic }) => topic)).size !== answer.recommendations.length) return;
   return { summary: answer.summary, summary_source: answer.summary_source, recommendations: answer.recommendations,
-    interactions: answer.interactions, runID: plan.run_id, expiresAt: plan.expires_at };
+    interactions: answer.interactions, steering: answer.steering, runID: plan.run_id, expiresAt: plan.expires_at };
 }
 
 // Keep the local path independent of the lazily loaded Pi runtime.

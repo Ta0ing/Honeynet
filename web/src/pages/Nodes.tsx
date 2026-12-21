@@ -7,6 +7,9 @@ import { api, errorMessage, formatTime } from '../api';
 import PageHeader from '../components/PageHeader';
 import NodeHealth, { observation, useObservationTime } from '../components/NodeHealth';
 import PotSync from '../components/PotSync';
+import NetworkDomainsDrawer from '../components/NetworkDomainsDrawer';
+import { DEFAULT_DOMAIN_ID, domainLabel, useNetworkDomains, type NetworkInterface } from '../domains';
+import { osLabel, transportModeLabel } from '../presentation';
 import { useAuth } from '../store';
 import './nodeFocus.css';
 
@@ -15,6 +18,7 @@ const BUILTIN_NODE_ID = '00000000-0000-4000-8000-000000000001';
 const statusMap: Record<string, [string, string]> = { online: ['在线', 'green'], offline: ['离线', 'gray'], stale: ['心跳过期', 'gray'], registering: ['待注册', 'arcoblue'], registered: ['已认证', 'cyan'], degraded: ['异常', 'orange'], revoked: ['已吊销', 'red'] };
 const senseStatusMap: Record<string, [string, string]> = { running: ['运行中', 'green'], disabled: ['未启用', 'gray'], pending: ['待同步', 'arcoblue'], error: ['运行错误', 'red'], unsupported: ['平台不支持', 'orange'] };
 const potStatusMap: Record<string, string> = { running: '在线', stopped: '离线', pending: '同步中', error: '异常', unsupported: '不支持' };
+const darkIPStatusMap: Record<string, [string, string]> = { synced: ['空闲 IP 已同步', 'green'], pending: ['空闲 IP 同步中', 'arcoblue'], error: ['空闲 IP 同步失败', 'red'] };
 const addressModeMap: Record<string, string> = { auto: '自动', public: '公网', private: '私网', custom: '自定义' };
 
 function actualPotStatus(value?: string) { return potStatusMap[value || ''] || value || '未知'; }
@@ -72,22 +76,31 @@ function Command({ value }: { value: string }) {
 
 function showInstaller(result: any) {
   const commands = result.install_commands || { linux: result.install_command };
-  const defaultTab = result.node?.os === 'windows' ? 'windows' : 'linux';
+  const os = String(result.node?.os || '').toLowerCase();
+  const defaultTab = os === 'windows' ? 'windows' : os === 'darwin' && commands.darwin ? 'darwin' : 'linux';
   Modal.info({
     title: '安装节点端',
     style: { width: 720 },
     content: <div>
       {commands.local_enrollment && <Alert type="warning" content={localEnrollmentHint} />}
-      <Typography.Paragraph type="secondary">节点端是独立 Go 二进制，由 systemd 或 Windows Service 原生运行，不依赖 Docker。注册令牌仅本次显示，30 分钟内有效；注册后事件、心跳与控制通道全部使用 TLS 1.3 双向证书认证。</Typography.Paragraph>
+      <Typography.Paragraph type="secondary">节点端是独立 Go 二进制，由系统服务或容器原生运行。注册令牌仅本次显示，30 分钟内有效；注册后事件、心跳与控制通道全部使用 TLS 1.3 双向证书认证（所属网络域的中继/代理参数已自动注入）。</Typography.Paragraph>
       <Tabs defaultActiveTab={defaultTab}>
         <Tabs.TabPane key="linux" title="Linux">
           <Typography.Paragraph type="secondary">支持 AMD64、ARM64、x86、ARMv7 与 LoongArch，自动注册 systemd 服务。</Typography.Paragraph>
           <Command value={commands.linux} />
         </Tabs.TabPane>
+        {commands.darwin && <Tabs.TabPane key="darwin" title="macOS (Darwin)">
+          <Typography.Paragraph type="secondary">支持 Apple Silicon (ARM64) 与 Intel (AMD64)，注册为 launchd 守护进程。</Typography.Paragraph>
+          <Command value={commands.darwin} />
+        </Tabs.TabPane>}
         <Tabs.TabPane key="windows" title="Windows">
-          <Typography.Paragraph type="secondary">请在管理员 PowerShell 中执行，Agent 将注册为 Windows Service。</Typography.Paragraph>
+          <Typography.Paragraph type="secondary">支持 AMD64、ARM64 与 x86，请在管理员 PowerShell 中注册 Windows Service。</Typography.Paragraph>
           <Command value={commands.windows} />
         </Tabs.TabPane>
+        {commands.docker && <Tabs.TabPane key="docker" title="Docker / 容器">
+          <Typography.Paragraph type="secondary">适用于不可变容器环境（自动禁用自升级并保留只读模板挂载）。</Typography.Paragraph>
+          <Command value={commands.docker} />
+        </Tabs.TabPane>}
       </Tabs>
     </div>,
   });
@@ -95,7 +108,12 @@ function showInstaller(result: any) {
 
 // Query only expanded nodes. The first global page of pots is not a
 // reliable inventory for a node reached via a direct link.
-function NodeDetails({ node, observedNow }: { node: any; observedNow: number }) {
+function NodeDetails({ node, observedNow, hasMultiDomain, onOpenDomains }: {
+  node: any;
+  observedNow: number;
+  hasMultiDomain: boolean;
+  onOpenDomains: (node: any) => void;
+}) {
   const role = useAuth((store) => store.user?.role);
   const navigate = useNavigate();
   const [page, setPage] = useState(1);
@@ -111,14 +129,44 @@ function NodeDetails({ node, observedNow }: { node: any; observedNow: number }) 
   }, [pots.isSuccess, total]);
   const { lastKnown } = observation(node, observedNow);
   const count = pots.isError ? '服务数量未知' : pots.isLoading ? '正在读取服务…' : `${total} 个蜜罐服务`;
+  const interfaces: NetworkInterface[] = Array.isArray(node.interfaces) ? node.interfaces : [];
+  const darkIPMeta = node.dark_ip_revision > 0 ? (darkIPStatusMap[node.dark_ip_sync_status] || ['空闲 IP 待确认', 'gray']) : null;
   return <div className="node-expand-panel">
     <div className="node-expand-head">
       <div className="entity-cell">
         <Typography.Text bold>{node.name} · {count}</Typography.Text>
         <PotSync node={node} expanded />
       </div>
-      {(role === 'operator' || role === 'admin') && <Button type="primary" size="small" icon={<IconPlus />} onClick={() => navigate(`/pots?node_id=${encodeURIComponent(node.id)}`)}>添加蜜罐服务</Button>}
+      <Space size={8}>
+        {(role === 'operator' || role === 'admin') && hasMultiDomain &&
+          <Button size="small" onClick={() => onOpenDomains(node)}>多网卡域绑定</Button>}
+        {(role === 'operator' || role === 'admin') && <Button type="primary" size="small" icon={<IconPlus />} onClick={() => navigate(`/pots?node_id=${encodeURIComponent(node.id)}`)}>添加蜜罐服务</Button>}
+      </Space>
     </div>
+    <div className="node-meta-strip">
+      <Tag size="small">{osLabel(node.os)} / {node.arch || '—'}</Tag>
+      <Tag size="small" color="arcoblue">接入模式：{transportModeLabel(node.transport_mode)}</Tag>
+      {hasMultiDomain && <Tag size="small">主网络域：{node.primary_domain_name || '默认网络域'}</Tag>}
+      {darkIPMeta && <Tooltip content={node.dark_ip_sync_error || `目标 v${node.dark_ip_revision} · 已确认 v${node.dark_ip_applied_revision ?? 0}`}>
+        <Tag size="small" color={darkIPMeta[1]}>{darkIPMeta[0]} v{node.dark_ip_revision}</Tag>
+      </Tooltip>}
+    </div>
+    {interfaces.length > 0 && <div className="node-nic-list">
+      {interfaces.map((nic) => {
+        const cidrs = [...(nic.ipv4_cidrs || []), ...(nic.ipv6_cidrs || [])];
+        return <div className="node-nic-card" key={nic.name}>
+          <div className="node-nic-head">
+            <Typography.Text bold>{nic.name}</Typography.Text>
+            <Space size={4}>
+              {nic.default_route && <Tag size="small" color="arcoblue">默认路由</Tag>}
+              <Tag size="small" color={nic.up === false ? 'gray' : 'green'}>{nic.up === false ? 'DOWN' : 'UP'}</Tag>
+            </Space>
+          </div>
+          <div className="node-nic-addrs">{cidrs.length ? cidrs.map((c) => <code key={c}>{c}</code>) : <Typography.Text type="secondary">无单播地址</Typography.Text>}</div>
+          <Typography.Text type="secondary">{[nic.kind, nic.mac, nic.mtu ? `MTU ${nic.mtu}` : ''].filter(Boolean).join(' · ') || '网卡信息'}</Typography.Text>
+        </div>;
+      })}
+    </div>}
     <NodeHealth node={node} now={observedNow} expanded />
     {pots.isError ? <Alert type="warning" content="蜜罐服务查询暂不可用。" action={<Button size="small" onClick={() => void pots.refetch()}>重试</Button>} /> :
       pots.isLoading ? null : instances.length ? <div className="node-pot-grid">{instances.map((pot: any) => (
@@ -141,6 +189,8 @@ export default function Nodes() {
   const [visible, setVisible] = useState(false);
   const [senseVisible, setSenseVisible] = useState(false);
   const [addressVisible, setAddressVisible] = useState(false);
+  const [domainVisible, setDomainVisible] = useState(false);
+  const [domainNode, setDomainNode] = useState<any>();
   const [addressMode, setAddressMode] = useState('auto');
   const [addressNode, setAddressNode] = useState<any>();
   const [senseLoading, setSenseLoading] = useState(false);
@@ -148,16 +198,19 @@ export default function Nodes() {
   const [form] = Form.useForm();
   const [addressForm] = Form.useForm();
   const [senseForm] = Form.useForm();
+  const [domainForm] = Form.useForm();
   const queryClient = useQueryClient();
   const role = useAuth((s) => s.user?.role);
   const [params, setParams] = useSearchParams();
   const focusedID = params.get('node_id')?.trim() || '';
+  const selectedDomain = params.get('network_domain_id')?.trim() || '';
+  const { domainMap, hasMultiDomain, options: domainOptions } = useNetworkDomains();
   const pageSize = 20;
   const page = focusedID ? 1 : Math.max(1, Number.parseInt(params.get('page') || '1', 10) || 1);
   const query = useQuery<any>({
-    queryKey: ['nodes', 'list', focusedID, page],
+    queryKey: ['nodes', 'list', focusedID, selectedDomain, page],
     queryFn: ({ signal }) => api.get('/nodes', {
-      params: focusedID ? { node_id: focusedID, page: 1, page_size: 1 } : { page, page_size: pageSize },
+      params: focusedID ? { node_id: focusedID, page: 1, page_size: 1 } : { page, page_size: pageSize, network_domain_id: selectedDomain || undefined },
       signal,
     }),
     refetchInterval: 60_000,
@@ -200,6 +253,34 @@ export default function Nodes() {
     onSuccess: () => { setSenseVisible(false); queryClient.invalidateQueries({ queryKey: ['nodes'] }); Message.success('全端口扫描感知配置已保存'); },
     onError: (e) => Message.error(errorMessage(e)),
   });
+  const saveDomains = useMutation({
+    mutationFn: ({ id, value }: { id: string; value: any }) => api.put(`/nodes/${id}/domains`, value),
+    onSuccess: () => {
+      setDomainVisible(false);
+      queryClient.invalidateQueries({ queryKey: ['nodes'] });
+      queryClient.invalidateQueries({ queryKey: ['network-domains'] });
+      Message.success('节点网络域绑定已保存');
+    },
+    onError: (e) => Message.error(errorMessage(e)),
+  });
+  const openDomains = (node: any) => {
+    setDomainNode(node);
+    domainForm.setFieldsValue({
+      primary_domain_id: node.primary_domain_id || DEFAULT_DOMAIN_ID,
+      secondary_domain_id: node.domain_bindings?.[0]?.domain_id || undefined,
+      interface_name: node.domain_bindings?.[0]?.interface_name || '',
+      bind_ips: (node.domain_bindings?.[0]?.bind_ips || []).join(', '),
+    });
+    setDomainVisible(true);
+  };
+  const submitDomains = () => domainForm.validate().then((value) => {
+    const bindings = value.secondary_domain_id ? [{
+      domain_id: value.secondary_domain_id,
+      interface_name: value.interface_name?.trim() || undefined,
+      bind_ips: parseCIDRs(value.bind_ips),
+    }] : [];
+    saveDomains.mutate({ id: domainNode.id, value: { primary_domain_id: value.primary_domain_id, bindings } });
+  });
   const issueInstaller = async (id: string) => { try { showInstaller(await api.post(`/nodes/${id}/install`)); queryClient.invalidateQueries({ queryKey: ['nodes'] }); } catch (e) { Message.error(errorMessage(e)); } };
   const rotate = async (id: string) => { try { showInstaller(await api.post(`/nodes/${id}/token`)); queryClient.invalidateQueries({ queryKey: ['nodes'] }); } catch (e) { Message.error(errorMessage(e)); } };
   const openAddress = (node: any) => {
@@ -235,9 +316,10 @@ export default function Nodes() {
     }
   };
   const columns: any[] = [
-    { title: '节点名称', width: 130, render: (_: unknown, node: any) => <div className="entity-cell">
+    { title: '节点名称', width: 146, render: (_: unknown, node: any) => <div className="entity-cell">
       <Typography.Text bold>{node.name}</Typography.Text>
       <Typography.Text type="secondary">{node.group || '默认分组'}</Typography.Text>
+      {hasMultiDomain && <Tag size="small">{domainLabel(node.primary_domain_id, node.primary_domain_name, domainMap)}</Tag>}
     </div> },
     { title: '连接 / 业务健康', width: 166, render: (_: unknown, node: any) => {
       const { connection } = observation(node, observedNow);
@@ -255,8 +337,9 @@ export default function Nodes() {
         <Tooltip content={addresses}><Typography.Text className="node-address-meta" type="secondary" ellipsis>{addresses}</Typography.Text></Tooltip>
       </div>;
     } },
-    { title: 'Agent 版本', width: 124, render: (_: unknown, node: any) => <div className="entity-cell node-summary">
-      <span>{node.version || '—'}</span><small>{node.os || '—'} / {node.arch || '—'}</small>
+    { title: 'Agent 版本', width: 132, render: (_: unknown, node: any) => <div className="entity-cell node-summary">
+      <span>{node.version || '—'}</span>
+      <small>{osLabel(node.os)} / {node.arch || '—'}</small>
     </div> },
     { title: '配置 / 上传', width: 142, render: (_: unknown, node: any) => {
       const { pending, delivery, lastKnown, forecast } = observation(node, observedNow);
@@ -296,8 +379,20 @@ export default function Nodes() {
       </Space>}
     </div> },
   ];
+  const changeDomainFilter = (next?: string) => {
+    const updated = new URLSearchParams(params);
+    updated.delete('page');
+    if (next) updated.set('network_domain_id', next);
+    else updated.delete('network_domain_id');
+    setParams(updated);
+  };
   return <>
-    <PageHeader title="节点管理" description="展开节点查看健康状态、事件上传和蜜罐服务" extra={<Space wrap><Button icon={<IconRefresh />} onClick={refresh} loading={query.isFetching}>刷新</Button>{role !== 'viewer' && <Button type="primary" icon={<IconPlus />} onClick={() => setVisible(true)}>增加节点</Button>}</Space>} />
+    <PageHeader title="节点管理" description="展开节点查看健康状态、事件上传、多网卡信息和蜜罐服务" extra={<Space wrap>
+      {hasMultiDomain && <Select allowClear placeholder="全部网络域" aria-label="按网络域筛选" style={{ width: 170 }} value={selectedDomain || undefined} options={domainOptions} onChange={(value) => changeDomainFilter(value)} />}
+      <NetworkDomainsDrawer buttonText="网络域" />
+      <Button icon={<IconRefresh />} onClick={refresh} loading={query.isFetching}>刷新</Button>
+      {role !== 'viewer' && <Button type="primary" icon={<IconPlus />} onClick={() => setVisible(true)}>增加节点</Button>}
+    </Space>} />
     {publicTLS && publicTLS.state !== 'ready' && <Alert type="warning" showIcon style={{ marginBottom: 12 }}
       content={publicTLS.trusted ? `公网证书将于 ${formatTime(publicTLS.expires_at)} 到期，请检查续期日志。` : '公网证书尚未就绪。当前使用内部证书，请核对签发状态。'} />}
     {focusedID ? <div className="node-focus-bar">
@@ -308,9 +403,9 @@ export default function Nodes() {
       {query.isError ? <Alert type="warning" content="节点查询暂不可用，请稍后刷新。" /> :
         focusedID && query.isSuccess && !rows.length ? <Empty description="未找到对应节点，请核对节点 ID。" /> :
         <Table key={JSON.stringify([focusedID, page])} rowKey="id" loading={query.isLoading} data={rows} columns={columns}
-          pagination={focusedID ? false : { pageSize, current: page, total, onChange: (next) => setParams(next === 1 ? {} : { page: String(next) }) }}
+          pagination={focusedID ? false : { pageSize, current: page, total, onChange: (next) => { const nextParams = new URLSearchParams(params); if (next === 1) nextParams.delete('page'); else nextParams.set('page', String(next)); setParams(nextParams); } }}
           defaultExpandedRowKeys={focusedID ? [focusedID] : []}
-          expandedRowRender={(node) => <NodeDetails node={node} observedNow={observedNow} />}
+          expandedRowRender={(node) => <NodeDetails node={node} observedNow={observedNow} hasMultiDomain={hasMultiDomain} onOpenDomains={openDomains} />}
           expandProps={{ expandRowByClick: true }} scroll={{ x: 1184 }} />}
     </div>
     <Modal title="新建蜜罐节点" visible={visible} onCancel={() => setVisible(false)} onOk={() => form.validate().then(create.mutate)} confirmLoading={create.isPending}>
@@ -318,7 +413,8 @@ export default function Nodes() {
       <Form form={form} layout="vertical">
         <Form.Item label="节点名称" field="name" rules={[{ required: true }]}><Input placeholder="例如：上海办公网-01" /></Form.Item>
         <Form.Item label="节点分组" field="group"><Input placeholder="默认分组" /></Form.Item>
-        <Form.Item label="预期系统" field="os" initialValue="linux"><Select options={[{ label: 'Linux', value: 'linux' }, { label: 'Windows', value: 'windows' }]} /></Form.Item>
+        {hasMultiDomain && <Form.Item label="所属网络域" field="primary_domain_id" initialValue={DEFAULT_DOMAIN_ID}><Select options={domainOptions} /></Form.Item>}
+        <Form.Item label="预期系统" field="os" initialValue="linux"><Select options={[{ label: 'Linux', value: 'linux' }, { label: 'macOS (Darwin)', value: 'darwin' }, { label: 'Windows', value: 'windows' }]} /></Form.Item>
         <Form.Item label="预设访问地址" field="ip" extra="可选；填写后按自定义地址保存，留空则自动优先选择 Server 识别到的公网地址"><Input placeholder="例如：203.0.113.10" /></Form.Item>
       </Form>
     </Modal>
@@ -356,6 +452,22 @@ export default function Nodes() {
         <Form.Item label="排除端口" field="excluded_ports" extra="逗号或空格分隔；这些目标端口不参与扫描聚合"><Input allowClear placeholder="例如：22, 80, 443" /></Form.Item>
         <Form.Item label="忽略来源 CIDR" field="ignored_cidrs" extra="每行一个 IPv4/IPv6 网段，常用于排除授权扫描器"><Input.TextArea autoSize={{ minRows: 2, maxRows: 5 }} placeholder={'例如：10.10.0.0/16\n2001:db8::/32'} /></Form.Item>
         {senseNode?.sense?.last_error && <Alert type="error" title="节点最近一次运行错误" content={senseNode.sense.last_error} />}
+      </Form>
+    </Modal>
+    <Modal title={`${domainNode?.name || '节点'} · 多网卡域绑定`} visible={domainVisible} onCancel={() => setDomainVisible(false)} onOk={submitDomains} confirmLoading={saveDomains.isPending} style={{ width: 580 }}>
+      <Form form={domainForm} layout="vertical">
+        <Form.Item label="主网络域" field="primary_domain_id" rules={[{ required: true }]}>
+          <Select options={domainOptions} />
+        </Form.Item>
+        <Form.Item label="附加网卡绑定域（可选）" field="secondary_domain_id">
+          <Select allowClear placeholder="无附加域" options={domainOptions} />
+        </Form.Item>
+        <Form.Item label="绑定网卡名称" field="interface_name" extra="例如：eth1、ens192">
+          <Select allowClear allowCreate placeholder="选择或输入网卡名" options={(Array.isArray(domainNode?.interfaces) ? domainNode.interfaces : []).map((nic: NetworkInterface) => ({ label: nic.name, value: nic.name }))} />
+        </Form.Item>
+        <Form.Item label="绑定 IP（可选，逗号分隔）" field="bind_ips">
+          <Input placeholder="例如：192.0.2.11" />
+        </Form.Item>
       </Form>
     </Modal>
   </>;

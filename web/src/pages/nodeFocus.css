@@ -29,3 +29,42 @@
   .node-focus-bar code { display: block; margin-top: 4px; }
   .node-directory .arco-table-pagination { overflow-x: auto; justify-content: flex-start; }
 }
+.node-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.node-nic-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px;
+  margin: 0 0 14px;
+}
+.node-nic-card {
+  padding: 10px 12px;
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+.node-nic-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.node-nic-addrs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.node-nic-addrs code {
+  font-size: 11px;
+  color: var(--text-1);
+}

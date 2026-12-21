@@ -4,6 +4,7 @@ import { IconCopy, IconPause, IconPlayArrow, IconPlus, IconRefresh, IconStop } f
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorMessage, formatTime } from '../api';
 import PageHeader from '../components/PageHeader';
+import { copyText, osLabel } from '../presentation';
 import { useAuth } from '../store';
 
 type StatusMeta = { label: string; color: string };
@@ -26,27 +27,7 @@ const statusMeta: Record<string, StatusMeta> = {
 const metaFor = (status: string) => statusMeta[status] || { label: status || '未知', color: 'gray' };
 const formatBytes = (value: number) => value >= 1024 * 1024 ? `${(value / 1024 / 1024).toFixed(1)} MiB` : `${Math.max(0, Math.round(value / 1024))} KiB`;
 const shortDigest = (value: string) => value ? `${value.slice(0, 10)}…${value.slice(-8)}` : '—';
-
-async function copyText(value: string, success: string) {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(value);
-    } else {
-      const textarea = document.createElement('textarea');
-      textarea.value = value;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      const copied = document.execCommand('copy');
-      textarea.remove();
-      if (!copied) throw new Error('copy failed');
-    }
-    Message.success(success);
-  } catch {
-    Message.error('复制失败，请手动选择复制');
-  }
-}
+const supportsRemoteUpgrade = (node: any) => node.os === 'linux' || (Array.isArray(node.capabilities) && node.capabilities.includes('control.self_upgrade'));
 
 export default function Releases() {
   const role = useAuth((state) => state.user?.role);
@@ -61,8 +42,8 @@ export default function Releases() {
   const rollouts = useQuery<any[]>({ queryKey: ['upgrade-rollouts'], queryFn: () => api.get('/upgrade-rollouts'), refetchInterval: 3000 });
   const nodes = useQuery<any>({ queryKey: ['nodes', 'upgrade-options'], queryFn: () => api.get('/nodes?page_size=200') });
   const allNodeItems = useMemo(() => (nodes.data?.items || []).filter((node: any) => node.status !== 'revoked'), [nodes.data]);
-  const nodeItems = useMemo(() => allNodeItems.filter((node: any) => node.os === 'linux'), [allNodeItems]);
-  const groupOptions = useMemo(() => Array.from(new Set<string>(nodeItems.map((node: any) => String(node.group || '').trim()).filter(Boolean))).filter((group) => allNodeItems.filter((node: any) => node.group === group).every((node: any) => node.os === 'linux')).sort().map((group) => ({ label: group, value: group })), [allNodeItems, nodeItems]);
+  const nodeItems = useMemo(() => allNodeItems.filter(supportsRemoteUpgrade), [allNodeItems]);
+  const groupOptions = useMemo(() => Array.from(new Set<string>(nodeItems.map((node: any) => String(node.group || '').trim()).filter(Boolean))).filter((group) => allNodeItems.filter((node: any) => node.group === group).every(supportsRemoteUpgrade)).sort().map((group) => ({ label: group, value: group })), [allNodeItems, nodeItems]);
   const targetCount = useMemo(() => new Set(nodeItems.filter((node: any) => selectedNodeIDs.includes(node.id) || selectedGroups.includes(node.group)).map((node: any) => node.id)).size, [nodeItems, selectedGroups, selectedNodeIDs]);
 
   const scan = useMutation({
@@ -102,7 +83,7 @@ export default function Releases() {
   };
 
   const buildColumns: any[] = [
-    { title: '平台', width: 130, render: (_: unknown, row: any) => <Tag>{row.os}/{row.arch}</Tag> },
+    { title: '平台', width: 150, render: (_: unknown, row: any) => <Tag>{osLabel(row.os)} / {row.arch}</Tag> },
     { title: '制品', dataIndex: 'filename' },
     { title: '大小', dataIndex: 'size', width: 100, render: (value: number) => formatBytes(Number(value || 0)) },
     { title: 'SHA-256', dataIndex: 'sha256', width: 250, render: (value: string) => <Space size={4}><Tooltip content={value}><Typography.Text code>{shortDigest(value)}</Typography.Text></Tooltip><Button type="text" size="mini" icon={<IconCopy />} aria-label="复制 SHA-256" onClick={() => copyText(value, 'SHA-256 已复制')} /></Space> },
@@ -118,7 +99,7 @@ export default function Releases() {
   ];
 
   const taskColumns: any[] = [
-    { title: '节点', width: 164, render: (_: unknown, task: any) => <div><Typography.Text bold>{task.node?.name || task.node_id}</Typography.Text><br /><Typography.Text type="secondary">{task.node?.group || '未分组'} · {task.node?.os || '未知'}/{task.node?.arch || '未知'}</Typography.Text></div> },
+    { title: '节点', width: 172, render: (_: unknown, task: any) => <div><Typography.Text bold>{task.node?.name || task.node_id}</Typography.Text><br /><Typography.Text type="secondary">{task.node?.group || '未分组'} · {osLabel(task.node?.os)}/{task.node?.arch || '未知'}</Typography.Text></div> },
     { title: '版本变化', width: 164, render: (_: unknown, task: any) => <Typography.Text code>{task.from_version || '未知'} → {task.target_version}</Typography.Text> },
     { title: '波次', dataIndex: 'wave', width: 80, render: (value: number) => `第 ${Number(value) + 1} 波` },
     { title: '状态', dataIndex: 'status', width: 122, render: (value: string) => { const meta = metaFor(value); return <Tag color={meta.color}>{meta.label}</Tag>; } },
@@ -157,7 +138,7 @@ export default function Releases() {
   ];
 
   return <>
-    <PageHeader title="Agent 远程升级" description="Linux 节点按波次升级，确认业务就绪后再继续。Windows 提供签名离线包。" extra={role === 'admin' && <Space>
+    <PageHeader title="Agent 远程升级" description="支持 Linux、macOS (Darwin) 与 Windows 多架构签名构建；支持自升级能力的节点可按波次灰度升级。" extra={role === 'admin' && <Space>
       <Button icon={<IconRefresh />} loading={scan.isPending} onClick={() => setScanVisible(true)}>扫描并签名构建</Button>
       <Button type="primary" icon={<IconPlus />} disabled={!releases.data?.some((item) => item.available !== false)} onClick={() => setVisible(true)}>新建灰度发布</Button>
     </Space>} />

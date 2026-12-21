@@ -8,9 +8,11 @@ import { api, errorMessage, formatTime } from '../api';
 import { eventTypeLabel, formatHostPort, serviceName } from '../presentation';
 import { useAuth } from '../store';
 import {
-  detectionsOf, DetectionRisk, displayNodeAddress, displayNodeName, observedNodeAddress,
-  interactionEvents, interactionValue, payloadOf, readableEvidenceValue, threatIntelOf, ThreatIntelTags,
+  darkipModeLabel, detectionsOf, DetectionRisk, displayNodeAddress, displayNodeName, ingressModeMeta,
+  ingressModeOf, observedNodeAddress, interactionEvents, interactionValue, payloadOf, provenanceOf,
+  readableEvidenceValue, threatIntelOf, ThreatIntelTags, verifiedByLabel,
 } from './eventPresentation';
+import { domainLabel } from '../domains';
 import './eventEvidence.css';
 import InteractionTrail from './InteractionTrail';
 
@@ -35,7 +37,7 @@ const fieldLabels: Record<string, string> = {
 function normalizedFields(row: any, serviceNames: Map<string, string>) {
   const payload = payloadOf(row);
   const interaction = interactionEvents.includes(row.event_type);
-  return Object.entries(payload).filter(([key]) => !['raw_request', 'body_base64'].includes(key) &&
+  return Object.entries(payload).filter(([key]) => !['raw_request', 'body_base64', 'provenance'].includes(key) &&
     !(interaction && key === 'page' && (payload.stage === 'chat' || payload.stage === 'terminal'))).map(([key, value]) => ({
     key,
     label: row.event_type === 'web.ai_defense' && key === 'action' ? '防御动作' : Object.hasOwn(fieldLabels, key) ? fieldLabels[key] : key,
@@ -55,6 +57,9 @@ function eventTagLabel(value: string, serviceNames: Map<string, string>) {
   if (normalized === 'credential') return '凭据尝试';
   if (normalized === 'detected') return '已命中检测';
   if (normalized === 'server-reviewed') return 'Server 已复核';
+  if (normalized === 'waf-traction') return 'WAF 牵引';
+  if (normalized === 'darkip-migration') return '空闲 IP 迁移';
+  if (normalized.startsWith('domain:')) return '网络域隔离';
   return tag;
 }
 
@@ -204,6 +209,11 @@ function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceConte
   };
   const displayAddress = displayNodeAddress(event, nodes);
   const observedAddress = observedNodeAddress(event);
+  const provenance = provenanceOf(event);
+  const ingressMode = ingressModeOf(event);
+  const ingressMeta = ingressModeMeta(ingressMode);
+  const domainID = event.network_domain_id || provenance?.domain_id;
+  const domainName = event.network_domain_name || (domainID ? domainLabel(domainID) : '');
   const hits = detectionsOf(event);
   const packet = packetOf(event);
   const fields = normalizedFields(event, serviceNames);
@@ -220,13 +230,25 @@ function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceConte
     </div>
     {manualLink && <Input readOnly aria-label="手动复制事件链接" value={manualLink} onFocus={(e) => e.target.select()} />}
     {interactionEvents.includes(event.event_type) && /^[a-f0-9]{32}$/.test(payloadOf(event).interaction_id) &&
-      <InteractionTrail eventID={eventID} />}
+      <InteractionTrail eventID={eventID} ingressMode={ingressMode} domainName={domainName} />}
     {event.event_type === 'web.ai_defense' && !payloadOf(event).interaction_id &&
       <Typography.Paragraph type="secondary">同一来源可能由多人共用。探测信号无法确认访问者是否使用 AI。</Typography.Paragraph>}
     <Detail label="事件时间" value={formatTime(event.ts)} />
     <Detail label="来源" value={event.src_ip ? formatHostPort(event.src_ip, event.src_port) : '未记录'} />
     <Detail label="被攻击节点" value={`${displayNodeName(event, nodes)} / ${formatHostPort(displayAddress, event.dst_port)}`} />
     {observedAddress && observedAddress !== displayAddress && <Detail label="Agent 观测地址" value={formatHostPort(observedAddress, event.dst_port)} />}
+    <Detail label="流量来源" value={ingressMeta.label} />
+    {domainName && <Detail label="网络域" value={domainName} />}
+    {ingressMode === 'waf_traction' && provenance && <>
+      {provenance.waf_id && <Detail label="WAF 实例" value={provenance.waf_id} />}
+      {provenance.traction_rule_id && <Detail label="牵引规则" value={provenance.traction_rule_id} />}
+      {(provenance.original_host || provenance.original_uri) && <Detail label="原始目标" value={`${provenance.original_host || ''}${provenance.original_uri || ''}`} />}
+      {provenance.verified_by && <Detail label="归因校验" value={verifiedByLabel(provenance.verified_by)} />}
+    </>}
+    {ingressMode === 'darkip_migration' && provenance && <>
+      {provenance.darkip_mode && <Detail label="迁移方式" value={darkipModeLabel(provenance.darkip_mode)} />}
+      {provenance.migrated_ip && <Detail label="迁移地址" value={provenance.migrated_ip} />}
+    </>}
     <Detail label="蜜罐服务" value={event.service_name || serviceNames.get(event.service) || event.service || '未知服务'} />
     <Detail label="事件 ID" value={eventID} />
     {event.pot_id && <Detail label="实例 ID" value={event.pot_id} />}

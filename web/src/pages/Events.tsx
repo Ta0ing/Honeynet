@@ -7,13 +7,20 @@ import { api, formatTime } from '../api';
 import PageHeader from '../components/PageHeader';
 import { EventEvidenceDrawer, useOpenEvidence } from '../components/EventEvidence';
 import {
-  detectionsOf, DetectionRisk, displayNodeAddress, displayNodeName, eventColor, evidenceByteLength, observedNodeAddress, payloadOf,
-  interactionEvents, requestSummary, threatIntelOf, ThreatIntelTags, useNarrowEventList,
+  detectionsOf, DetectionRisk, displayNodeAddress, displayNodeName, eventColor, evidenceByteLength, ingressModeMeta,
+  observedNodeAddress, payloadOf, ProvenanceTag, interactionEvents, requestSummary, threatIntelOf, ThreatIntelTags,
+  useNarrowEventList,
 } from '../components/eventPresentation';
+import { domainLabel, useNetworkDomains } from '../domains';
 import { buildServiceNameMap, eventTypeLabel, formatHostPort, preferredNodeAddress, RISK_LEVELS, riskMeta, serviceName } from '../presentation';
 
 const EVENT_TOTAL_REFRESH_INTERVAL_MS = 60_000;
 const riskOptions = [...RISK_LEVELS.map((value) => ({ value, label: riskMeta(value).label })), { value: 'unrated', label: '未评级' }];
+const ingressOptions = [
+  { value: 'direct', label: '直连命中' },
+  { value: 'waf_traction', label: 'WAF 牵引' },
+  { value: 'darkip_migration', label: '空闲 IP 迁移' },
+];
 const eventTypes = ['web.credential', 'web.request', ...interactionEvents, 'port.scan', 'ssh.credential', 'decoy.file', 'decoy.network'];
 
 function normalizedTime(value: string) {
@@ -27,6 +34,8 @@ function eventFilters(params: URLSearchParams) {
     src_ip: value('src_ip'),
     src_ip_match: value('src_ip_match') === 'exact' ? 'exact' : '',
     dst_ip: value('dst_ip').trim(), pot_id: value('pot_id').trim(),
+    ingress_mode: ingressOptions.find((option) => option.value === value('ingress_mode'))?.value || '',
+    network_domain_id: (value('network_domain_id') || value('domain_id')).trim(),
     node_id: value('node_id'), service: value('service'), event_type: value('event_type'),
     risk_level: riskOptions.find((option) => option.value === value('risk_level'))?.value || '',
     from: normalizedTime(value('from')), to: normalizedTime(value('to')),
@@ -47,9 +56,14 @@ function withSelection(options: { value: string; label: string }[], selected: st
 }
 
 function exportEvents(items: any[], serviceNames: Map<string, string>, nodes: Map<string, any>) {
-  const rows = [['时间', '攻击行为', '来源IP', '来源端口', '威胁情报标签', '被攻击节点', '节点地址', '目标端口', '蜜罐服务', '地理位置']];
+  const rows = [['时间', '攻击行为', '流量来源', '网络域', '来源IP', '来源端口', '威胁情报标签', '被攻击节点', '节点地址', '目标端口', '蜜罐服务', '地理位置']];
   items.forEach((row) => {
-    rows.push([row.ts, eventTypeLabel(row.event_type), row.src_ip, row.src_port, (threatIntelOf(row)?.tags || []).join('；'), displayNodeName(row, nodes), displayNodeAddress(row, nodes), row.dst_port, row.service_name || serviceName(row.service, serviceNames), row.geo]);
+    rows.push([
+      row.ts, eventTypeLabel(row.event_type), ingressModeMeta(row.ingress_mode || row.provenance?.ingress_mode).label,
+      row.network_domain_name || '默认网络域', row.src_ip, row.src_port,
+      (threatIntelOf(row)?.tags || []).join('；'), displayNodeName(row, nodes), displayNodeAddress(row, nodes),
+      row.dst_port, row.service_name || serviceName(row.service, serviceNames), row.geo,
+    ]);
   });
   const csv = rows.map((row) => row.map((value) => `"${String(value ?? '').replaceAll('"', '""')}"`).join(',')).join('\n');
   const anchor = document.createElement('a');
@@ -94,6 +108,7 @@ function EventList({ filters, pageSize, setPageSize }: { filters: EventFilters; 
   });
   const services = useQuery<any>({ queryKey: ['services', 'display-catalog'], queryFn: () => api.get('/pot-services?page_size=200&include_retired=1') });
   const nodes = useQuery<any>({ queryKey: ['nodes', 'event-display'], queryFn: () => api.get('/nodes?page_size=200') });
+  const { domainMap, hasMultiDomain, options: domainOptions } = useNetworkDomains();
   const items = query.data?.items || [];
   const maxPage = Number(query.data?.max_page || 100);
   const browsableTotal = Math.min(knownTotal ?? 0, pageSize * maxPage);
@@ -124,9 +139,12 @@ function EventList({ filters, pageSize, setPageSize }: { filters: EventFilters; 
     : <Typography.Text type="secondary">缺少 ID</Typography.Text>;
   const behavior = (row: any) => {
     const hit = detectionsOf(row)[0];
-    return <div className="event-hit-label">
-      {(hit || filters.risk_level === 'unrated') && <DetectionRisk hit={hit} />}
-      <span title={row.event_type}>{hit?.name || eventTypeLabel(row.event_type)}</span>
+    return <div className="entity-cell">
+      <div className="event-hit-label">
+        {(hit || filters.risk_level === 'unrated') && <DetectionRisk hit={hit} />}
+        <span title={row.event_type}>{hit?.name || eventTypeLabel(row.event_type)}</span>
+      </div>
+      <ProvenanceTag row={row} showDomain={hasMultiDomain} />
     </div>;
   };
   const target = (row: any) => {
@@ -166,10 +184,14 @@ function EventList({ filters, pageSize, setPageSize }: { filters: EventFilters; 
     </div> },
     { title: '攻击行为', render: (_: any, row: any) => {
       const hits = detectionsOf({ detections: row.events.flatMap(detectionsOf) });
-      return <Space wrap>{hits.length
-        ? hits.slice(0, 3).map((hit, index) => <div key={`${hit.rule_key}-${index}`} className="event-hit-label"><DetectionRisk hit={hit} /><span>{hit.name}</span></div>)
-        : [...row.types].slice(0, 4).map((type: any) => <Tag key={type} color={eventColor(type)} title={type}>{eventTypeLabel(type)}</Tag>)}
-      </Space>;
+      const sample = row.events.find((item: any) => item.ingress_mode && item.ingress_mode !== 'direct') || row.events[0];
+      return <div className="entity-cell">
+        <Space wrap>{hits.length
+          ? hits.slice(0, 3).map((hit, index) => <div key={`${hit.rule_key}-${index}`} className="event-hit-label"><DetectionRisk hit={hit} /><span>{hit.name}</span></div>)
+          : [...row.types].slice(0, 4).map((type: any) => <Tag key={type} color={eventColor(type)} title={type}>{eventTypeLabel(type)}</Tag>)}
+        </Space>
+        {sample && <ProvenanceTag row={sample} showDomain={hasMultiDomain} />}
+      </div>;
     } },
     { title: '最近事件时间', dataIndex: 'last_seen', render: formatTime, width: 190 },
   ];
@@ -203,15 +225,16 @@ function EventList({ filters, pageSize, setPageSize }: { filters: EventFilters; 
       refreshEvents();
     }
   };
-  const targetCondition = (key: 'pot_id' | 'dst_ip', label: string) => {
+  const targetCondition = (key: 'pot_id' | 'dst_ip' | 'ingress_mode' | 'network_domain_id', label: string, displayValue?: string) => {
     if (!filters[key]) return null;
     const remove = () => {
       const params = new URLSearchParams(searchParams);
       params.delete(key);
+      if (key === 'network_domain_id') params.delete('domain_id');
       setSearchParams(params, { replace: true });
     };
     return <span className="event-target-condition">
-      <span>{label} <code>{filters[key]}</code></span>
+      <span>{label} <code>{displayValue || filters[key]}</code></span>
       <Button aria-label={`清除${label}`} type="text" size="mini" shape="circle" icon={<IconClose />} onClick={remove} />
     </span>;
   };
@@ -269,7 +292,11 @@ function EventList({ filters, pageSize, setPageSize }: { filters: EventFilters; 
           onPressEnter={() => applyFilters()} onChange={(value) => setDraft({ ...draft, dst_ip: value })} />
         <Input allowClear placeholder="实例 ID" aria-label="实例 ID" value={draft.pot_id}
           onPressEnter={() => applyFilters()} onChange={(value) => setDraft({ ...draft, pot_id: value })} />
-        <span>按事件记录精确匹配，目标 IP 以 Agent 观测为准。</span>
+        <Select allowClear placeholder="流量来源路径" aria-label="流量来源路径" value={draft.ingress_mode || undefined}
+          onChange={(value) => setDraft({ ...draft, ingress_mode: value || '' })} options={ingressOptions} />
+        {hasMultiDomain && <Select allowClear placeholder="所属网络域" aria-label="所属网络域" value={draft.network_domain_id || undefined}
+          onChange={(value) => setDraft({ ...draft, network_domain_id: value || '' })} options={domainOptions} />}
+        <span>按事件记录精确匹配，目标 IP 与来源路径以 Agent 校验为准。</span>
       </div>}
       <div className="event-filter-actions">
         <DatePicker.RangePicker showTime format="YYYY-MM-DD HH:mm:ss"
@@ -283,7 +310,10 @@ function EventList({ filters, pageSize, setPageSize }: { filters: EventFilters; 
           <Button onClick={() => applyFilters(true)}>重置</Button>
           <Button type="text" aria-label="目标筛选" aria-expanded={editTarget} aria-controls="event-target-fields" icon={<IconFilter />}
             onClick={() => {
-              if (editTarget) setDraft({ ...draft, dst_ip: filters.dst_ip, pot_id: filters.pot_id });
+              if (editTarget) setDraft({
+                ...draft, dst_ip: filters.dst_ip, pot_id: filters.pot_id,
+                ingress_mode: filters.ingress_mode, network_domain_id: filters.network_domain_id,
+              });
               setEditTarget(!editTarget);
             }}>目标</Button>
         </Space>
@@ -292,11 +322,13 @@ function EventList({ filters, pageSize, setPageSize }: { filters: EventFilters; 
       </div>
     </div>
     {query.isError && <Alert type="warning" content="事件查询暂不可用，请稍后刷新。" style={{ marginBottom: 16 }} />}
-    {(filters.from || filters.to || filters.dst_ip || filters.pot_id || filters.src_ip_match) && <div className="event-range">
+    {(filters.from || filters.to || filters.dst_ip || filters.pot_id || filters.src_ip_match || filters.ingress_mode || filters.network_domain_id) && <div className="event-range">
       {(filters.from || filters.to) && <span>{filters.from ? formatTime(filters.from) : '不限'} — {filters.to ? formatTime(filters.to) : '不限'}</span>}
       {filters.src_ip && filters.src_ip_match === 'exact' && <span>来源仅限 {filters.src_ip}</span>}
       {targetCondition('dst_ip', '目标 IP')}
       {targetCondition('pot_id', '实例 ID')}
+      {targetCondition('ingress_mode', '流量来源', ingressOptions.find((o) => o.value === filters.ingress_mode)?.label)}
+      {targetCondition('network_domain_id', '网络域', domainLabel(filters.network_domain_id, undefined, domainMap))}
     </div>}
     <Tabs activeTab={view} onChange={changeView} className="view-tabs"><Tabs.TabPane key="grouped" title="聚合视图" /><Tabs.TabPane key="raw" title="原始事件" /></Tabs>
     <div className="table-panel">

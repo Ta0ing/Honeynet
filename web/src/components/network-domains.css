@@ -1,0 +1,76 @@
+.network-domains {
+  color: var(--text-1);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.nd-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 14px;
+}
+.nd-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.nd-item {
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 8px;
+}
+.nd-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.nd-item-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.nd-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.nd-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.nd-form, .nd-import {
+  display: grid;
+  gap: 12px;
+}
+.nd-form label, .nd-import label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.nd-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.nd-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+@media (max-width: 480px) {
+  .nd-pair {
+    grid-template-columns: 1fr;
+  }
+}

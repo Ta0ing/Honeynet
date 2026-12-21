@@ -26,4 +26,9 @@ export const errorMessage = (error: unknown) => {
   return error instanceof Error ? error.message : '请求失败';
 };
 
+export const errorCode = (error: unknown) => {
+  if (axios.isAxiosError(error)) return String(error.response?.data?.code || '');
+  return '';
+};
+
 export const formatTime = (value?: string) => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—';

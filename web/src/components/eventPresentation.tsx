@@ -158,3 +158,71 @@ export function ThreatIntelTags({ row, compact = false }: { row: any; compact?: 
   const values = Array.isArray(intelligence.tags) ? intelligence.tags : [...(intelligence.labels || []), ...(intelligence.behaviors || [])];
   return <Space size={4} wrap={!compact} className="threat-intel-tags"><Tag color={threatIntelColor(Number(intelligence.level || 0))}>情报命中</Tag>{values.slice(0, compact ? 1 : 6).map((tag: string) => <Tag key={tag}>{tag}</Tag>)}</Space>;
 }
+
+export type ProvenanceInfo = {
+  ingress_mode?: string;
+  domain_id?: string;
+  verified_by?: string;
+  proxy_peer_ip?: string;
+  waf_id?: string;
+  traction_rule_id?: string;
+  lease_id?: string;
+  darkip_mode?: string;
+  migrated_ip?: string;
+  original_host?: string;
+  original_uri?: string;
+};
+
+const ingressLabels: Record<string, { label: string; color: string }> = {
+  direct: { label: '直连命中', color: 'gray' },
+  waf_traction: { label: 'WAF 牵引', color: 'arcoblue' },
+  darkip_migration: { label: '空闲 IP 迁移', color: 'purple' },
+};
+
+const verifiedByLabels: Record<string, string> = {
+  hmac: 'HMAC 签名校验',
+  cidr: '可信代理 CIDR',
+  proxy_protocol: 'PROXY Protocol',
+};
+
+const darkipModeLabels: Record<string, string> = {
+  l3_sinkhole_route: 'L3 黑洞路由',
+  l3_pbr: 'L3 策略路由 (PBR)',
+  l2_guarded_claim: 'L2 空闲声明',
+};
+
+export function provenanceOf(row: any): ProvenanceInfo | undefined {
+  if (row?.provenance && typeof row.provenance === 'object') return row.provenance;
+  const payload = payloadOf(row);
+  return payload?.provenance && typeof payload.provenance === 'object' ? payload.provenance : undefined;
+}
+
+export function ingressModeOf(row: any) {
+  const raw = String(row?.ingress_mode || provenanceOf(row)?.ingress_mode || '').trim().toLowerCase();
+  return raw === 'waf_traction' || raw === 'darkip_migration' ? raw : 'direct';
+}
+
+export function ingressModeMeta(mode?: string) {
+  const key = String(mode || '').trim().toLowerCase();
+  return ingressLabels[key] || ingressLabels.direct;
+}
+
+export function verifiedByLabel(value?: string) {
+  return verifiedByLabels[String(value || '').trim().toLowerCase()] || value || '—';
+}
+
+export function darkipModeLabel(value?: string) {
+  return darkipModeLabels[String(value || '').trim().toLowerCase()] || value || '—';
+}
+
+export function ProvenanceTag({ row, showDirect = false, showDomain = false }: { row: any; showDirect?: boolean; showDomain?: boolean }) {
+  const mode = ingressModeOf(row);
+  const domainName = String(row?.network_domain_name || '').trim();
+  const hasNonDirect = mode !== 'direct';
+  if (!hasNonDirect && !showDirect && !(showDomain && domainName)) return null;
+  const meta = ingressModeMeta(mode);
+  return <Space size={4} wrap>
+    {(hasNonDirect || showDirect) && <Tag size="small" color={meta.color}>{meta.label}</Tag>}
+    {showDomain && domainName && <Tag size="small">{domainName}</Tag>}
+  </Space>;
+}

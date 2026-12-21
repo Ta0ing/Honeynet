@@ -19,6 +19,7 @@ const Releases = lazy(() => import('./pages/Releases'));
 const Scanners = lazy(() => import('./pages/Scanners'));
 const Credentials = lazy(() => import('./pages/Credentials'));
 const Services = lazy(() => import('./pages/Services'));
+const Steering = lazy(() => import('./pages/Steering'));
 const SecurityScreen = lazy(() => import('./pages/SecurityScreen'));
 const DetectionRules = lazy(() => import('./pages/DetectionRules'));
 const AIAnalysis = lazy(() => import('./pages/AIAnalysis'));
@@ -38,6 +39,7 @@ export default function App() {
       <Route element={<ConsoleLayout />}>
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/nodes" element={<Nodes />} />
+        <Route path="/steering" element={<Steering />} />
         <Route path="/releases" element={<Releases />} />
         <Route path="/pots" element={<Pots />} />
         <Route path="/templates" element={<Templates />} />

@@ -40,6 +40,7 @@ const groups: NavigationGroup[] = [
     pages: [
       { path: '/nodes', label: '节点管理' },
       { path: '/pots', label: '蜜罐实例' },
+      { path: '/steering', label: '流量牵引' },
       { path: '/decoys', label: '蜜饵管理' },
       { path: '/assets', label: '资产视图' },
       { path: '/services', label: '服务管理' },
@@ -153,10 +154,18 @@ export default function ConsoleLayout() {
           queryClient.invalidateQueries({ queryKey: ['alerts'] });
         }
         if (message.type === 'event.new') queryClient.invalidateQueries({ queryKey: ['events'] });
-        if (['node.status', 'node.capabilities', 'sense.status', 'node.pots', 'pot.desired'].includes(message.type)) queryClient.invalidateQueries({ queryKey: ['nodes'] });
+        if (['node.status', 'node.capabilities', 'sense.status', 'node.pots', 'pot.desired', 'node.darkip'].includes(message.type)) queryClient.invalidateQueries({ queryKey: ['nodes'] });
         if (['pot.status', 'pot.desired', 'node.pots'].includes(message.type)) queryClient.invalidateQueries({ queryKey: ['pots'] });
         if (message.type === 'decoy.status' || message.type === 'decoy.hit') queryClient.invalidateQueries({ queryKey: ['decoys'] });
         if (message.type === 'upgrade.status') queryClient.invalidateQueries({ queryKey: ['upgrade-rollouts'] });
+        if (message.type === 'domain.updated') {
+          queryClient.invalidateQueries({ queryKey: ['network-domains'] });
+          queryClient.invalidateQueries({ queryKey: ['nodes'] });
+          queryClient.invalidateQueries({ queryKey: ['steering'] });
+        }
+        if (['steering.status', 'steering.lease', 'node.darkip'].includes(message.type)) {
+          queryClient.invalidateQueries({ queryKey: ['steering'] });
+        }
         postureChanged ||= ['node.status', 'node.pots', 'pot.status', 'pot.desired', 'decoy.status'].includes(message.type);
         if (summaryTimer === undefined) {
           const wait = nextSummary - performance.now();

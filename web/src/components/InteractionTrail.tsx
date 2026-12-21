@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef } from 'react';
-import { Alert, Button, Spin, Tag, Typography } from '@arco-design/web-react';
+import { Alert, Button, Space, Spin, Tag, Typography } from '@arco-design/web-react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useLocation } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../store';
-import { interactionSummary, interactionValue } from './eventPresentation';
+import { ingressModeMeta, interactionSummary, interactionValue } from './eventPresentation';
 
 type Step = {
   event_id: string; ts: string; step: number; turn?: number; page?: number; stage?: string;
@@ -16,7 +16,7 @@ type Trail = {
   alerts: { total: number; acknowledged: number; sent: number; pending: number; failed: number };
 };
 
-export default function InteractionTrail({ eventID }: { eventID: string }) {
+export default function InteractionTrail({ eventID, ingressMode, domainName }: { eventID: string; ingressMode?: string; domainName?: string }) {
   const user = useAuth((state) => state.user);
   const location = useLocation();
   const query = useQuery({
@@ -49,9 +49,14 @@ export default function InteractionTrail({ eventID }: { eventID: string }) {
     : s.source === 'local' ? <Tag>固定回复</Tag>
     : s.source === 'fallback' ? <Tag color="gray">本地回退</Tag>
       : s.action === 'rate_limit' ? <Tag color="orange">HTTP 429</Tag> : <Tag>已观察</Tag>;
+  const provenanceMeta = ingressMode === 'waf_traction' || ingressMode === 'darkip_migration' ? ingressModeMeta(ingressMode) : null;
   return <section className="interaction-trail" aria-label="交互轨迹">
     <div className="evidence-heading">
-      <Typography.Text bold>交互轨迹</Typography.Text>{reload}
+      <Space size={6} wrap>
+        <Typography.Text bold>交互轨迹</Typography.Text>
+        {provenanceMeta && <Tag size="small" color={provenanceMeta.color}>{provenanceMeta.label}</Tag>}
+        {domainName && provenanceMeta && <Tag size="small">{domainName}</Tag>}
+      </Space>{reload}
     </div>
     {view.truncated && <Typography.Paragraph type="secondary">步骤可能不完整。下方仅统计本次展示的记录，最多 64 条。</Typography.Paragraph>}
     <ol>{items.map((step) => {

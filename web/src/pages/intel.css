@@ -69,6 +69,7 @@
 .source-identity strong { text-wrap: balance; }
 .source-identity strong, .source-volume strong { font-size: 14px; color: var(--text-1); font-weight: 600; }
 .source-identity small { display: block; font-size: 12px; }
+.source-provenance { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .source-rank { flex: none; width: 18px; font-size: 12px; text-align: right; color: var(--text-2); }
 .source-volume > span, .source-reach span, .ioc-label { display: none; }
 .source-volume-meter { margin: 4px 0; height: 4px; background: var(--border); border-radius: 2px; }

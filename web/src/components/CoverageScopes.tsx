@@ -1,9 +1,10 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { Alert, Button, Drawer, Empty, Input, Message, Pagination, Popconfirm } from '@arco-design/web-react';
+import { Alert, Button, Drawer, Empty, Input, Message, Pagination, Popconfirm, Select } from '@arco-design/web-react';
 import { IconArrowRight, IconRefresh } from '@arco-design/web-react/icon';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, errorMessage, formatTime } from '../api';
+import { DEFAULT_DOMAIN_ID, domainLabel, useNetworkDomains } from '../domains';
 import { useAuth } from '../store';
 import { importAddresses } from './CoverageScopesImport';
 import './coverage-scopes.css';
@@ -16,12 +17,14 @@ const statusLabels = {
 };
 const reasonLabels: Record<string, string> = {
   loopback_only: '仅监听本机', wildcard: '通配监听，未确认此 IP', unknown_bind: '监听地址不明',
-  vlan_conflict: '同一 IP 标注了不同 VLAN', stale_heartbeat: '心跳已过期', no_heartbeat: '等待当前连接的心跳',
+  vlan_conflict: '同一 IP 标注了不同 VLAN', domain_mismatch: '节点所属网络域与清单不一致',
+  stale_heartbeat: '心跳已过期', no_heartbeat: '等待当前连接的心跳',
   incomplete_heartbeat: '心跳数据不完整', pots_unverified: '配置或监听待核实', rules_unverified: '检测规则待核实',
 };
 type Scope = {
   id: string; name: string; cidr: string; vlan: number | null; count: number;
   confirmed: number; revision: number; addresses?: string[];
+  network_domain_id?: string; network_domain_name?: string;
 };
 type Address = {
   ip: string; status: keyof typeof statusLabels; reason?: string; node_id?: string; node_name?: string;
@@ -31,8 +34,8 @@ type Listeners = { loopback: number; wildcard: number; explicit: number; unknown
 type Result = { observed_at: string; valid_until: string; total: number; listeners: Listeners } & (
   { scope: Scope; items: Address[] } | { scope?: never; items: Scope[] }
 );
-type Draft = { id?: string; revision?: number; name: string; cidr: string; vlan: string; hosts: string };
-const blank: Draft = { name: '', cidr: '', vlan: '', hosts: '' };
+type Draft = { id?: string; revision?: number; name: string; cidr: string; vlan: string; network_domain_id?: string; hosts: string };
+const blank: Draft = { name: '', cidr: '', vlan: '', network_domain_id: '', hosts: '' };
 
 function completeInventory(data: Result, id: string, gaps: boolean) {
   const counts = data?.listeners;
@@ -81,10 +84,14 @@ function AddressRow({ row, canManage }: { row: Address; canManage: boolean }) {
   </li>;
 }
 
-function ScopeName({ scope }: { scope: Scope }) {
+function ScopeName({ scope, showDomain }: { scope: Scope; showDomain?: boolean }) {
   return <div className="scope-name">
     <strong>{scope.name}</strong>
-    <span>{scope.cidr}{scope.vlan ? ` · VLAN ${scope.vlan}` : ''}</span>
+    <span>
+      {scope.cidr}
+      {scope.vlan ? ` · VLAN ${scope.vlan}` : ''}
+      {showDomain && (scope.network_domain_name || scope.network_domain_id) ? ` · ${domainLabel(scope.network_domain_id, scope.network_domain_name)}` : ''}
+    </span>
   </div>;
 }
 
@@ -102,8 +109,10 @@ function ScopePanel() {
   const [listPage, setListPage] = useState(1);
   const [detailPage, setDetailPage] = useState(1);
   const [id, setID] = useState('');
+  const [domainFilter, setDomainFilter] = useState('');
   const [gaps, setGaps] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const { hasMultiDomain, options: domainOptions } = useNetworkDomains();
   const file = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState<{ error?: boolean; text: string }>();
@@ -112,13 +121,13 @@ function ScopePanel() {
   const changePage = id ? setDetailPage : setListPage;
   const select = (next: string) => { setID(next); setGaps(false); setDetailPage(1); };
   const query = useQuery({
-    queryKey: ['operations', 'coverage-scopes', user?.id, user?.role, id, page, gaps],
+    queryKey: ['operations', 'coverage-scopes', user?.id, user?.role, id, page, gaps, domainFilter],
     enabled: !draft,
     gcTime: 0,
     queryFn: async ({ signal }) => {
       const start = Date.now();
       const data = await api.get<unknown, Result>(id ? `${endpoint}/${encodeURIComponent(id)}` : endpoint, {
-        params: { page, page_size: pageSize, view: gaps ? 'gaps' : undefined }, signal,
+        params: { page, page_size: pageSize, view: gaps ? 'gaps' : undefined, network_domain_id: !id && domainFilter ? domainFilter : undefined }, signal,
       });
       const expires = start + (Date.parse(data?.valid_until) - Date.parse(data?.observed_at));
       if (!Number.isFinite(expires) || !completeInventory(data, id, gaps)) {
@@ -153,7 +162,8 @@ function ScopePanel() {
         throw new Error('请填写清单名称、网段和 1 至 256 个 IP 地址');
       }
       if (d.vlan && (!/^\d+$/.test(d.vlan) || +d.vlan < 1 || +d.vlan > 4094)) throw new Error('VLAN 须为 1 至 4094 之间的整数');
-      const payload = { name: d.name.trim(), cidr: d.cidr.trim(), vlan: d.vlan ? +d.vlan : null, addresses, revision: d.revision };
+      const payload: Record<string, unknown> = { name: d.name.trim(), cidr: d.cidr.trim(), vlan: d.vlan ? +d.vlan : null, addresses, revision: d.revision };
+      if (hasMultiDomain || d.network_domain_id) payload.network_domain_id = d.network_domain_id || DEFAULT_DOMAIN_ID;
       const saved = d.id
         ? await api.put<unknown, { id: string }>(`${endpoint}/${encodeURIComponent(d.id)}`, payload)
         : await api.post<unknown, { id: string }>(endpoint, payload);
@@ -172,8 +182,8 @@ function ScopePanel() {
     setNotice(undefined);
     setDraft(s ? {
       id: s.id, revision: s.revision, name: s.name, cidr: s.cidr,
-      vlan: s.vlan?.toString() ?? '', hosts: s.addresses!.join('\n'),
-    } : blank);
+      vlan: s.vlan?.toString() ?? '', network_domain_id: s.network_domain_id || '', hosts: s.addresses!.join('\n'),
+    } : { ...blank, network_domain_id: domainFilter || (hasMultiDomain ? DEFAULT_DOMAIN_ID : '') });
   };
   const appendFile = async (source: File) => {
     if (!draft) return;
@@ -196,6 +206,10 @@ function ScopePanel() {
   }}>
     <strong>{draft.id ? '编辑清单' : '新建清单'}</strong>
     <label>清单名称<Input autoFocus maxLength={64} value={draft.name} placeholder="例如 研发办公区" onChange={name => setDraft({ ...draft, name })} /></label>
+    {hasMultiDomain && <label>所属网络域
+      <Select value={draft.network_domain_id || DEFAULT_DOMAIN_ID} options={domainOptions}
+        onChange={network_domain_id => setDraft({ ...draft, network_domain_id })} />
+    </label>}
     <label>网段 CIDR<Input value={draft.cidr} placeholder="192.0.2.0/24 或 2001:db8::/64" onChange={cidr => setDraft({ ...draft, cidr })} /></label>
     <label>VLAN（可选）<Input inputMode="numeric" value={draft.vlan} placeholder="1 至 4094" onChange={vlan => setDraft({ ...draft, vlan })} /></label>
     <label>需保护的 IP 地址<Input.TextArea rows={6} disabled={importing || write.isPending} value={draft.hosts}
@@ -223,6 +237,8 @@ function ScopePanel() {
     <div className="scope-tools">
       {id && <Button size="small" onClick={() => { write.reset(); select(''); }}>返回清单</Button>}
       {!id && admin && <Button type="primary" size="small" onClick={() => edit()}>新建清单</Button>}
+      {!id && hasMultiDomain && <Select allowClear size="small" placeholder="全部网络域" aria-label="筛选网络域" style={{ width: 155 }}
+        value={domainFilter || undefined} options={domainOptions} onChange={next => { setDomainFilter(next || ''); setListPage(1); }} />}
       {fresh && scope && admin && <>
         <Button size="small" disabled={write.isPending || scope.addresses?.length !== scope.count} onClick={() => edit(scope)}>编辑</Button>
         <Popconfirm title="移除这份清单？节点和蜜罐保持不变。" okText="确认移除" onOk={() => write.mutate({ remove: scope })}>
@@ -235,7 +251,7 @@ function ScopePanel() {
     {!fresh || !data ? <Alert type={query.isFetching ? 'info' : 'warning'} content={query.isFetching ? '正在读取清单…' : '清单或巡检结果暂不可用，请刷新。'} /> :
       <>
         {data.scope ? <>
-          <div className="scope-heading"><ScopeName scope={data.scope} /><CoverageCount scope={data.scope} /></div>
+          <div className="scope-heading"><ScopeName scope={data.scope} showDomain={hasMultiDomain} /><CoverageCount scope={data.scope} /></div>
           <p>只计入唯一匹配节点主地址、实例明确绑定且运行已核实的 IP。通配监听不计入，未验证网络可达性或业务身份。</p>
           <Button size="small" type={gaps ? 'primary' : 'secondary'} aria-pressed={gaps}
             onClick={() => { setGaps(!gaps); setDetailPage(1); }}>仅看待核实（{data.scope.count - data.scope.confirmed}）</Button>
@@ -246,7 +262,7 @@ function ScopePanel() {
           <p>业务地址覆盖率按每份清单内的去重 IP 计算。VLAN 为手工标签，结果不代表整段网络。</p>
           {data.total === 0 ? <Empty description={admin ? '尚无清单，请添加已授权的 IP 地址' : '暂无授权清单，请联系管理员'} /> :
           <ul>{data.items.map(row => <li key={row.id}><button type="button" className="scope-open" onClick={() => select(row.id)}>
-            <ScopeName scope={row} /><CoverageCount scope={row} /><IconArrowRight />
+            <ScopeName scope={row} showDomain={hasMultiDomain} /><CoverageCount scope={row} /><IconArrowRight />
           </button></li>)}</ul>}
         </>}
         {data.total > pageSize && <Pagination simple current={page} total={data.total} pageSize={pageSize} onChange={changePage} />}

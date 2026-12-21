@@ -1,3 +1,5 @@
+import { Message } from '@arco-design/web-react';
+
 export type ServiceCatalogItem = { code?: string; name?: string };
 export type NodeDisplayItem = {
   id?: string;
@@ -115,4 +117,48 @@ export function formatHostPort(host: string, port?: number) {
   if (!value) return port ? `:${port}` : '等待节点上报';
   const displayHost = value.includes(':') && !value.startsWith('[') ? `[${value}]` : value;
   return port ? `${displayHost}:${port}` : displayHost;
+}
+
+const osLabels: Record<string, string> = {
+  linux: 'Linux',
+  darwin: 'macOS (Darwin)',
+  windows: 'Windows',
+};
+
+export function osLabel(os?: string) {
+  const key = String(os || '').trim().toLowerCase();
+  return osLabels[key] || os || '—';
+}
+
+const transportLabels: Record<string, string> = {
+  direct: '直连',
+  http_proxy: 'HTTP 代理',
+  socks5: 'SOCKS5 代理',
+  relay: '中继接入',
+};
+
+export function transportModeLabel(mode?: string) {
+  const key = String(mode || '').trim().toLowerCase();
+  return transportLabels[key] || (mode ? mode : '直连');
+}
+
+export async function copyText(value: string, success = '已复制到剪贴板') {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+    } else {
+      const textarea = document.createElement('textarea');
+      textarea.value = value;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const copied = document.execCommand('copy');
+      textarea.remove();
+      if (!copied) throw new Error('copy failed');
+    }
+    Message.success(success);
+  } catch {
+    Message.error('复制失败，请手动选择复制');
+  }
 }

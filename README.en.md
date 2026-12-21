@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [繁體中文](README.zh-TW.md) · **English**
 
-Honeynet is a deception platform for Linux and Windows. Deploy honeypots and decoys on authorized hosts, trace an alert back to the visit that triggered it, and check which addresses have active listeners and which nodes still have events to send.
+Honeynet is a deception platform for Linux, macOS (Darwin) and Windows. Deploy honeypots, decoys and traffic steering on authorized hosts, trace alerts by network domain and provenance (direct hit, WAF traction, or dark-IP migration), and check which addresses have active listeners and which nodes still have events to send.
 
 [Download v0.28.2](https://github.com/Ta0ing/Honeynet/releases/tag/v0.28.2) · [Try it on Linux](#try-it-on-linux) · [Windows setup](#windows-setup) · [Upgrades and recovery](#upgrades-and-recovery) · [Operator guide](docs/guide.md) · [Changelog](CHANGELOG.md)
 
@@ -19,7 +19,8 @@ Honeynet is a deception platform for Linux and Windows. Deploy honeypots and dec
 | Task | What to check | Lab screenshot |
 | --- | --- | --- |
 | [Deploy a honeypot](docs/guide.md#创建蜜罐) | Choose a protocol, web resource or custom template supported by the node. Check that the node applied the configuration and started listening. | [Instance settings](docs/screenshots/instances.png) |
-| [Investigate an alert](docs/guide.md#值班排查) | Open the triggering event and see which services the same source visited during that period. | [Monitoring dashboard](docs/screenshots/monitor.png) |
+| [Traffic steering](docs/guide.md#流量牵引与空闲-ip-迁移) | Manage domain-scoped WAF traction (OpenResty / Nginx / SafeLine) and dark-IP migration with digest-verified routing receipts and kill-switch bypass. | — |
+| [Investigate an alert](docs/guide.md#值班排查) | Open the triggering event and see which services the same source visited and its ingress provenance. | [Monitoring dashboard](docs/screenshots/monitor.png) |
 | [Review a session](docs/reviews/2026-12-12-honeynet-interactions.md) | See what generated each response on a web status page, in Chinese or English chat, or in a simulated SSH or Telnet session. | [Interaction timeline](docs/screenshots/interaction-timeline.png) |
 | [Diagnose delivery delays](docs/guide.md#投递异常) | Compare heartbeats, pending events and acknowledgment latency to see whether the queue is draining. | [Node health](docs/screenshots/agent-health.png) |
 | [Hand over a shift](docs/guide.md#pi-运营简报) | The Pi briefing shows deployment acknowledgments, model configuration and actual responses separately. Add unresolved items to [your follow-ups](docs/reviews/2026-12-12-operations-followup.md). | [Pi briefing](docs/screenshots/pi-review.png) |
