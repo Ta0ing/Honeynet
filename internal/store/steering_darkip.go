@@ -47,6 +47,8 @@ type DarkIPLease struct {
 	DeviceReceiptNote   string     `json:"device_receipt_note,omitempty" gorm:"size:512"`
 	YieldReason         string     `json:"yield_reason,omitempty" gorm:"size:512"`
 	YieldedAt           *time.Time `json:"yielded_at,omitempty"`
+	CatchAllPorts       bool       `json:"catch_all_ports" gorm:"not null;default:false"`
+	CatchAllBanner      string     `json:"catch_all_banner,omitempty" gorm:"size:256"`
 	Revision            int64      `json:"revision" gorm:"not null;default:1"`
 }
 

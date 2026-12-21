@@ -110,8 +110,8 @@ func ingestTestAPIForDB(t *testing.T, db *gorm.DB, eventStore analytics.Store) *
 	if err := db.AutoMigrate(
 		&store.NetworkDomain{}, &store.NodeDomainBinding{},
 		&store.TractionConnector{}, &store.TractionPolicy{}, &store.TractionLease{},
-		&store.NetworkDevice{}, &store.DarkIPLease{}, &store.SteeringDelivery{},
-		&store.AttackEvent{}, &store.EventReceipt{}, &store.Decoy{}, &store.Alert{},
+		&store.NetworkDevice{}, &store.DarkIPLease{}, &store.BGPPeer{}, &store.SteeringDelivery{},
+		&store.AttackEvent{}, &store.EventReceipt{}, &store.Decoy{}, &store.CanaryBreadcrumb{}, &store.Alert{},
 		&store.AlertRule{}, &store.AlertChannel{}, &store.AlertDelivery{}, &store.IOC{},
 	); err != nil {
 		t.Fatal(err)

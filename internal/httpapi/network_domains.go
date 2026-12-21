@@ -1007,6 +1007,16 @@ func (a *API) buildDomainProtectedSet(tx *gorm.DB, domainID, excludeDarkIPLeaseI
 			return nil, nil, err
 		}
 
+		// Configured BGP peer router IPs (never hijack or sinkhole a BGP peer!).
+		var bgpPeers []store.BGPPeer
+		if err := tx.Select("peer_ip", "router_id").Find(&bgpPeers).Error; err == nil {
+			for _, bp := range bgpPeers {
+				inputs.DomainProtected = append(inputs.DomainProtected, bp.PeerIP, bp.RouterID)
+			}
+		} else if !isMissingTableError(err) {
+			return nil, nil, err
+		}
+
 		// Active / candidate Dark-IP leases in this domain.
 		var darkLeases []store.DarkIPLease
 		dq := tx.Select("id", "dark_ip").Where("domain_id = ? AND active_slot IS NOT NULL", domainID)

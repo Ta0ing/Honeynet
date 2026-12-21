@@ -51,8 +51,8 @@ func startRoundTripAgent(t *testing.T, api *API, dir string, intercept func(http
 	check(db.AutoMigrate(
 		&store.NetworkDomain{}, &store.NodeDomainBinding{},
 		&store.TractionConnector{}, &store.TractionPolicy{}, &store.TractionLease{},
-		&store.NetworkDevice{}, &store.DarkIPLease{}, &store.SteeringDelivery{},
-		&store.Node{}, &store.NodeSenseConfig{}, &store.PotInstance{}, &store.DetectionRule{},
+		&store.NetworkDevice{}, &store.DarkIPLease{}, &store.BGPPeer{}, &store.SteeringDelivery{},
+		&store.Node{}, &store.NodeSenseConfig{}, &store.PotInstance{}, &store.Decoy{}, &store.CanaryBreadcrumb{}, &store.DetectionRule{},
 	))
 	check(store.EnsureDefaultNetworkDomain(db))
 	check(db.FirstOrCreate(&store.PotService{Code: "http", Name: "HTTP", DefaultPort: 8080}).Error)

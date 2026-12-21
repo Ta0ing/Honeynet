@@ -92,6 +92,7 @@ func (a *API) steeringRoutes(authed *gin.RouterGroup) {
 	tr.POST("/kill-switch", requireRoles("admin", "operator"), limitRequestBody(8<<10), a.toggleTractionKillSwitch)
 
 	a.darkIPRoutes(st)
+	a.bgpRoutes(st)
 }
 
 func (a *API) resolveSteeringEndpoint(connectorType, connectorID string) (bool, string, string, error) {
@@ -206,6 +207,7 @@ func (a *API) steeringSummary(c *gin.Context) {
 			"active_leases":           count(&store.DarkIPLease{}, "status = ? AND active_slot IS NOT NULL", "active"),
 			"conflict_yielded_leases": count(&store.DarkIPLease{}, "status = ?", "conflict_yielded"),
 		},
+		"bgp": a.bgpSummaryCounts(db),
 		"deliveries": gin.H{
 			"pending": count(&store.SteeringDelivery{}, "status IN ?", []string{"pending", "sending", "retrying"}),
 			"failed":  count(&store.SteeringDelivery{}, "status = ?", "failed"),

@@ -58,6 +58,9 @@ func (a *API) listEvents(c *gin.Context) {
 		return
 	}
 	domainFilter := queryDomainFilter(c)
+	canaryOnly := c.Query("canary_only") == "1" || strings.EqualFold(c.Query("canary_only"), "true")
+	breadcrumbFilter := strings.TrimSpace(c.Query("breadcrumb_id"))
+	hasArtifacts := c.Query("has_artifacts") == "1" || strings.EqualFold(c.Query("has_artifacts"), "true")
 	if a.analytics != nil {
 		baseFilter := analytics.EventFilter{
 			NodeID: c.Query("node_id"), PotID: c.Query("pot_id"), Service: c.Query("service"),
@@ -94,6 +97,22 @@ func (a *API) listEvents(c *gin.Context) {
 			return
 		}
 		views := a.enrichEventThreatIntelligence(loadEventViewsWithDisclosure(a.db, items, disclosure))
+		if canaryOnly || breadcrumbFilter != "" || hasArtifacts {
+			filtered := make([]attackEventView, 0, len(views))
+			for _, v := range views {
+				if canaryOnly && v.CanaryAttribution == nil {
+					continue
+				}
+				if breadcrumbFilter != "" && (v.CanaryAttribution == nil || v.CanaryAttribution.BreadcrumbID != breadcrumbFilter) {
+					continue
+				}
+				if hasArtifacts && len(v.Artifacts) == 0 {
+					continue
+				}
+				filtered = append(filtered, v)
+			}
+			views = filtered
+		}
 		if disclosure.explicitReveal {
 			if err := a.auditEventReveal(c, "", "list"); err != nil {
 				fail(c, http.StatusServiceUnavailable, "AUDIT_UNAVAILABLE", "敏感原文查看审计暂不可用，请稍后重试")
@@ -120,6 +139,15 @@ func (a *API) listEvents(c *gin.Context) {
 	q := a.db.WithContext(c.Request.Context()).Model(&store.AttackEvent{})
 	q = filterEventRisk(q, risk)
 	q = filterEventProvenanceSQL(q, a.db, ingressMode, domainFilter)
+	if canaryOnly {
+		q = q.Where("tags LIKE ?", store.LikePattern(`"`+protocol.TagCanaryPivot+`"`))
+	}
+	if breadcrumbFilter != "" {
+		q = q.Where("payload LIKE ?", store.LikePattern(breadcrumbFilter))
+	}
+	if hasArtifacts {
+		q = q.Where("payload LIKE ?", store.LikePattern(`"`+protocol.ArtifactsKey+`":`))
+	}
 	if value := c.Query("node_id"); value != "" {
 		q = q.Where("node_id = ?", value)
 	}
@@ -177,6 +205,22 @@ func (a *API) listEvents(c *gin.Context) {
 			normalizeEventDetections(&items[index])
 		}
 		views := a.enrichEventThreatIntelligence(loadEventViewsWithDisclosure(a.db, items, disclosure))
+		if canaryOnly || breadcrumbFilter != "" || hasArtifacts {
+			filtered := make([]attackEventView, 0, len(views))
+			for _, v := range views {
+				if canaryOnly && v.CanaryAttribution == nil {
+					continue
+				}
+				if breadcrumbFilter != "" && (v.CanaryAttribution == nil || v.CanaryAttribution.BreadcrumbID != breadcrumbFilter) {
+					continue
+				}
+				if hasArtifacts && len(v.Artifacts) == 0 {
+					continue
+				}
+				filtered = append(filtered, v)
+			}
+			views = filtered
+		}
 		if disclosure.explicitReveal {
 			if err := a.auditEventReveal(c, "", "list"); err != nil {
 				fail(c, http.StatusServiceUnavailable, "AUDIT_UNAVAILABLE", "敏感原文查看审计暂不可用，请稍后重试")

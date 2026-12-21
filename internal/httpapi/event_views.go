@@ -24,15 +24,17 @@ const maskedEventCredentialValue = "••••••••"
 // be replaced with a NAT/public address.
 type attackEventView struct {
 	store.AttackEvent
-	NodeName          string               `json:"node_name"`
-	NodeAddress       string               `json:"node_address"`
-	NodePublicIP      string               `json:"node_public_ip"`
-	DisplayDstIP      string               `json:"display_dst_ip"`
-	ObservedDstIP     string               `json:"observed_dst_ip"`
-	IngressMode       string               `json:"ingress_mode"`
-	NetworkDomainID   string               `json:"network_domain_id"`
-	NetworkDomainName string               `json:"network_domain_name"`
-	Provenance        *protocol.Provenance `json:"provenance,omitempty"`
+	NodeName          string                      `json:"node_name"`
+	NodeAddress       string                      `json:"node_address"`
+	NodePublicIP      string                      `json:"node_public_ip"`
+	DisplayDstIP      string                      `json:"display_dst_ip"`
+	ObservedDstIP     string                      `json:"observed_dst_ip"`
+	IngressMode       string                      `json:"ingress_mode"`
+	NetworkDomainID   string                      `json:"network_domain_id"`
+	NetworkDomainName string                      `json:"network_domain_name"`
+	Provenance        *protocol.Provenance        `json:"provenance,omitempty"`
+	CanaryAttribution *protocol.CanaryAttribution `json:"canary_attribution,omitempty"`
+	Artifacts         []protocol.CapturedArtifact `json:"artifacts,omitempty"`
 	// SensitiveVisible is explicit response metadata. Callers can distinguish a
 	// redacted forensic view from either policy-default raw evidence or an
 	// operator-authorized reveal without inspecting payload values.
@@ -104,6 +106,7 @@ func presentAttackEvent(event store.AttackEvent, node eventNodeView) attackEvent
 		displayIP = observedIP
 	}
 	mode, dID, dName, provPtr := extractEventProvenance(event, node, nil, false)
+	canaryAttr, artifacts := extractEventCanaryAndArtifacts(event)
 	return attackEventView{
 		AttackEvent:       event,
 		NodeName:          strings.TrimSpace(node.Name),
@@ -115,7 +118,26 @@ func presentAttackEvent(event store.AttackEvent, node eventNodeView) attackEvent
 		NetworkDomainID:   dID,
 		NetworkDomainName: dName,
 		Provenance:        provPtr,
+		CanaryAttribution: canaryAttr,
+		Artifacts:         artifacts,
 	}
+}
+
+func extractEventCanaryAndArtifacts(event store.AttackEvent) (*protocol.CanaryAttribution, []protocol.CapturedArtifact) {
+	if len(event.Payload) == 0 {
+		return nil, nil
+	}
+	var payloadMap map[string]any
+	if json.Unmarshal(event.Payload, &payloadMap) != nil || len(payloadMap) == 0 {
+		return nil, nil
+	}
+	var canaryPtr *protocol.CanaryAttribution
+	if attr, ok := protocol.ReadCanaryAttribution(payloadMap); ok {
+		copyAttr := attr
+		canaryPtr = &copyAttr
+	}
+	artifacts := protocol.ReadArtifacts(payloadMap)
+	return canaryPtr, artifacts
 }
 
 // sensitiveEventKey normalizes common Agent/template naming variants before
@@ -347,6 +369,7 @@ func loadEventViewsWithDisclosure(db *gorm.DB, events []store.AttackEvent, discl
 	}
 	for _, event := range events {
 		mode, dID, dName, provPtr := extractEventProvenance(event, byID[event.NodeID], domainNames, !disclosure.includeSensitive)
+		canaryAttr, artifacts := extractEventCanaryAndArtifacts(event)
 		if !disclosure.includeSensitive {
 			event = redactAttackEvent(event)
 		}
@@ -355,6 +378,8 @@ func loadEventViewsWithDisclosure(db *gorm.DB, events []store.AttackEvent, discl
 		view.NetworkDomainID = dID
 		view.NetworkDomainName = dName
 		view.Provenance = provPtr
+		view.CanaryAttribution = canaryAttr
+		view.Artifacts = artifacts
 		view.SensitiveVisible = disclosure.includeSensitive
 		view.EvidenceRedacted = !disclosure.includeSensitive
 		view.SensitiveRedactionEnabled = disclosure.redactionEnabled

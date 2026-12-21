@@ -43,6 +43,57 @@ func normalizePotConfig(raw json.RawMessage) (map[string]any, error) {
 		}
 		config["bind"] = ip.String()
 	}
+	if value, exists := config[protocol.PotConfigTLSProfile]; exists && value != nil {
+		profile, ok := value.(string)
+		if !ok {
+			return nil, errors.New("tls_profile must be a string")
+		}
+		profile = strings.TrimSpace(profile)
+		if profile == "" {
+			delete(config, protocol.PotConfigTLSProfile)
+		} else if !protocol.ValidateTLSProfile(profile) {
+			return nil, errors.New("unsupported tls_profile")
+		} else {
+			config[protocol.PotConfigTLSProfile] = profile
+		}
+	}
+	if value, exists := config[protocol.PotConfigSSHBanner]; exists && value != nil {
+		banner, ok := value.(string)
+		if !ok {
+			return nil, errors.New("ssh_banner must be a string")
+		}
+		banner = strings.TrimSpace(banner)
+		if banner == "" {
+			delete(config, protocol.PotConfigSSHBanner)
+		} else {
+			if len(banner) > 255 || !strings.HasPrefix(banner, "SSH-2.0-") || strings.ContainsAny(banner, "\r\n\x00") {
+				return nil, errors.New("ssh_banner must start with SSH-2.0- and contain no line breaks")
+			}
+			for i := 0; i < len(banner); i++ {
+				if banner[i] < 0x20 || banner[i] > 0x7e {
+					return nil, errors.New("ssh_banner must be printable ASCII")
+				}
+			}
+			config[protocol.PotConfigSSHBanner] = banner
+		}
+	}
+	if value, exists := config[protocol.PotConfigServerHeader]; exists && value != nil {
+		hdr, ok := value.(string)
+		if !ok || len(hdr) > 255 || strings.ContainsAny(hdr, "\r\n\x00") {
+			return nil, errors.New("server_header must be a single-line string up to 255 bytes")
+		}
+		hdr = strings.TrimSpace(hdr)
+		if hdr == "" {
+			delete(config, protocol.PotConfigServerHeader)
+		} else {
+			config[protocol.PotConfigServerHeader] = hdr
+		}
+	}
+	if value, exists := config[protocol.PotConfigStatefulSandbox]; exists && value != nil {
+		if _, ok := value.(bool); !ok {
+			return nil, errors.New("stateful_sandbox must be a boolean")
+		}
+	}
 	for key := range config {
 		key = strings.ToLower(key)
 		if strings.HasPrefix(key, "ai_interaction_") || strings.HasPrefix(key, "ai_chat_") ||

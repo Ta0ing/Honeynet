@@ -97,6 +97,7 @@ type AgentGateway struct {
 	protectedResolver  func(*gorm.DB, string) []string
 	onConflictRollback func(*gorm.DB, store.DarkIPLease, time.Time) error
 	wakeSteering       func()
+	onBGPReconcile     func(string)
 }
 
 // Serialize one node's connection changes, observations and snapshots without

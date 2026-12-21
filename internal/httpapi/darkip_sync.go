@@ -97,7 +97,15 @@ func (g *AgentGateway) sendDarkIPApplyLocked(client *agentConnection) error {
 		// Collect union of protected CIDRs across the node's primary and lease domains.
 		domainSet := []string{store.EffectiveDomainID(node.PrimaryDomainID)}
 		targets := make([]protocol.DarkIPTarget, 0, len(leases))
+		catchAllPorts := false
+		catchAllBanner := ""
 		for _, lease := range leases {
+			if lease.CatchAllPorts {
+				catchAllPorts = true
+				if catchAllBanner == "" && lease.CatchAllBanner != "" {
+					catchAllBanner = lease.CatchAllBanner
+				}
+			}
 			dID := store.EffectiveDomainID(lease.DomainID)
 			if !slices.Contains(domainSet, dID) {
 				domainSet = append(domainSet, dID)
@@ -140,6 +148,8 @@ func (g *AgentGateway) sendDarkIPApplyLocked(client *agentConnection) error {
 			Revision:       node.DarkIPRevision,
 			ProtectedCIDRs: protected,
 			Leases:         targets,
+			CatchAllPorts:  catchAllPorts,
+			CatchAllBanner: catchAllBanner,
 		}
 		return nil
 	})
@@ -281,6 +291,16 @@ func (g *AgentGateway) acceptDarkIPReceipt(client *agentConnection, r protocol.D
 		d.backoff = 0
 		d.retryAt = time.Now().Add(15 * time.Second)
 	}
+	if g.onBGPReconcile != nil {
+		reconciledDomains := map[string]bool{}
+		for _, l := range updatedLeases {
+			dID := store.EffectiveDomainID(l.DomainID)
+			if !reconciledDomains[dID] {
+				reconciledDomains[dID] = true
+				g.onBGPReconcile(dID)
+			}
+		}
+	}
 	if g.console != nil {
 		g.console.Broadcast("node.darkip", gin.H{
 			"id":                       client.nodeID,
@@ -390,6 +410,9 @@ func (g *AgentGateway) handleDarkIPConflictYield(nodeID, leaseID, darkIP, reason
 	}
 	if g.wakeSteering != nil {
 		g.wakeSteering()
+	}
+	if g.onBGPReconcile != nil {
+		g.onBGPReconcile(store.EffectiveDomainID(yielded.DomainID))
 	}
 	if g.console != nil {
 		g.console.Broadcast("steering.lease", gin.H{

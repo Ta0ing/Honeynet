@@ -1,0 +1,109 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+
+	"github.com/honeynet/honeynet/internal/agent/protocol"
+	"github.com/honeynet/honeynet/internal/store"
+	"gorm.io/datatypes"
+)
+
+func TestHostPersonasApplyAndCoherenceAnalyzer(t *testing.T) {
+	api, token := newAuthedConsoleTestEnv(t)
+	router := api.consoleRouter()
+
+	// 1. GET /api/v1/personas returns all 5 built-in coherent host personas.
+	code, resp := doAuthedJSON(t, router, token, http.MethodGet, "/api/v1/personas", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/v1/personas status = %d", code)
+	}
+	items := resp["data"].(map[string]any)["items"].([]any)
+	if len(items) != 5 {
+		t.Fatalf("len(personas) = %d, want 5", len(items))
+	}
+
+	// 2. Create a node advertising full capabilities and seed contradictory Windows + Linux pots on same IP.
+	capsRaw, _ := json.Marshal([]string{
+		"pot.ssh", "pot.https", "pot.http", "pot.redis", "pot.postgresql",
+		"pot.smb", "pot.rdp", "pot.ldap", "pot.telnet", "pot.modbus", "pot.s7comm",
+	})
+	node := store.Node{
+		Base:         store.NewBase(),
+		Name:         "mixed-node-01",
+		IP:           "192.0.2.50",
+		OS:           "linux",
+		Status:       "online",
+		Capabilities: datatypes.JSON(capsRaw),
+	}
+	if err := api.db.Create(&node).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	winHTTPS := store.PotInstance{
+		Base: store.NewBase(), NodeID: node.ID, ServiceCode: "https", Name: "iis-web", Port: 443,
+		Config:        datatypes.JSON(`{"bind":"192.0.2.210","tls_profile":"iis-windows","server_header":"Microsoft-IIS/10.0"}`),
+		DesiredStatus: "running", ActualStatus: "running",
+	}
+	linuxSSH := store.PotInstance{
+		Base: store.NewBase(), NodeID: node.ID, ServiceCode: "ssh", Name: "ubuntu-ssh", Port: 22,
+		Config:        datatypes.JSON(`{"bind":"192.0.2.210","ssh_banner":"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5"}`),
+		DesiredStatus: "running", ActualStatus: "running",
+	}
+	if err := api.db.Create(&winHTTPS).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := api.db.Create(&linuxSSH).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. GET /api/v1/personas/coherence must flag OS_PERSONA_CONTRADICTION on 192.0.2.210!
+	cCode, cResp := doAuthedJSON(t, router, token, http.MethodGet, "/api/v1/personas/coherence?node_id="+node.ID, nil)
+	if cCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/personas/coherence status = %d", cCode)
+	}
+	cData := cResp["data"].(map[string]any)
+	cSummary := cData["summary"].(map[string]any)
+	if int(cSummary["contradictory_nodes"].(float64)) != 1 {
+		t.Fatalf("expected 1 contradictory bind group, got %+v", cSummary)
+	}
+
+	// 4. POST /api/v1/personas/apply with replace_existing=true on (node_id, bind_ip="192.0.2.210") resolves contradiction to 100!
+	aCode, aResp := doAuthedJSON(t, router, token, http.MethodPost, "/api/v1/personas/apply", map[string]any{
+		"node_id":          node.ID,
+		"persona_id":       protocol.PersonaLinuxApp,
+		"bind_ip":          "192.0.2.210",
+		"replace_existing": true,
+		"auto_start":       true,
+		"deploy_decoys":    true,
+	})
+	if aCode != http.StatusOK {
+		t.Fatalf("POST /api/v1/personas/apply status = %d, resp = %v", aCode, aResp)
+	}
+	aData := aResp["data"].(map[string]any)
+	if int(aData["coherence_score"].(float64)) != 100 {
+		t.Fatalf("expected coherence_score = 100 after applying linux-app-node, got %v", aData["coherence_score"])
+	}
+	if len(aData["applied_pots"].([]any)) != 4 || len(aData["applied_decoys"].([]any)) != 1 {
+		t.Fatalf("unexpected applied pots/decoys count: %+v", aData)
+	}
+
+	var refreshedNode store.Node
+	if err := api.db.First(&refreshedNode, "id = ?", node.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if refreshedNode.PotRevision < 1 {
+		t.Fatalf("expected PotRevision advanced, got %d", refreshedNode.PotRevision)
+	}
+
+	// Re-check coherence endpoint -> coherent_nodes == 1, contradictory_nodes == 0!
+	cCode2, cResp2 := doAuthedJSON(t, router, token, http.MethodGet, "/api/v1/personas/coherence?node_id="+node.ID, nil)
+	if cCode2 != http.StatusOK {
+		t.Fatalf("coherence recheck status = %d", cCode2)
+	}
+	cSummary2 := cResp2["data"].(map[string]any)["summary"].(map[string]any)
+	if int(cSummary2["contradictory_nodes"].(float64)) != 0 || int(cSummary2["coherent_nodes"].(float64)) != 1 {
+		t.Fatalf("expected coherent_nodes=1 contradictory_nodes=0 after persona apply, got %+v", cSummary2)
+	}
+}

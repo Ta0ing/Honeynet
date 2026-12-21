@@ -50,7 +50,8 @@ func runOperationsBrowser(t *testing.T, local *aimodule.Runtime) {
 	check(db.AutoMigrate(
 		&store.NetworkDomain{}, &store.NodeDomainBinding{},
 		&store.TractionConnector{}, &store.TractionPolicy{}, &store.TractionLease{},
-		&store.NetworkDevice{}, &store.DarkIPLease{}, &store.SteeringDelivery{},
+		&store.NetworkDevice{}, &store.DarkIPLease{}, &store.BGPPeer{}, &store.SteeringDelivery{},
+		&store.CanaryBreadcrumb{},
 		&store.User{}, &store.AuditLog{}, &store.PlatformOEMSetting{}, &store.PotTemplate{}, &store.AIAnalysis{},
 		&store.OperationFollowup{}, &store.CoverageScope{}, &store.AssetMarker{}, &store.AssetMarkerHit{}, &store.Incident{}, &store.IncidentAlert{},
 	))

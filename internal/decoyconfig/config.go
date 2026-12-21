@@ -27,6 +27,29 @@ type Spec struct {
 	MonitorExisting bool   `json:"monitor_existing,omitempty"`
 	Token           string `json:"token,omitempty"`
 	Description     string `json:"description,omitempty"`
+	CanaryUsername  string `json:"canary_username,omitempty"`
+	CanarySecret    string `json:"canary_secret,omitempty"`
+	CanaryHost      string `json:"canary_host,omitempty"`
+	CanaryPort      string `json:"canary_port,omitempty"`
+	CanaryToken     string `json:"canary_token,omitempty"`
+}
+
+func IsCanaryTemplateKind(kind string) bool {
+	switch kind {
+	case "env", "ssh_config", "kubeconfig", "git_credentials", "db_profile", "rdp_profile":
+		return true
+	default:
+		return false
+	}
+}
+
+func ValidKind(kind string) bool {
+	switch kind {
+	case "credential", "file", "network":
+		return true
+	default:
+		return IsCanaryTemplateKind(kind)
+	}
 }
 
 func Parse(kind string, raw []byte) (Spec, error) {
@@ -75,6 +98,9 @@ func Render(kind, id, name string, spec Spec) []byte {
 	if spec.Content != "" {
 		return []byte(spec.Content)
 	}
+	if IsCanaryTemplateKind(kind) || spec.hasCanaryFields() {
+		return RenderCanary(kind, id, name, spec)
+	}
 	marker := spec.Marker
 	if marker == "" {
 		marker = "honeynet-decoy-" + id
@@ -85,6 +111,56 @@ func Render(kind, id, name string, spec Spec) []byte {
 	return []byte(fmt.Sprintf("%s\nHoneynet managed decoy document.\nmarker=%s\n", name, marker))
 }
 
+func (s Spec) hasCanaryFields() bool {
+	return s.CanaryUsername != "" || s.CanarySecret != "" || s.CanaryHost != "" || s.CanaryPort != "" || s.CanaryToken != ""
+}
+
+// RenderCanary renders deterministic synthetic credential bait files matching
+// the Agent decoy template renderer.
+func RenderCanary(kind, id, name string, spec Spec) []byte {
+	if spec.Content != "" {
+		return []byte(spec.Content)
+	}
+	first := func(values ...string) string {
+		for _, v := range values {
+			if strings.TrimSpace(v) != "" {
+				return v
+			}
+		}
+		return ""
+	}
+	token := first(spec.CanaryToken, spec.Marker, "hn-canary-"+id)
+	user := first(spec.CanaryUsername, spec.Username, "svc_deploy")
+	secret := first(spec.CanarySecret, spec.Password, "Tr0ub4dor&"+token)
+	host := first(spec.CanaryHost, "192.0.2.40")
+	switch kind {
+	case "env":
+		port := first(spec.CanaryPort, "5432")
+		return []byte(fmt.Sprintf("# %s\nAPP_ENV=production\nDB_HOST=%s\nDB_PORT=%s\nDB_USERNAME=%s\nDB_PASSWORD=%s\nAPI_TOKEN=%s\n", name, host, port, user, secret, token))
+	case "ssh_config":
+		port := first(spec.CanaryPort, "22")
+		return []byte(fmt.Sprintf("# %s (%s)\nHost prod-bastion\n    HostName %s\n    Port %s\n    User %s\n    IdentityFile ~/.ssh/id_ed25519_prod\n    ServerAliveInterval 60\n", name, token, host, port, user))
+	case "kubeconfig":
+		port := first(spec.CanaryPort, "6443")
+		return []byte(fmt.Sprintf("apiVersion: v1\nkind: Config\ncurrent-context: prod-cluster\nclusters:\n- name: prod-cluster\n  cluster:\n    server: https://%s:%s\n    insecure-skip-tls-verify: true\ncontexts:\n- name: prod-cluster\n  context:\n    cluster: prod-cluster\n    user: %s\nusers:\n- name: %s\n  user:\n    token: %s\n# %s (%s)\n", host, port, user, user, secret, name, token))
+	case "git_credentials":
+		hostPort := host
+		if spec.CanaryPort != "" && spec.CanaryPort != "443" {
+			hostPort = host + ":" + spec.CanaryPort
+		}
+		return []byte(fmt.Sprintf("https://%s:%s@%s/%s\n", user, secret, hostPort, token))
+	case "db_profile":
+		port := first(spec.CanaryPort, "5432")
+		return []byte(fmt.Sprintf("# %s (%s)\n[production]\nhost = %s\nport = %s\nuser = %s\npassword = %s\ndatabase = prod_core\nsslmode = require\n", name, token, host, port, user, secret))
+	case "rdp_profile":
+		port := first(spec.CanaryPort, "3389")
+		return []byte(fmt.Sprintf("full address:s:%s:%s\nusername:s:%s\nprompt for credentials:i:0\nauthentication level:i:2\nscreen mode id:i:2\n# %s token=%s\n", host, port, user, name, token))
+	default:
+		port := first(spec.CanaryPort, "443")
+		return []byte(fmt.Sprintf("# %s\nendpoint=https://%s:%s\nusername=%s\nsecret=%s\ncanary_token=%s\n", name, host, port, user, secret, token))
+	}
+}
+
 func normalize(kind string, spec *Spec) error {
 	spec.Path = cleanPortablePath(strings.TrimSpace(spec.Path))
 	spec.Marker = strings.TrimSpace(spec.Marker)
@@ -93,14 +169,24 @@ func normalize(kind string, spec *Spec) error {
 	spec.Mode = strings.TrimSpace(spec.Mode)
 	spec.Token = strings.TrimSpace(spec.Token)
 	spec.Description = strings.TrimSpace(spec.Description)
+	spec.CanaryUsername = strings.TrimSpace(spec.CanaryUsername)
+	spec.CanarySecret = strings.TrimSpace(spec.CanarySecret)
+	spec.CanaryHost = strings.TrimSpace(spec.CanaryHost)
+	spec.CanaryPort = strings.TrimSpace(spec.CanaryPort)
+	spec.CanaryToken = strings.TrimSpace(spec.CanaryToken)
 	if len(spec.Content) > MaxContentBytes {
 		return fmt.Errorf("content exceeds %d bytes", MaxContentBytes)
 	}
 	if len(spec.Marker) > 128 || len(spec.Username) > 256 || len(spec.Password) > 256 || len(spec.Description) > 512 {
 		return errors.New("one or more decoy fields exceed their maximum length")
 	}
-	switch kind {
-	case "file":
+	for _, field := range []string{spec.CanaryUsername, spec.CanarySecret, spec.CanaryHost, spec.CanaryPort, spec.CanaryToken} {
+		if len(field) > 512 || strings.ContainsAny(field, "\r\n\x00") {
+			return errors.New("canary config field contains invalid characters or exceeds length limit")
+		}
+	}
+	switch {
+	case kind == "file":
 		if err := validateFileSpec(spec); err != nil {
 			return err
 		}
@@ -110,7 +196,7 @@ func normalize(kind string, spec *Spec) error {
 		if spec.Mode == "" {
 			spec.Mode = "0644"
 		}
-	case "credential":
+	case kind == "credential":
 		if err := validateFileSpec(spec); err != nil {
 			return err
 		}
@@ -123,11 +209,21 @@ func normalize(kind string, spec *Spec) error {
 		if spec.Mode == "" {
 			spec.Mode = "0600"
 		}
-	case "network":
+	case IsCanaryTemplateKind(kind):
+		if err := validateFileSpec(spec); err != nil {
+			return err
+		}
+		if spec.Token != "" || spec.Description != "" {
+			return errors.New("canary template decoys do not accept network fields")
+		}
+		if spec.Mode == "" {
+			spec.Mode = "0600"
+		}
+	case kind == "network":
 		if spec.Token == "" || len(spec.Token) < 8 || len(spec.Token) > 128 || !safeToken(spec.Token) {
 			return errors.New("network decoys require an 8-128 character token containing only letters, digits, '.', '_', ':' or '-'")
 		}
-		if spec.Path != "" || spec.Content != "" || spec.Marker != "" || spec.Username != "" || spec.Password != "" || spec.Mode != "" || spec.CreateParent || spec.MonitorExisting {
+		if spec.Path != "" || spec.Content != "" || spec.Marker != "" || spec.Username != "" || spec.Password != "" || spec.Mode != "" || spec.CreateParent || spec.MonitorExisting || spec.hasCanaryFields() {
 			return errors.New("network decoys only accept token and description")
 		}
 		spec.Path = ""

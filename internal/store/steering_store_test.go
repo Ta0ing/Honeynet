@@ -31,6 +31,8 @@ func openSteeringStoreTestDB(t *testing.T) *gorm.DB {
 		&store.TractionLease{},
 		&store.NetworkDevice{},
 		&store.DarkIPLease{},
+		&store.BGPPeer{},
+		&store.CanaryBreadcrumb{},
 		&store.SteeringDelivery{},
 	); err != nil {
 		t.Fatal(err)

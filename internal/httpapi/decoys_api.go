@@ -17,18 +17,23 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/logger"
 )
 
 type decoyRequest struct {
-	NodeID string          `json:"node_id"`
-	Name   string          `json:"name"`
-	Type   string          `json:"type"`
-	Config json.RawMessage `json:"config"`
-	Status string          `json:"status"`
+	NodeID          string          `json:"node_id"`
+	Name            string          `json:"name"`
+	Type            string          `json:"type"`
+	Config          json.RawMessage `json:"config"`
+	Status          string          `json:"status"`
+	CanaryEnabled   bool            `json:"canary_enabled"`
+	TargetPotID     string          `json:"target_pot_id"`
+	CanaryTokenKind string          `json:"canary_token_kind"`
+	CanaryUsername  string          `json:"canary_username"`
 }
 
 func validDecoyType(value string) bool {
-	return value == "credential" || value == "file" || value == "network"
+	return decoyconfig.ValidKind(value)
 }
 
 func normalizeDecoyConfig(kind string, raw json.RawMessage) (datatypes.JSON, error) {
@@ -84,6 +89,89 @@ func (a *API) createDecoy(c *gin.Context) {
 	}
 	if req.Status != "enabled" && req.Status != "disabled" {
 		fail(c, 400, "INVALID_ARGUMENT", "蜜饵状态必须为 enabled 或 disabled")
+		return
+	}
+	if req.CanaryEnabled && req.Type != "network" {
+		var specMap map[string]any
+		_ = json.Unmarshal(normalized, &specMap)
+		if specMap == nil {
+			specMap = map[string]any{}
+		}
+		pathVal, _ := specMap["path"].(string)
+		db := a.db.WithContext(c.Request.Context()).Session(&gorm.Session{Logger: logger.Discard})
+		var (
+			bc          store.CanaryBreadcrumb
+			plainSecret string
+			item        store.Decoy
+			errStatus   int
+			errCode     string
+			errMsg      string
+		)
+		txErr := db.Transaction(func(tx *gorm.DB) error {
+			item = store.Decoy{Base: store.NewBase(), NodeID: req.NodeID, Name: req.Name, Type: req.Type, Config: normalized, Status: req.Status, ActualStatus: "pending"}
+			if err := tx.Create(&item).Error; err != nil {
+				errStatus, errCode, errMsg = 500, "CREATE_FAILED", "创建蜜饵失败"
+				return err
+			}
+			var snippet string
+			bc, plainSecret, snippet, _, errStatus, errCode, errMsg = a.mintCanaryBreadcrumb(tx, createCanaryInput{
+				Name:           req.Name,
+				TokenKind:      req.CanaryTokenKind,
+				TemplateFormat: req.Type,
+				Username:       req.CanaryUsername,
+				SourceNodeID:   req.NodeID,
+				DecoyID:        item.ID,
+				DeployedPath:   pathVal,
+				TargetPotID:    req.TargetPotID,
+			})
+			_ = snippet
+			if errStatus != 0 {
+				return errors.New(errCode)
+			}
+			specMap["canary_username"] = bc.Username
+			specMap["canary_secret"] = plainSecret
+			specMap["canary_token"] = plainSecret
+			if bc.TargetHost != "" {
+				specMap["canary_host"] = bc.TargetHost
+			}
+			if bc.TargetPort > 0 {
+				specMap["canary_port"] = fmt.Sprintf("%d", bc.TargetPort)
+			}
+			if req.Type == "credential" {
+				specMap["username"] = bc.Username
+				specMap["password"] = plainSecret
+			}
+			rawUpdated, _ := json.Marshal(specMap)
+			updatedCfg, cfgErr := normalizeDecoyConfig(req.Type, rawUpdated)
+			if cfgErr != nil {
+				errStatus, errCode, errMsg = 400, "INVALID_DECOY_CONFIG", cfgErr.Error()
+				return cfgErr
+			}
+			if err := tx.Model(&item).Update("config", updatedCfg).Error; err != nil {
+				errStatus, errCode, errMsg = 500, "CREATE_FAILED", "更新染色蜜饵配置失败"
+				return err
+			}
+			item.Config = updatedCfg
+			return nil
+		})
+		if errStatus != 0 {
+			fail(c, errStatus, errCode, errMsg)
+			return
+		}
+		if txErr != nil {
+			fail(c, 500, "CREATE_FAILED", "创建染色蜜饵失败")
+			return
+		}
+		a.invalidateCanaryCache()
+		a.db.Preload("Node").First(&item, "id = ?", item.ID)
+		_ = a.agents.SendDecoyApply(item.NodeID)
+		rawView, _ := json.Marshal(item)
+		view := gin.H{}
+		_ = json.Unmarshal(rawView, &view)
+		view["breadcrumb_id"] = bc.ID
+		view["target_pot_id"] = bc.TargetPotID
+		view["plaintext_token"] = plainSecret
+		created(c, view)
 		return
 	}
 	item := store.Decoy{Base: store.NewBase(), NodeID: req.NodeID, Name: req.Name, Type: req.Type, Config: normalized, Status: req.Status, ActualStatus: "pending"}

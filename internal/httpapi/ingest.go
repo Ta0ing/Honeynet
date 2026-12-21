@@ -179,14 +179,21 @@ func (a *API) ingestEvents(c *gin.Context) {
 		prov := protocol.ReadProvenance(payloadMap, eventTags)
 		resolvedDomainID := resolveEventDomainID(a.db, node, in.Dst.IP, prov)
 		_, hasIncomingProv := payloadMap[protocol.ProvenanceKey]
+		payloadChanged := false
 		if prov.IngressMode != protocol.IngressDirect || resolvedDomainID != store.DefaultNetworkDomainID || hasIncomingProv {
 			prov.DomainID = resolvedDomainID
 			ev := protocol.Event{Payload: payloadMap, Tags: eventTags}
 			protocol.AttachProvenance(&ev, prov)
-			if encodedPayload, mErr := json.Marshal(ev.Payload); mErr == nil {
+			eventTags = ev.Tags
+			payloadChanged = true
+		}
+		if a.attributeCanaryOnIngest(payloadMap, &eventTags, in.EventType, eventTime) {
+			payloadChanged = true
+		}
+		if payloadChanged {
+			if encodedPayload, mErr := json.Marshal(payloadMap); mErr == nil {
 				in.Payload = encodedPayload
 			}
-			eventTags = ev.Tags
 		}
 		in.Tags, _ = json.Marshal(eventTags)
 		location, asn := a.eventLocation(in.Src.IP, in.Geo, in.ASN)
@@ -342,6 +349,7 @@ func (a *API) processEventBusinessEffects(ctx context.Context, event store.Attac
 	createdAlerts := []store.Alert{}
 	relatedEvents := []store.AttackEvent{}
 	var triggeredLeases []store.TractionLease
+	var canaryWSPayload gin.H
 	err := a.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if event.DecoyID != "" && strings.HasPrefix(event.EventType, "decoy.") {
 			if err := recordDecoyHit(tx, event.DecoyID, event.NodeID, event.Timestamp); err != nil {
@@ -353,6 +361,14 @@ func (a *API) processEventBusinessEffects(ctx context.Context, event store.Attac
 			return err
 		}
 		createdAlerts = append(createdAlerts, alerts...)
+		canaryAlert, canaryWS, err := a.processCanaryPivotEffects(tx, event)
+		if err != nil {
+			return err
+		}
+		if canaryAlert != nil {
+			createdAlerts = append(createdAlerts, *canaryAlert)
+		}
+		canaryWSPayload = canaryWS
 		related, relatedAlerts, err := a.matchNetworkDecoys(ctx, tx, event, laterAtSameTime)
 		if err != nil {
 			return err
@@ -372,6 +388,9 @@ func (a *API) processEventBusinessEffects(ctx context.Context, event store.Attac
 	})
 	if err != nil {
 		return nil, nil, err
+	}
+	if canaryWSPayload != nil && a.hub != nil {
+		a.hub.Broadcast("canary.triggered", canaryWSPayload)
 	}
 	if len(triggeredLeases) > 0 {
 		if a.steering != nil {

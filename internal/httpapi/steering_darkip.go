@@ -539,9 +539,15 @@ func (a *API) createDarkIPLeases(c *gin.Context) {
 		Mode            string   `json:"mode"`
 		InterfaceName   string   `json:"interface_name"`
 		TTLSeconds      int      `json:"ttl_seconds"`
+		CatchAllPorts   bool     `json:"catch_all_ports"`
+		CatchAllBanner  string   `json:"catch_all_banner"`
 	}
 	if !decodeStrictJSON(c.Request.Body, &in) || strings.TrimSpace(in.TargetNodeID) == "" {
 		fail(c, http.StatusBadRequest, "INVALID_LEASE", "请指定目标节点与待迁移的空闲 IP")
+		return
+	}
+	if len(in.CatchAllBanner) > 256 || strings.ContainsRune(in.CatchAllBanner, 0) {
+		fail(c, http.StatusBadRequest, "INVALID_LEASE", "catch_all_banner 长度不能超过 256 字节")
 		return
 	}
 	rawIPs := append([]string(nil), in.DarkIPs...)
@@ -669,6 +675,8 @@ func (a *API) createDarkIPLeases(c *gin.Context) {
 				Status:              "candidate",
 				NodeSyncStatus:      "pending",
 				DeviceReceiptStatus: "pending",
+				CatchAllPorts:       in.CatchAllPorts,
+				CatchAllBanner:      in.CatchAllBanner,
 				Revision:            1,
 			}
 			if mode == protocol.DarkIPModeL2Claim && deviceID == nil {
@@ -722,6 +730,7 @@ func (a *API) createDarkIPLeases(c *gin.Context) {
 	if a.steering != nil {
 		a.steering.Notify()
 	}
+	a.reconcileDomainBGPPeers(dID)
 	views := a.presentDarkIPLeases(db, createdLeases)
 	setAuditChange(c, "dark_ip_leases", node.ID, nil, gin.H{"domain_id": dID, "count": len(views), "mode": mode})
 	if a.hub != nil {
@@ -910,6 +919,7 @@ func (a *API) recordDarkIPDeviceReceipt(c *gin.Context) {
 		return
 	}
 	views := a.presentDarkIPLeases(db, []store.DarkIPLease{lease})
+	a.reconcileDomainBGPPeers(views[0].DomainID)
 	setAuditChange(c, "dark_ip_receipt", id, nil, gin.H{"action": action, "digest": in.Digest, "status": lease.Status})
 	if a.hub != nil {
 		a.hub.Broadcast("steering.lease", gin.H{"kind": "dark_ip", "id": id, "network_domain_id": views[0].DomainID, "status": lease.Status})
@@ -977,6 +987,7 @@ func (a *API) revokeDarkIPLease(c *gin.Context) {
 	if a.steering != nil {
 		a.steering.Notify()
 	}
+	a.reconcileDomainBGPPeers(store.EffectiveDomainID(lease.DomainID))
 	views := a.presentDarkIPLeases(db, []store.DarkIPLease{lease})
 	setAuditChange(c, "dark_ip_lease", id, nil, gin.H{"status": lease.Status, "reason": reason})
 	if a.hub != nil {

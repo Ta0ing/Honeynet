@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -21,6 +22,7 @@ import (
 	"github.com/honeynet/honeynet/internal/geoip"
 	"github.com/honeynet/honeynet/internal/nodepki"
 	"github.com/honeynet/honeynet/internal/steering"
+	steeringbgp "github.com/honeynet/honeynet/internal/steering/bgp"
 	"github.com/honeynet/honeynet/internal/store"
 	"github.com/honeynet/honeynet/internal/threatintel"
 	"gorm.io/gorm"
@@ -48,6 +50,10 @@ type API struct {
 	analyticsCfg  config.AnalyticsConfig
 	loginLimiter  *loginAttemptLimiter
 	consoleStatus func() consolecert.Status
+	canary        *canaryRuntime
+	canaryInit    sync.Once
+	bgp           *steeringbgp.Manager
+	bgpInit       sync.Once
 }
 
 type eventGeoResolver interface {
@@ -140,6 +146,8 @@ func NewRuntimeWithAnalytics(ctx context.Context, cfg config.Config, db *gorm.DB
 			api.steering.Notify()
 		}
 	}
+	api.agents.onBGPReconcile = api.reconcileDomainBGPPeers
+	api.startBGP(ctx)
 	api.upgrades = NewUpgradeManager(db, cfg, signer, api.agents, api.hub)
 	api.agents.SetUpgradeManager(api.upgrades)
 	api.upgrades.Start(ctx)
