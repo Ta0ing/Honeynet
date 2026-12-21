@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/honeynet/honeynet/internal/agent/protocol"
@@ -105,5 +106,39 @@ func TestHostPersonasApplyAndCoherenceAnalyzer(t *testing.T) {
 	cSummary2 := cResp2["data"].(map[string]any)["summary"].(map[string]any)
 	if int(cSummary2["contradictory_nodes"].(float64)) != 0 || int(cSummary2["coherent_nodes"].(float64)) != 1 {
 		t.Fatalf("expected coherent_nodes=1 contradictory_nodes=0 after persona apply, got %+v", cSummary2)
+	}
+
+	// 5. Wildcard bind_ip ("0.0.0.0" and "::") must be accepted cleanly as wildcard "" on dry-run & live apply!
+	for _, wildcardBind := range []string{"0.0.0.0", "::"} {
+		wCode, wResp := doAuthedJSON(t, router, token, http.MethodPost, "/api/v1/personas/apply", map[string]any{
+			"node_id":    node.ID,
+			"persona_id": protocol.PersonaEdgeAppliance,
+			"bind_ip":    wildcardBind,
+			"dry_run":    true,
+			"port_overrides": map[string]int{
+				"https":  18443,
+				"ssh":    18022,
+				"telnet": 18023,
+			},
+		})
+		if wCode != http.StatusOK {
+			t.Fatalf("wildcard bind_ip %q dry-run failed with status %d: %v", wildcardBind, wCode, wResp)
+		}
+		if wResp["data"].(map[string]any)["bind_ip"] != "" {
+			t.Fatalf("expected wildcard bind_ip %q to normalize to \"\", got %v", wildcardBind, wResp["data"].(map[string]any)["bind_ip"])
+		}
+	}
+
+	// 6. SSH banner RFC 4253 bounds: bare "SSH-2.0-" and >253-byte banners must be rejected with 400!
+	if _, err := normalizePotConfig(json.RawMessage(`{"ssh_banner":"SSH-2.0-"}`)); err == nil {
+		t.Fatal("expected bare SSH-2.0- banner without softwareversion to be rejected")
+	}
+	over253 := "SSH-2.0-" + strings.Repeat("a", 246) // 8 + 246 = 254 bytes
+	if _, err := normalizePotConfig(json.RawMessage(`{"ssh_banner":"` + over253 + `"}`)); err == nil {
+		t.Fatal("expected 254-byte ssh_banner (> 253 RFC 4253 max) to be rejected")
+	}
+	exact253 := "SSH-2.0-" + strings.Repeat("a", 245) // 8 + 245 = 253 bytes
+	if _, err := normalizePotConfig(json.RawMessage(`{"ssh_banner":"` + exact253 + `"}`)); err != nil {
+		t.Fatalf("expected 253-byte ssh_banner to succeed, got %v", err)
 	}
 }

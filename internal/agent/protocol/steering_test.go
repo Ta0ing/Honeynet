@@ -132,12 +132,12 @@ func TestDecodeTractionWireConfig(t *testing.T) {
 	}
 
 	for name, bad := range map[string]map[string]any{
-		"nil":              nil,
-		"disabled":         {TractionConfigKey: map[string]any{"enabled": false, "trusted_proxies": []string{"192.0.2.1/32"}}},
-		"no_proxies":       {TractionConfigKey: map[string]any{"enabled": true, "require_signature": false}},
-		"bad_proxy_cidr":   {TractionConfigKey: map[string]any{"enabled": true, "trusted_proxies": []string{"bad-cidr"}}},
-		"missing_secret":   {TractionConfigKey: map[string]any{"enabled": true, "trusted_proxies": []string{"192.0.2.1/32"}, "require_signature": true}},
-		"bad_proxy_proto":  {TractionConfigKey: map[string]any{"enabled": true, "trusted_proxies": []string{"192.0.2.1/32"}, "proxy_protocol": "v99"}},
+		"nil":             nil,
+		"disabled":        {TractionConfigKey: map[string]any{"enabled": false, "trusted_proxies": []string{"192.0.2.1/32"}}},
+		"no_proxies":      {TractionConfigKey: map[string]any{"enabled": true, "require_signature": false}},
+		"bad_proxy_cidr":  {TractionConfigKey: map[string]any{"enabled": true, "trusted_proxies": []string{"bad-cidr"}}},
+		"missing_secret":  {TractionConfigKey: map[string]any{"enabled": true, "trusted_proxies": []string{"192.0.2.1/32"}, "require_signature": true}},
+		"bad_proxy_proto": {TractionConfigKey: map[string]any{"enabled": true, "trusted_proxies": []string{"192.0.2.1/32"}, "proxy_protocol": "v99"}},
 	} {
 		if _, ok := DecodeTractionWireConfig(bad); ok {
 			t.Fatalf("accepted invalid case %s", name)

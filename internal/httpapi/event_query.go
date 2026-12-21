@@ -200,9 +200,17 @@ func filterEventProvenanceSQL(q *gorm.DB, db *gorm.DB, ingressMode, domainID str
 	return q
 }
 
-func (a *API) listAnalyticsEventsFiltered(ctx context.Context, base analytics.EventFilter, pagination eventPagination, ingressMode, domainID string) ([]store.AttackEvent, uint64, bool, *analytics.Cursor, error) {
+type analyticsEventPostFilter struct {
+	ingressMode  string
+	domainID     string
+	canaryOnly   bool
+	breadcrumbID string
+	hasArtifacts bool
+}
+
+func (a *API) listAnalyticsEventsFiltered(ctx context.Context, base analytics.EventFilter, pagination eventPagination, filter analyticsEventPostFilter) ([]store.AttackEvent, uint64, bool, *analytics.Cursor, error) {
 	nodeDomains := map[string]eventNodeView{}
-	if a.db != nil && a.db.Migrator().HasTable(&store.Node{}) {
+	if (filter.ingressMode != "" || filter.domainID != "") && a.db != nil && a.db.Migrator().HasTable(&store.Node{}) {
 		var nodes []eventNodeView
 		if a.db.Unscoped().Model(&store.Node{}).Select("id", "name", "ip", "public_ip", "primary_domain_id").Scan(&nodes).Error == nil {
 			for _, n := range nodes {
@@ -211,12 +219,26 @@ func (a *API) listAnalyticsEventsFiltered(ctx context.Context, base analytics.Ev
 		}
 	}
 	matches := func(ev store.AttackEvent) bool {
-		mode, dID, _, _ := extractEventProvenance(ev, nodeDomains[ev.NodeID], nil, false)
-		if ingressMode != "" && mode != ingressMode {
-			return false
+		if filter.ingressMode != "" || filter.domainID != "" {
+			mode, dID, _, _ := extractEventProvenance(ev, nodeDomains[ev.NodeID], nil, false)
+			if filter.ingressMode != "" && mode != filter.ingressMode {
+				return false
+			}
+			if filter.domainID != "" && dID != filter.domainID {
+				return false
+			}
 		}
-		if domainID != "" && dID != domainID {
-			return false
+		if filter.canaryOnly || filter.breadcrumbID != "" || filter.hasArtifacts {
+			canaryAttr, artifacts := extractEventCanaryAndArtifacts(ev)
+			if filter.canaryOnly && canaryAttr == nil {
+				return false
+			}
+			if filter.breadcrumbID != "" && (canaryAttr == nil || canaryAttr.BreadcrumbID != filter.breadcrumbID) {
+				return false
+			}
+			if filter.hasArtifacts && len(artifacts) == 0 {
+				return false
+			}
 		}
 		return true
 	}

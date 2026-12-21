@@ -76,7 +76,7 @@ func ExtractArtifacts(protocol string, inputs ...string) []map[string]any {
 		// 1. Download URLs (http/https/ftp/tftp).
 		for _, match := range artifactURLRe.FindAllString(scanText, maxArtifactsPerEvent) {
 			u := strings.TrimRight(match, ".,;:'\"")
-			add("download_url", u, map[string]any{"url": u})
+			add("download_url", u, map[string]any{"url": u, "urls": []string{u}})
 		}
 
 		// 2. Base64 stagers (explicit decode/encodedcommand invocations first).

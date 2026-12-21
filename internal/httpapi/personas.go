@@ -344,13 +344,15 @@ func (a *API) applyPersona(c *gin.Context) {
 		rawBind = strings.TrimSpace(req.Bind)
 	}
 	canonicalBind := ""
-	if rawBind != "" {
+	if rawBind != "" && rawBind != "*" {
 		addr, err := netip.ParseAddr(strings.Trim(rawBind, "[]"))
-		if err != nil || !addr.IsValid() || addr.IsUnspecified() || addr.Is4In6() {
-			fail(c, http.StatusBadRequest, "INVALID_ARGUMENT", "bind_ip 须为有效的非通配单播 IPv4/IPv6 地址")
+		if err != nil || !addr.IsValid() || addr.Is4In6() {
+			fail(c, http.StatusBadRequest, "INVALID_ARGUMENT", "bind_ip 须为有效的 IPv4/IPv6 地址")
 			return
 		}
-		canonicalBind = addr.WithZone("").String()
+		if !addr.IsUnspecified() {
+			canonicalBind = addr.WithZone("").String()
+		}
 	}
 
 	db := a.db.WithContext(c.Request.Context()).Session(&gorm.Session{Logger: logger.Discard})

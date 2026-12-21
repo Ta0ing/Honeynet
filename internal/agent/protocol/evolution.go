@@ -29,10 +29,15 @@ const (
 
 	TagCanaryPivot = "canary-pivot"
 
-	ArtifactKindPayload = "payload"
-	ArtifactKindURL     = "url"
-	ArtifactKindCommand = "command"
-	ArtifactKindFile    = "file"
+	ArtifactKindPayload         = "payload"
+	ArtifactKindURL             = "url"
+	ArtifactKindCommand         = "command"
+	ArtifactKindFile            = "file"
+	ArtifactKindBase64Stager    = "base64_stager"
+	ArtifactKindHexStager       = "hex_stager"
+	ArtifactKindCronPersistence = "cron_persistence"
+	ArtifactKindAuthorizedKeys  = "authorized_keys"
+	ArtifactKindWebshell        = "webshell"
 
 	MaxArtifactsPerEvent    = 8
 	MaxArtifactPreviewBytes = 512
@@ -256,11 +261,16 @@ type CapturedArtifact struct {
 	ContentType string   `json:"content_type,omitempty"`
 }
 
-// NormalizeArtifactKind maps unknown or empty artifact kinds to canonical values.
+// NormalizeArtifactKind maps aliases or unknown/empty artifact kinds to canonical values.
 func NormalizeArtifactKind(kind string) string {
-	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case ArtifactKindPayload, ArtifactKindURL, ArtifactKindCommand, ArtifactKindFile:
-		return strings.ToLower(strings.TrimSpace(kind))
+	k := strings.ToLower(strings.TrimSpace(kind))
+	switch k {
+	case "download_url":
+		return ArtifactKindURL
+	case ArtifactKindPayload, ArtifactKindURL, ArtifactKindCommand, ArtifactKindFile,
+		ArtifactKindBase64Stager, ArtifactKindHexStager, ArtifactKindCronPersistence,
+		ArtifactKindAuthorizedKeys, ArtifactKindWebshell:
+		return k
 	default:
 		return ArtifactKindPayload
 	}
@@ -400,12 +410,36 @@ func ReadArtifacts(payload map[string]any) []CapturedArtifact {
 			}
 		}
 	case json.RawMessage:
-		_ = json.Unmarshal(typed, &parsed)
+		var maps []map[string]any
+		if json.Unmarshal(typed, &maps) == nil {
+			parsed = make([]CapturedArtifact, 0, len(maps))
+			for _, m := range maps {
+				parsed = append(parsed, artifactFromMap(m))
+			}
+		} else {
+			_ = json.Unmarshal(typed, &parsed)
+		}
 	case []byte:
-		_ = json.Unmarshal(typed, &parsed)
+		var maps []map[string]any
+		if json.Unmarshal(typed, &maps) == nil {
+			parsed = make([]CapturedArtifact, 0, len(maps))
+			for _, m := range maps {
+				parsed = append(parsed, artifactFromMap(m))
+			}
+		} else {
+			_ = json.Unmarshal(typed, &parsed)
+		}
 	default:
 		if encoded, err := json.Marshal(typed); err == nil {
-			_ = json.Unmarshal(encoded, &parsed)
+			var maps []map[string]any
+			if json.Unmarshal(encoded, &maps) == nil {
+				parsed = make([]CapturedArtifact, 0, len(maps))
+				for _, m := range maps {
+					parsed = append(parsed, artifactFromMap(m))
+				}
+			} else {
+				_ = json.Unmarshal(encoded, &parsed)
+			}
 		}
 	}
 	if len(parsed) == 0 {
@@ -443,6 +477,9 @@ func artifactFromMap(m map[string]any) CapturedArtifact {
 		}
 	}
 	var urls []string
+	if singleURL, ok := m["url"].(string); ok && strings.TrimSpace(singleURL) != "" {
+		urls = append(urls, strings.TrimSpace(singleURL))
+	}
 	switch v := m["urls"].(type) {
 	case []string:
 		urls = append(urls, v...)
@@ -453,12 +490,17 @@ func artifactFromMap(m map[string]any) CapturedArtifact {
 			}
 		}
 	}
+	name := firstExactString(m, "name")
+	preview := firstExactString(m, "preview")
+	if decodedPreview := firstExactString(m, "decoded_preview"); preview == "" && decodedPreview != "" {
+		preview = decodedPreview
+	}
 	return CapturedArtifact{
 		Kind:        firstExactString(m, "kind"),
-		Name:        firstExactString(m, "name"),
+		Name:        name,
 		SHA256:      firstExactString(m, "sha256"),
 		Size:        size,
-		Preview:     firstExactString(m, "preview"),
+		Preview:     preview,
 		URLs:        urls,
 		ContentType: firstExactString(m, "content_type"),
 	}

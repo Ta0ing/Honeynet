@@ -279,7 +279,7 @@ func extractCatchAllArtifacts(probe []byte) []map[string]any {
 
 	for _, match := range catchAllURLRe.FindAllString(text, 8) {
 		u := strings.TrimRight(match, ".,;:'\"")
-		add("download_url", u, map[string]any{"url": u})
+		add("download_url", u, map[string]any{"url": u, "urls": []string{u}})
 	}
 	for _, sub := range catchAllB64Re.FindAllStringSubmatch(text, 8) {
 		if len(sub) < 2 {

@@ -66,8 +66,8 @@ func normalizePotConfig(raw json.RawMessage) (map[string]any, error) {
 		if banner == "" {
 			delete(config, protocol.PotConfigSSHBanner)
 		} else {
-			if len(banner) > 255 || !strings.HasPrefix(banner, "SSH-2.0-") || strings.ContainsAny(banner, "\r\n\x00") {
-				return nil, errors.New("ssh_banner must start with SSH-2.0- and contain no line breaks")
+			if len(banner) > 253 || !strings.HasPrefix(banner, "SSH-2.0-") || len(banner) == len("SSH-2.0-") || strings.ContainsAny(banner, "\r\n\x00") {
+				return nil, errors.New("ssh_banner must start with SSH-2.0-<softwareversion>, be at most 253 bytes, and contain no line breaks")
 			}
 			for i := 0; i < len(banner); i++ {
 				if banner[i] < 0x20 || banner[i] > 0x7e {

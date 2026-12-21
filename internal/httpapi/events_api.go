@@ -77,8 +77,14 @@ func (a *API) listEvents(c *gin.Context) {
 			nextCursor *analytics.Cursor
 			err        error
 		)
-		if ingressMode != "" || domainFilter != "" {
-			items, total, hasMore, nextCursor, err = a.listAnalyticsEventsFiltered(c.Request.Context(), baseFilter, pagination, ingressMode, domainFilter)
+		if ingressMode != "" || domainFilter != "" || canaryOnly || breadcrumbFilter != "" || hasArtifacts {
+			items, total, hasMore, nextCursor, err = a.listAnalyticsEventsFiltered(c.Request.Context(), baseFilter, pagination, analyticsEventPostFilter{
+				ingressMode:  ingressMode,
+				domainID:     domainFilter,
+				canaryOnly:   canaryOnly,
+				breadcrumbID: breadcrumbFilter,
+				hasArtifacts: hasArtifacts,
+			})
 		} else {
 			result, rErr := a.analytics.List(c.Request.Context(), baseFilter)
 			err = rErr
@@ -97,22 +103,6 @@ func (a *API) listEvents(c *gin.Context) {
 			return
 		}
 		views := a.enrichEventThreatIntelligence(loadEventViewsWithDisclosure(a.db, items, disclosure))
-		if canaryOnly || breadcrumbFilter != "" || hasArtifacts {
-			filtered := make([]attackEventView, 0, len(views))
-			for _, v := range views {
-				if canaryOnly && v.CanaryAttribution == nil {
-					continue
-				}
-				if breadcrumbFilter != "" && (v.CanaryAttribution == nil || v.CanaryAttribution.BreadcrumbID != breadcrumbFilter) {
-					continue
-				}
-				if hasArtifacts && len(v.Artifacts) == 0 {
-					continue
-				}
-				filtered = append(filtered, v)
-			}
-			views = filtered
-		}
 		if disclosure.explicitReveal {
 			if err := a.auditEventReveal(c, "", "list"); err != nil {
 				fail(c, http.StatusServiceUnavailable, "AUDIT_UNAVAILABLE", "敏感原文查看审计暂不可用，请稍后重试")

@@ -44,6 +44,49 @@ func normalizeDecoyConfig(kind string, raw json.RawMessage) (datatypes.JSON, err
 	return datatypes.JSON(decoyconfig.Canonical(spec)), nil
 }
 
+type decoyView struct {
+	store.Decoy
+	BreadcrumbID string `json:"breadcrumb_id,omitempty"`
+	TargetPotID  string `json:"target_pot_id,omitempty"`
+}
+
+func enrichDecoyViews(db *gorm.DB, items []store.Decoy) []decoyView {
+	views := make([]decoyView, len(items))
+	if len(items) == 0 {
+		return views
+	}
+	ids := make([]string, 0, len(items))
+	for i, it := range items {
+		views[i] = decoyView{Decoy: it}
+		if it.ID != "" {
+			ids = append(ids, it.ID)
+		}
+	}
+	if db == nil || len(ids) == 0 {
+		return views
+	}
+	var breadcrumbs []store.CanaryBreadcrumb
+	if err := db.Select("id", "decoy_id", "target_pot_id", "status", "created_at").
+		Where("decoy_id IN ? AND status <> ?", ids, "revoked").
+		Order("CASE WHEN status = 'triggered' THEN 0 ELSE 1 END ASC, created_at DESC").
+		Find(&breadcrumbs).Error; err != nil {
+		return views
+	}
+	byDecoy := make(map[string]store.CanaryBreadcrumb, len(breadcrumbs))
+	for _, bc := range breadcrumbs {
+		if _, exists := byDecoy[bc.DecoyID]; !exists {
+			byDecoy[bc.DecoyID] = bc
+		}
+	}
+	for i := range views {
+		if bc, ok := byDecoy[views[i].ID]; ok {
+			views[i].BreadcrumbID = bc.ID
+			views[i].TargetPotID = bc.TargetPotID
+		}
+	}
+	return views
+}
+
 func (a *API) listDecoys(c *gin.Context) {
 	p, s := page(c)
 	q := a.db.WithContext(c.Request.Context()).Model(&store.Decoy{})
@@ -56,7 +99,7 @@ func (a *API) listDecoys(c *gin.Context) {
 		fail(c, 503, "ASSET_UNAVAILABLE", "蜜饵列表暂不可用")
 		return
 	}
-	ok(c, pageResult(items, total, p, s))
+	ok(c, pageResult(enrichDecoyViews(a.db.WithContext(c.Request.Context()), items), total, p, s))
 }
 
 func (a *API) createDecoy(c *gin.Context) {
@@ -229,7 +272,7 @@ func (a *API) updateDecoy(c *gin.Context) {
 	a.db.Model(&item).Updates(updates)
 	a.db.Preload("Node").First(&item, "id = ?", item.ID)
 	_ = a.agents.SendDecoyApply(item.NodeID)
-	ok(c, item)
+	ok(c, enrichDecoyViews(a.db.WithContext(c.Request.Context()), []store.Decoy{item})[0])
 }
 
 func (a *API) deleteDecoy(c *gin.Context) {

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +12,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/honeynet/honeynet/internal/agent/protocol"
+	"github.com/honeynet/honeynet/internal/analytics"
 	"github.com/honeynet/honeynet/internal/store"
+	"gorm.io/datatypes"
 )
 
 func newAuthedConsoleTestEnv(t *testing.T) (*API, string) {
@@ -276,5 +279,132 @@ func TestCreateDecoyWithCanaryEnabledAutoMintsBreadcrumb(t *testing.T) {
 	data := resp["data"].(map[string]any)
 	if data["breadcrumb_id"] == "" || data["plaintext_token"] == "" {
 		t.Fatalf("expected auto-minted breadcrumb_id and plaintext_token, got %+v", data)
+	}
+	wantBCID := data["breadcrumb_id"].(string)
+
+	// Refetching GET /api/v1/decoys must preserve breadcrumb_id so "染色联动" tag persists!
+	listCode, listResp := doAuthedJSON(t, router, token, http.MethodGet, "/api/v1/decoys?node_id="+node.ID, nil)
+	if listCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/decoys status = %d", listCode)
+	}
+	decoyItems := listResp["data"].(map[string]any)["items"].([]any)
+	if len(decoyItems) != 1 || decoyItems[0].(map[string]any)["breadcrumb_id"] != wantBCID {
+		t.Fatalf("GET /api/v1/decoys omitted breadcrumb_id on refetch: %+v", decoyItems)
+	}
+}
+
+type multiEventAnalyticsStub struct {
+	analytics.Store
+	events []analytics.Event
+}
+
+func (s *multiEventAnalyticsStub) List(_ context.Context, filter analytics.EventFilter) (analytics.EventPage, error) {
+	start := 0
+	if filter.Cursor != nil {
+		for i, ev := range s.events {
+			if ev.EventID == filter.Cursor.EventID {
+				start = i + 1
+				break
+			}
+		}
+	} else if !filter.CursorMode && filter.Offset > 0 {
+		start = min(len(s.events), filter.Offset)
+	}
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	end := min(len(s.events), start+limit)
+	slice := s.events[start:end]
+	hasMore := end < len(s.events)
+	var next *analytics.Cursor
+	if hasMore && len(slice) > 0 {
+		last := slice[len(slice)-1]
+		next = &analytics.Cursor{EventTime: last.EventTime, EventID: last.EventID}
+	}
+	return analytics.EventPage{
+		Items:      slice,
+		Total:      uint64(len(s.events)),
+		HasMore:    hasMore,
+		NextCursor: next,
+	}, nil
+}
+
+func TestAnalyticsModeCanaryAndArtifactFiltersScanBeyondFirstPageAndAgentURLKind(t *testing.T) {
+	baseTime := time.Now().UTC().Truncate(time.Second)
+	events := make([]analytics.Event, 0, 15)
+	// First 12 events are ordinary web requests without canary or artifacts.
+	for i := 0; i < 12; i++ {
+		events = append(events, analytics.FromAttackEvent(store.AttackEvent{
+			EventID:   uuid.NewString(),
+			Timestamp: baseTime.Add(-time.Duration(i) * time.Second),
+			NodeID:    "node-a",
+			Service:   "http",
+			EventType: "web.request",
+			SrcIP:     "198.51.100.10",
+			DstIP:     "192.0.2.10",
+			DstPort:   80,
+			Payload:   datatypes.JSON(`{"method":"GET","path":"/"}`),
+			Tags:      datatypes.JSON(`["http"]`),
+		}))
+	}
+	// 13th event (beyond page_size=5!) is a Canary pivot carrying an Agent "download_url" + singular "url" artifact!
+	targetBCID := "00000000-0000-4000-8600-000000000099"
+	canaryEventID := uuid.NewString()
+	events = append(events, analytics.FromAttackEvent(store.AttackEvent{
+		EventID:   canaryEventID,
+		Timestamp: baseTime.Add(-20 * time.Second),
+		NodeID:    "node-a",
+		Service:   "ssh",
+		EventType: "ssh.command",
+		SrcIP:     "198.51.100.77",
+		DstIP:     "192.0.2.10",
+		DstPort:   22,
+		Payload:   datatypes.JSON(`{"canary_attribution":{"breadcrumb_id":"` + targetBCID + `","token_kind":"ssh_key","matched_field":"ssh_key_fp","source_node_name":"bastion-01"},"artifacts":[{"kind":"download_url","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":33,"preview":"http://198.51.100.77/bot.elf","url":"http://198.51.100.77/bot.elf"}]}`),
+		Tags:      datatypes.JSON(`["ssh","` + protocol.TagCanaryPivot + `"]`),
+	}))
+
+	stub := &multiEventAnalyticsStub{events: events}
+	api, db := newIngestTestAPI(t, stub)
+	if err := db.AutoMigrate(&store.User{}, &store.AuditLog{}, &store.Node{}); err != nil {
+		t.Fatal(err)
+	}
+	admin := store.User{Base: store.NewBase(), Username: "admin", Role: "admin", Enabled: true, TokenVersion: 1, PasswordHash: "unused"}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	api.cfg.CORSOrigins = []string{"http://localhost"}
+	api.tokens = NewTokenManager("test-analytics-filter-secret-key", time.Hour).WithUserStore(db)
+	token, _, err := api.tokens.Issue(AuthUser{ID: admin.ID, Username: admin.Username, Role: admin.Role, TokenVersion: admin.TokenVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := api.consoleRouter()
+
+	// 1. GET /api/v1/events?page=1&page_size=5&include_total=1&canary_only=1 must find event #13 and report total=1!
+	code, resp := doAuthedJSON(t, router, token, http.MethodGet, "/api/v1/events?page=1&page_size=5&include_total=1&canary_only=1", nil)
+	if code != http.StatusOK {
+		t.Fatalf("analytics canary_only status=%d resp=%v", code, resp)
+	}
+	evData := resp["data"].(map[string]any)
+	items := evData["items"].([]any)
+	if len(items) != 1 || int(evData["total"].(float64)) != 1 {
+		t.Fatalf("expected 1 matching canary event & total=1 across multi-page analytics scan, got len=%d total=%v", len(items), evData["total"])
+	}
+	firstEv := items[0].(map[string]any)
+	arts := firstEv["artifacts"].([]any)
+	firstArt := arts[0].(map[string]any)
+	if firstArt["kind"] != "url" || len(firstArt["urls"].([]any)) != 1 || firstArt["urls"].([]any)[0] != "http://198.51.100.77/bot.elf" {
+		t.Fatalf("expected download_url + singular url to project kind=url & urls=[...], got %+v", firstArt)
+	}
+
+	// 2. GET /api/v1/events/artifacts?kind=url must match the normalized download_url artifact and expose urls!
+	aCode, aResp := doAuthedJSON(t, router, token, http.MethodGet, "/api/v1/events/artifacts?kind=url", nil)
+	if aCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/events/artifacts?kind=url status=%d", aCode)
+	}
+	artItems := aResp["data"].(map[string]any)["items"].([]any)
+	if len(artItems) != 1 || len(artItems[0].(map[string]any)["urls"].([]any)) != 1 {
+		t.Fatalf("expected 1 url artifact with populated urls, got %+v", artItems)
 	}
 }

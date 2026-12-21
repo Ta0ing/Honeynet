@@ -180,6 +180,47 @@ func TestCapturedArtifactsBoundsAndUTF8Preview(t *testing.T) {
 	if len(got2[0].Preview) > MaxArtifactPreviewBytes || !utf8.ValidString(got2[0].Preview) {
 		t.Fatalf("invalid preview bounds/utf8 after round-trip: len=%d valid=%v", len(got2[0].Preview), utf8.ValidString(got2[0].Preview))
 	}
+
+	// Verify Agent raw artifact format ("download_url" + singular "url" + sub-kinds) round-trips cleanly.
+	agentPayload := map[string]any{
+		ArtifactsKey: []map[string]any{
+			{
+				"kind":    "download_url",
+				"sha256":  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+				"size":    34,
+				"preview": "http://198.51.100.77/dropper.elf",
+				"url":     "http://198.51.100.77/dropper.elf",
+			},
+			{
+				"kind":    "base64_stager",
+				"sha256":  "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+				"size":    48,
+				"preview": "IyEvYmluL3NoCmN1cmwg...",
+			},
+			{
+				"kind":    "webshell",
+				"sha256":  "1111111111111111111111111111111111111111111111111111111111111111",
+				"size":    29,
+				"preview": "<?php eval($_POST['cmd']); ?>",
+			},
+		},
+	}
+	gotAgent := ReadArtifacts(agentPayload)
+	if len(gotAgent) != 3 {
+		t.Fatalf("len(gotAgent) = %d, want 3", len(gotAgent))
+	}
+	if gotAgent[0].Kind != ArtifactKindURL || !slices.Equal(gotAgent[0].URLs, []string{"http://198.51.100.77/dropper.elf"}) {
+		t.Fatalf("download_url did not normalize to url + URLs: %+v", gotAgent[0])
+	}
+	if gotAgent[1].Kind != ArtifactKindBase64Stager || gotAgent[2].Kind != ArtifactKindWebshell {
+		t.Fatalf("agent sub-kinds were collapsed: %+v / %+v", gotAgent[1], gotAgent[2])
+	}
+	// Also test json.RawMessage decoding of singular "url".
+	rawAgentJSON, _ := json.Marshal(agentPayload[ArtifactsKey])
+	gotRawJSON := ReadArtifacts(map[string]any{ArtifactsKey: json.RawMessage(rawAgentJSON)})
+	if len(gotRawJSON) != 3 || !slices.Equal(gotRawJSON[0].URLs, []string{"http://198.51.100.77/dropper.elf"}) {
+		t.Fatalf("json.RawMessage singular url round-trip failed: %+v", gotRawJSON)
+	}
 }
 
 func TestCanaryAttributionAttachAndReadRoundTrip(t *testing.T) {

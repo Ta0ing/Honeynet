@@ -1439,7 +1439,7 @@ func (a *API) listEventArtifacts(c *gin.Context) {
 		}
 		artifacts := protocol.ReadArtifacts(pm)
 		for _, art := range artifacts {
-			if kindFilter != "" && art.Kind != kindFilter {
+			if kindFilter != "" && !artifactMatchesKindFilter(art.Kind, kindFilter) {
 				continue
 			}
 			if shaFilter != "" && art.SHA256 != shaFilter {
@@ -1539,6 +1539,25 @@ func (a *API) listEventArtifacts(c *gin.Context) {
 		items = []gin.H{}
 	}
 	ok(c, pageResult(items, total, p, s))
+}
+
+func artifactMatchesKindFilter(artKind, filter string) bool {
+	if artKind == filter {
+		return true
+	}
+	switch filter {
+	case protocol.ArtifactKindURL, "download_url":
+		return artKind == protocol.ArtifactKindURL
+	case protocol.ArtifactKindCommand:
+		return artKind == protocol.ArtifactKindBase64Stager ||
+			artKind == protocol.ArtifactKindHexStager ||
+			artKind == protocol.ArtifactKindCronPersistence
+	case protocol.ArtifactKindFile:
+		return artKind == protocol.ArtifactKindAuthorizedKeys ||
+			artKind == protocol.ArtifactKindWebshell
+	default:
+		return false
+	}
 }
 
 func firstNonEmptyString(values ...string) string {
