@@ -16,7 +16,7 @@ import (
 	"github.com/honeynet/honeynet/internal/platformservice"
 )
 
-var version = "0.29.0-dev"
+var version = "0.30.0-dev"
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "relay" {

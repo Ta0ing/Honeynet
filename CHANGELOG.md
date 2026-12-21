@@ -1,5 +1,30 @@
 # 更新记录
 
+## [v0.30.0](https://github.com/Ta0ing/Honeynet/releases/tag/v0.30.0) · 2026-12-21
+
+本版围绕控制面模块化与契约防漂移、染色蜜饵失陷源因果溯源、主机人格反指纹与有界写时复制（CoW）状态沙箱、纯 Go RFC 4271 BGP-4 `/32` 黑洞引流对等体及全端口兜底探针展开演进，并升级三语旗舰首页与 25 幅 `2880×1800` Retina 全景截图画廊。
+
+### 控制面模块化、染色蜜饵因果溯源与跨平台原生监控（P0）
+
+- 将 `internal/httpapi/server.go` 从 3,238 行拆解为 361 行核心装配层与按职责解耦的领域模块，新增前端 `web/src/**` 与 Gin 注册路由零漂移契约门禁（`api_contract_test.go`）。
+- 新增染色凭据信标与失陷源（Patient Zero）因果溯源引擎：支持 `env`、`ssh_config`、`kubeconfig`、`git_credentials`、`db_profile`、`rdp_profile` 六类高拟真凭据模板，服务端仅持久化 SHA-256 摘要并在创建时一次性展示明文；入库 `O(1)` 内存哈希匹配攻击认证凭据、HTTP `Authorization` / `X-API-Key` 头与 URL 令牌，自动还原 `失陷源节点 -> 蜜饵路径 -> 攻击跳板 IP -> 命中蜜罐` 因果图谱（`GET /api/v1/canary/graph`）、推送 `canary.triggered` 实时通知并生成 `critical` 级横向移动告警。
+- 扩展纯 Go（`CGO_ENABLED=0`）跨平台原生文件蜜饵监控能力，在 Linux `inotify`（`decoy.monitor.inotify`）基础上新增 macOS BSD `kqueue`（`decoy.monitor.kqueue`）与 Windows Win32 `ReadDirectoryChangesW` 无锁共享句柄监控（`decoy.monitor.win32_fs`）。
+
+### 主机人格反指纹、有界 CoW 状态沙箱与二阶段载荷库（P1）
+
+- 内置 5 类一致性主机人格模板（`windows-domain-server`、`linux-app-node`、`k8s-worker-node`、`edge-gateway-appliance`、`industrial-plc-gateway`）与按 `(node_id, bind_ip)` 的跨协议反指纹一致性巡检（`GET /api/v1/personas/coherence`），支持预校验（Dry-Run）与原子化下发蜜罐及联动染色蜜饵。
+- 支持蜜罐实例级 TLS 握手画像（`tls_profile`：`nginx-modern`、`iis-windows`、`tomcat-java`、`appliance-legacy`）、HTTP `server_header` 与符合 RFC 4253 的 `ssh_banner` 拟真配置。
+- 新增按攻击源隔离、具备严格容量与空闲 TTL 上限的写时复制（`stateful_sandbox`）有界状态沙箱（覆盖 Redis、SSH、FTP、Telnet 与 HTTP 等交互场景），并在零执行、零外联前提下静态提取二阶段下载 URL、Base64/Hex 载荷、Cron / SSH 公钥持久化与 WebShell 样本，提供按 SHA-256 去重的二阶段载荷样本库（`GET /api/v1/events/artifacts`）。
+
+### 纯 Go BGP-4 `/32` 黑洞引流与空闲 IP 全端口兜底（P2）
+
+- 内置 100% 纯 Go RFC 4271 BGP-4 `/32` 黑洞引流对等体（`internal/steering/bgp`），支持 4 字节 ASN（Capability 65）、`LOCAL_PREF`、RFC 1997 `COMMUNITIES`（如 `65000:666`）及报文编码层强制 `/32` 单主机前缀硬锁；宣告前复核网络域受保护地址与已知活跃资产，在二层冲突让位（`conflict_yielded`）、租约撤销或紧急 `withdraw-all` 时立即发送 `Withdrawn Routes`，删除或停机时优雅发送 `NOTIFICATION Cease`。
+- 新增空闲 IP 迁移可选全端口兜底握手（`catch_all_ports` / `catch_all_banner`，`darkip.catchall`），Linux 节点通过独立命名空间表 `inet honeynet_darkip_catchall` 仅将活跃租约空闲 IP 的未监听 TCP 端口 `TPROXY` 至本机兜底采集器完成握手与首包取证，消除未监听端口返回 TCP RST 的扫描暴露特征。
+
+### 文档与公开发行
+
+- 升级简中（[README.md](README.md)）、繁中（[README.zh-TW.md](README.zh-TW.md)）与英文（[README.en.md](README.en.md)）旗舰首页并扩展至 25 幅统一 `2880×1800`（`16:10 @2x`）Retina 控制台实景导览截图（新增染色因果溯源图谱、二阶段载荷样本库、主机人格编排与 BGP `/32` 动态宣告实景图），同步更新[操作手册](docs/guide.md)与 14 目标预编译发行归档包。
+
 ## [v0.29.0](https://github.com/Ta0ing/Honeynet/releases/tag/v0.29.0) · 2026-12-21
 
 本版新增多平台节点数据面、多网络域隔离管理，以及 WAF 流量牵引与网络设备空闲 IP 迁移控制面，并更新三语首页、全景控制台截图与 14 目标预编译发行矩阵。
