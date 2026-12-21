@@ -28,7 +28,7 @@ type Draft = {
 const emptyDraft: Draft = {
   name: '',
   slug: '',
-  kind: 'dmz',
+  kind: 'flat',
   vlan: undefined,
   vrf: '',
   cidrs: '',
@@ -100,7 +100,7 @@ function DomainEditor({ draft, onChange, onCancel, onSuccess }: {
       onSuccess();
     },
     onError: (error) => {
-      if (errorCode(error) === 'CONFLICT' || (errorMessage(error) || '').includes('revision')) {
+      if (errorCode(error) === 'DOMAIN_CONFLICT' || errorCode(error) === 'CONFLICT' || (errorMessage(error) || '').includes('revision')) {
         Message.error('网络域已被其他管理员修改，请刷新后重试');
       } else {
         Message.error(errorMessage(error));
@@ -244,7 +244,7 @@ export function NetworkDomainsPanel() {
         revision: detail.revision,
         name: detail.name,
         slug: detail.slug || '',
-        kind: detail.kind || 'default',
+        kind: detail.kind || 'flat',
         vlan: detail.vlan ?? undefined,
         vrf: detail.vrf || '',
         cidrs: (detail.cidrs || []).join('\n'),

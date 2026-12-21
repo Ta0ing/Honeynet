@@ -265,20 +265,25 @@ export default function Nodes() {
   });
   const openDomains = (node: any) => {
     setDomainNode(node);
+    const existing = Array.isArray(node.domain_bindings) ? node.domain_bindings : [];
     domainForm.setFieldsValue({
       primary_domain_id: node.primary_domain_id || DEFAULT_DOMAIN_ID,
-      secondary_domain_id: node.domain_bindings?.[0]?.domain_id || undefined,
-      interface_name: node.domain_bindings?.[0]?.interface_name || '',
-      bind_ips: (node.domain_bindings?.[0]?.bind_ips || []).join(', '),
+      bindings: existing.map((b: any) => ({
+        domain_id: b.domain_id || DEFAULT_DOMAIN_ID,
+        interface_name: b.interface_name || '',
+        bind_ips: Array.isArray(b.bind_ips) ? b.bind_ips.join(', ') : '',
+      })),
     });
     setDomainVisible(true);
   };
   const submitDomains = () => domainForm.validate().then((value) => {
-    const bindings = value.secondary_domain_id ? [{
-      domain_id: value.secondary_domain_id,
-      interface_name: value.interface_name?.trim() || undefined,
-      bind_ips: parseCIDRs(value.bind_ips),
-    }] : [];
+    const bindings = (Array.isArray(value.bindings) ? value.bindings : [])
+      .filter((b: any) => b?.domain_id)
+      .map((b: any) => ({
+        domain_id: b.domain_id,
+        interface_name: b.interface_name?.trim() || undefined,
+        bind_ips: parseCIDRs(b.bind_ips),
+      }));
     saveDomains.mutate({ id: domainNode.id, value: { primary_domain_id: value.primary_domain_id, bindings } });
   });
   const issueInstaller = async (id: string) => { try { showInstaller(await api.post(`/nodes/${id}/install`)); queryClient.invalidateQueries({ queryKey: ['nodes'] }); } catch (e) { Message.error(errorMessage(e)); } };
@@ -454,20 +459,33 @@ export default function Nodes() {
         {senseNode?.sense?.last_error && <Alert type="error" title="节点最近一次运行错误" content={senseNode.sense.last_error} />}
       </Form>
     </Modal>
-    <Modal title={`${domainNode?.name || '节点'} · 多网卡域绑定`} visible={domainVisible} onCancel={() => setDomainVisible(false)} onOk={submitDomains} confirmLoading={saveDomains.isPending} style={{ width: 580 }}>
+    <Modal title={`${domainNode?.name || '节点'} · 多网卡域绑定`} visible={domainVisible} onCancel={() => setDomainVisible(false)} onOk={submitDomains} confirmLoading={saveDomains.isPending} style={{ width: 660 }}>
       <Form form={domainForm} layout="vertical">
         <Form.Item label="主网络域" field="primary_domain_id" rules={[{ required: true }]}>
           <Select options={domainOptions} />
         </Form.Item>
-        <Form.Item label="附加网卡绑定域（可选）" field="secondary_domain_id">
-          <Select allowClear placeholder="无附加域" options={domainOptions} />
-        </Form.Item>
-        <Form.Item label="绑定网卡名称" field="interface_name" extra="例如：eth1、ens192">
-          <Select allowClear allowCreate placeholder="选择或输入网卡名" options={(Array.isArray(domainNode?.interfaces) ? domainNode.interfaces : []).map((nic: NetworkInterface) => ({ label: nic.name, value: nic.name }))} />
-        </Form.Item>
-        <Form.Item label="绑定 IP（可选，逗号分隔）" field="bind_ips">
-          <Input placeholder="例如：192.0.2.11" />
-        </Form.Item>
+        <Form.List field="bindings">
+          {(fields, { add, remove }) => <>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <Typography.Text bold>网卡域绑定列表</Typography.Text>
+              <Button size="small" icon={<IconPlus />} onClick={() => add({ domain_id: DEFAULT_DOMAIN_ID, interface_name: '', bind_ips: '' })}>添加绑定</Button>
+            </div>
+            {fields.map((item, idx) => (
+              <Space key={item.key} align="start" style={{ display: 'flex', marginBottom: 8 }} wrap>
+                <Form.Item label={idx === 0 ? '网络域' : undefined} field={`${item.field}.domain_id`} rules={[{ required: true, message: '选择网络域' }]} style={{ width: 185, marginBottom: 0 }}>
+                  <Select options={domainOptions} />
+                </Form.Item>
+                <Form.Item label={idx === 0 ? '网卡' : undefined} field={`${item.field}.interface_name`} style={{ width: 140, marginBottom: 0 }}>
+                  <Select allowClear allowCreate placeholder="eth1" options={(Array.isArray(domainNode?.interfaces) ? domainNode.interfaces : []).map((nic: NetworkInterface) => ({ label: nic.name, value: nic.name }))} />
+                </Form.Item>
+                <Form.Item label={idx === 0 ? '绑定 IP（逗号分隔）' : undefined} field={`${item.field}.bind_ips`} style={{ width: 220, marginBottom: 0 }}>
+                  <Input placeholder="192.0.2.11" />
+                </Form.Item>
+                <Button type="text" status="danger" aria-label="移除绑定" icon={<IconDelete />} style={{ marginTop: idx === 0 ? 28 : 0 }} onClick={() => remove(idx)} />
+              </Space>
+            ))}
+          </>}
+        </Form.List>
       </Form>
     </Modal>
   </>;

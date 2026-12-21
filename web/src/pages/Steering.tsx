@@ -23,8 +23,11 @@ type SteeringSummary = {
 const deliveryStatusMeta: Record<string, [string, string]> = {
   sent: ['已送达', 'green'],
   pending: ['待投递', 'arcoblue'],
+  sending: ['投递中', 'blue'],
   retrying: ['重试中', 'orange'],
   failed: ['投递失败', 'red'],
+  superseded: ['已替代', 'gray'],
+  skipped: ['已跳过', 'gray'],
 };
 
 export default function Steering() {
@@ -92,11 +95,11 @@ export default function Steering() {
       const [label, color] = deliveryStatusMeta[r.status] || [r.status || '未知', 'gray'];
       return <Tag color={color}>{label}</Tag>;
     } },
-    { title: '尝试次数', dataIndex: 'attempts', width: 90, render: (v: number) => `${Number(v || 0)} 次` },
+    { title: '尝试次数', dataIndex: 'attempt', width: 90, render: (v: number) => `${Number(v || 0)} 次` },
     { title: '详情 / 错误', render: (_: unknown, r: any) => <Typography.Text type={r.last_error ? 'error' : 'secondary'}>{r.last_error || '—'}</Typography.Text> },
     { title: '创建时间', dataIndex: 'created_at', width: 175, render: formatTime },
     ...(canOperate ? [{
-      title: '操作', width: 90, fixed: 'right', render: (_: unknown, r: any) => r.status === 'failed'
+      title: '操作', width: 90, fixed: 'right', render: (_: unknown, r: any) => (r.status === 'failed' || r.status === 'skipped')
         ? <Button size="mini" type="text" onClick={() => retryDelivery.mutate(r.id)}>重试</Button>
         : <Typography.Text type="secondary">—</Typography.Text>,
     }] : []),

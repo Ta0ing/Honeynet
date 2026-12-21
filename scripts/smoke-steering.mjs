@@ -29,7 +29,7 @@ try {
       id: DEFAULT_DOMAIN_ID,
       slug: 'default',
       name: '默认网络域',
-      kind: 'default',
+      kind: 'flat',
       cidrs: ['192.0.2.0/24'],
       protected_addrs: ['192.0.2.1'],
       known_active_addrs: ['192.0.2.10'],
@@ -71,6 +71,10 @@ try {
       transport_mode: 'http_proxy',
       primary_domain_id: DMZ_DOMAIN_ID,
       primary_domain_name: 'DMZ 业务区',
+      domain_bindings: [
+        { domain_id: DMZ_DOMAIN_ID, domain_name: 'DMZ 业务区', interface_name: 'en0', bind_ips: ['192.0.2.12'] },
+        { domain_id: DEFAULT_DOMAIN_ID, domain_name: '默认网络域', interface_name: 'en1', bind_ips: ['198.51.100.12'] },
+      ],
       interfaces: [
         { name: 'en0', up: true, kind: 'physical', default_route: true, mac: '02:00:5e:10:00:01', mtu: 1500, ipv4_cidrs: ['192.0.2.12/24'] },
         { name: 'en1', up: true, kind: 'virtual', default_route: false, mac: '02:00:5e:10:00:02', mtu: 1500, ipv4_cidrs: ['198.51.100.12/24'] },
@@ -116,7 +120,15 @@ try {
       network_domain_name: 'DMZ 业务区',
       connector_id: 'conn-1',
       trigger_source: 'both',
-      match_conditions: { min_severity: 'high', threshold: 1, window_seconds: 60 },
+      match_conditions: {
+        min_severity: 'high',
+        event_types: ['web.request'],
+        rule_keys: ['rule-sqli'],
+        waf_attack_types: ['sqli'],
+        threshold: 3,
+        window_seconds: 120,
+      },
+      target_pot_id: 'pot-web-1',
       target_upstream: 'http://192.0.2.12:18080',
       ttl_seconds: 3600,
       revision: 1,
@@ -151,7 +163,14 @@ try {
       mode: 'l3_sinkhole_route',
       enabled: true,
       connector_mode: 'manual',
-      device_meta: { vrf: 'vrf-dmz', ingress_interface: 'Vlanif10', policy_name: 'HONEYNET_PBR' },
+      device_meta: {
+        vrf: 'vrf-dmz',
+        ingress_interface: 'Vlanif10',
+        policy_name: 'HONEYNET_PBR',
+        route_table_id: 58911,
+        rule_priority: 18911,
+        route_tag: 58911,
+      },
       revision: 1,
     },
   ];
@@ -184,7 +203,7 @@ try {
       connector_type: 'traction',
       lease_id: 'lease-waf-1',
       status: 'failed',
-      attempts: 3,
+      attempt: 3,
       last_error: 'webhook timeout',
       created_at: new Date().toISOString(),
     },
@@ -274,6 +293,7 @@ try {
 
     if (path === '/platform/branding') return reply({ system_name: 'Honeynet' });
     if (path === '/dashboard/summary') return reply({ nodes: 1, online_nodes: 1, pots: 1, running_pots: 1, new_alerts: 0, server_healthy: true });
+    if (path === '/dashboard/trends') return reply([]);
     if (path === '/ai/status') return reply({ enabled: false, configured: false });
     if (path === '/pot-services') return reply({ items: [{ code: 'http', name: 'HTTP', protocol: 'tcp', default_port: 80 }], total: 1 });
     if (path === '/pots') return reply({ items: [{ id: 'pot-web-1', name: 'DMZ Web', node_id: 'node-dmz-1', port: 18080 }], total: 1 });
@@ -296,6 +316,12 @@ try {
     if (path === '/nodes') {
       const filtered = params.network_domain_id ? nodes.filter((n) => n.primary_domain_id === params.network_domain_id) : nodes;
       return reply({ items: filtered, total: filtered.length, server_time: new Date().toISOString() });
+    }
+    if (path === '/nodes/node-dmz-1/domains' && req.method() === 'PUT') {
+      const body = req.postDataJSON();
+      nodes[0].primary_domain_id = body.primary_domain_id;
+      nodes[0].domain_bindings = body.bindings || [];
+      return reply({ success: true });
     }
 
     if (path === '/steering/summary') {
@@ -333,6 +359,10 @@ try {
       return reply({ pull_token: 'pull-rot-1234', inbound_secret: 'in-rot-5678', agent_hmac_secret: 'hmac-rot-9012' });
     }
     if (path === '/steering/traction/policies') return reply({ items: policies, total: policies.length });
+    if (path === '/steering/traction/policies/pol-1' && req.method() === 'PUT') {
+      Object.assign(policies[0], req.postDataJSON());
+      return reply(policies[0]);
+    }
     if (path === '/steering/traction/leases') {
       if (req.method() === 'POST') {
         const body = req.postDataJSON();
@@ -369,6 +399,10 @@ try {
     }
 
     if (path === '/steering/dark-ip/devices') return reply({ items: darkDevices, total: darkDevices.length });
+    if (path === '/steering/dark-ip/devices/dev-1' && req.method() === 'PUT') {
+      Object.assign(darkDevices[0], req.postDataJSON());
+      return reply(darkDevices[0]);
+    }
     if (path === '/steering/dark-ip/candidates:preview') {
       return reply({
         network_domain_id: DMZ_DOMAIN_ID,
@@ -376,6 +410,7 @@ try {
         candidates: ['192.0.2.3', '192.0.2.4'],
         excluded: [
           { ip: '192.0.2.1', reason: 'protected_address' },
+          { ip: '192.0.2.2', reason: 'coverage_business_ip' },
           { ip: '192.0.2.10', reason: 'known_active_asset' },
         ],
       });
@@ -427,6 +462,30 @@ try {
       return reply({ success: true });
     }
 
+    if (path === '/operations/pi/snapshot') {
+      const observed = new Date().toISOString();
+      const expires = new Date(Date.now() + 180_000).toISOString();
+      return reply({
+        run_id: 'steering-pi-1',
+        observed_at: observed,
+        expires_at: expires,
+        topics: ['alerts', 'coverage', 'delivery'],
+        summary_source: 'snapshot',
+        summary: '本地统计已更新。',
+        recommendations: [],
+        records: [
+          { topic: 'alerts', metrics: [{ label: '待确认告警', value: 0 }] },
+          { topic: 'coverage', metrics: [{ label: '纳管节点', value: 1 }] },
+          { topic: 'delivery', metrics: [{ label: '待上传事件', value: 0 }] },
+        ],
+        steering: {
+          network_domains: 2,
+          active_traction_leases: 1,
+          active_darkip_leases: 1,
+          conflict_yielded_leases: 0,
+        },
+      });
+    }
     if (path === '/steering/deliveries') return reply({ items: deliveries, total: deliveries.length });
     if (path === '/steering/deliveries/del-1/retry') {
       deliveries[0].status = 'pending';
@@ -492,8 +551,17 @@ try {
   await page.getByText('接入模式：HTTP 代理').waitFor();
   await page.getByText('空闲 IP 已同步 v3').waitFor();
   await page.getByText('en0', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '多网卡域绑定', exact: true }).click();
+  const bindModal = page.locator('.arco-modal:visible');
+  assert.equal(await bindModal.locator('[aria-label="移除绑定"]').count(), 2);
+  await bindModal.getByRole('button', { name: '确定' }).click();
+  await bindModal.waitFor({ state: 'hidden' });
+  const domainPut = writes.find((w) => w.path === '/nodes/node-dmz-1/domains');
+  assert.equal(domainPut.body.bindings.length, 2);
+
   await page.getByRole('button', { name: '网络域', exact: true }).click();
   const ndDrawer = page.locator('.network-domains');
+  await ndDrawer.getByText('扁平网段').waitFor();
   await ndDrawer.getByText('DMZ 业务区').first().waitFor();
   await ndDrawer.locator('.nd-item').filter({ hasText: 'DMZ 业务区' }).getByRole('button', { name: '删除' }).click();
   await page.getByRole('button', { name: '确定' }).click();
@@ -527,6 +595,20 @@ try {
   await page.getByText('pull-rot-1234').waitFor();
   await page.getByRole('button', { name: '我已妥善保存' }).click();
 
+  await page.getByRole('button', { name: /牵引策略/ }).click();
+  await page.getByRole('button', { name: '编辑' }).first().click();
+  const policyModal = page.locator('.arco-modal:visible');
+  const potField = policyModal.locator('.arco-form-item').filter({ hasText: '覆盖目标蜜罐' }).locator('.arco-select-view');
+  await potField.hover();
+  await potField.locator('.arco-select-clear-icon').click();
+  await policyModal.getByRole('button', { name: '确定' }).click();
+  await policyModal.waitFor({ state: 'hidden' });
+  const policyPut = writes.find((w) => w.path === '/steering/traction/policies/pol-1');
+  assert.deepEqual(policyPut.body.match_conditions.event_types, ['web.request']);
+  assert.deepEqual(policyPut.body.match_conditions.rule_keys, ['rule-sqli']);
+  assert.equal(policyPut.body.match_conditions.threshold, 3);
+  assert.equal(policyPut.body.target_pot_id, '');
+
   // 4. Steering Dark-IP Tab: Candidate preview, Lease, Apply/Rollback commands & 409 DIGEST_MISMATCH
   await page.getByText('空闲 IP 迁移', { exact: true }).first().click();
   await page.getByText('192.0.2.200').first().waitFor();
@@ -534,6 +616,7 @@ try {
   await page.getByPlaceholder('目标网段 CIDR，如 192.0.2.0/28').fill('192.0.2.0/28');
   await page.getByRole('button', { name: '计算候选' }).click();
   await page.getByText('受保护关键地址').waitFor();
+  await page.getByText('业务覆盖授权 IP').waitFor();
   await page.getByText('已知活跃资产').waitFor();
   await page.locator('.arco-drawer:visible .arco-drawer-close-icon').last().click();
 
@@ -545,9 +628,23 @@ try {
   await page.getByRole('button', { name: /确认已下发/ }).click();
   await page.getByText('设备已下发').waitFor();
 
+  await page.getByRole('button', { name: /网络设备/ }).click();
+  await page.getByRole('button', { name: '编辑' }).first().click();
+  const devModal = page.locator('.arco-modal:visible');
+  await devModal.locator('.arco-form-item').filter({ hasText: '联动模式' }).locator('.arco-select-view').click();
+  await page.locator('.arco-select-option:visible').filter({ hasText: 'Webhook 自动联动' }).click();
+  await devModal.getByPlaceholder('https://netops.example.invalid/pbr').fill('https://netops.example.invalid/hook');
+  await devModal.getByRole('button', { name: '确定' }).click();
+  await devModal.waitFor({ state: 'hidden' });
+  const devPut = writes.find((w) => w.path === '/steering/dark-ip/devices/dev-1');
+  assert.equal(devPut.body.device_meta.route_table_id, 58911);
+  assert.equal(devPut.body.connector_mode, 'webhook');
+  assert.equal(devPut.body.config.url, 'https://netops.example.invalid/hook');
+
   // 5. Deliveries Tab
   await page.getByText('联动投递', { exact: true }).first().click();
   await page.getByText('webhook timeout').waitFor();
+  await page.getByText('3 次', { exact: true }).waitFor();
   await page.getByRole('button', { name: '重试' }).click();
 
   if (out) await page.screenshot({ path: join(out, 'steering-1440.png'), fullPage: true });
@@ -566,6 +663,13 @@ try {
   await page.goto(base.origin + '/intel');
   await page.getByText('WAF 牵引 12').waitFor();
   await page.getByText('空闲 IP 34').waitFor();
+
+  // 6b. Pi Briefing steering summary check
+  await page.goto(base.origin + '/dashboard');
+  await page.getByRole('button', { name: 'Pi 运营简报', exact: true }).click();
+  await page.getByText('流量牵引与网络域').waitFor();
+  await page.getByText('冲突已让位').waitFor();
+  await page.locator('.arco-drawer:visible .arco-drawer-close-icon').last().click();
 
   // 7. Viewer RBAC + Dark Mode + Mobile viewport overflow check
   await loginAs('viewer', '/steering');

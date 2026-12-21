@@ -55,10 +55,10 @@ type Metric = { label: string; value: number; focus?: 'urgent' | 'aging' | 'addr
 export type Evidence = { topic: Topic; metrics: Metric[] };
 export type Snapshot = { observedAt: string; topics: Topic[]; records: Evidence[] };
 export type SteeringSummarySnapshot = {
-  domain_count?: number;
-  waf_active_leases?: number;
-  darkip_active_leases?: number;
-  kill_switch_active?: number;
+  network_domains?: number;
+  active_traction_leases?: number;
+  active_darkip_leases?: number;
+  conflict_yielded_leases?: number;
 };
 export type Briefing = {
   runID: string;
@@ -94,8 +94,12 @@ export function readMetrics(item: Evidence, topic: Topic) {
 
 function validSteering(steering: SteeringSummarySnapshot | undefined) {
   if (steering === undefined) return true;
-  return Boolean(steering) && [steering.domain_count, steering.waf_active_leases, steering.darkip_active_leases, steering.kill_switch_active]
-    .every((v) => v === undefined || isCount(v));
+  return Boolean(steering) && [
+    steering.network_domains,
+    steering.active_traction_leases,
+    steering.active_darkip_leases,
+    steering.conflict_yielded_leases,
+  ].every((v) => v === undefined || isCount(v));
 }
 
 export function readReport(answer: Report, plan: Plan): Briefing | undefined {

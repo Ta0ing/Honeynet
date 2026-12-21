@@ -132,7 +132,7 @@ export default function SteeringWafTab({ domainFilter, hasMultiDomain, domainMap
         enabled: v.enabled !== false,
         require_signature: v.require_signature !== false,
         trusted_proxy_cidrs: parseAddressTokens(v.trusted_proxy_cidrs),
-        target_pot_id: v.target_pot_id || undefined,
+        target_pot_id: v.target_pot_id || '',
         target_upstream: v.target_upstream?.trim() || '',
         config: {
           ...(v.push_url?.trim() ? { push_url: v.push_url.trim() } : {}),
@@ -198,11 +198,12 @@ export default function SteeringWafTab({ domainFilter, hasMultiDomain, domainMap
         match_conditions: {
           min_severity: v.min_severity || 'high',
           event_types: parseAddressTokens(v.event_types),
+          rule_keys: parseAddressTokens(v.rule_keys),
           waf_attack_types: parseAddressTokens(v.waf_attack_types),
           threshold: Number(v.threshold || 1),
           window_seconds: Number(v.window_seconds || 60),
         },
-        target_pot_id: v.target_pot_id || undefined,
+        target_pot_id: v.target_pot_id || '',
         target_upstream: v.target_upstream?.trim() || '',
         ttl_seconds: Number(v.ttl_seconds || 3600),
         revision: editingPolicy?.revision,
@@ -317,6 +318,7 @@ export default function SteeringWafTab({ domainFilter, hasMultiDomain, domainMap
       trigger_source: row.trigger_source,
       min_severity: row.match_conditions?.min_severity || 'high',
       event_types: (row.match_conditions?.event_types || []).join(', '),
+      rule_keys: (row.match_conditions?.rule_keys || []).join(', '),
       waf_attack_types: (row.match_conditions?.waf_attack_types || []).join(', '),
       threshold: row.match_conditions?.threshold ?? 1,
       window_seconds: row.match_conditions?.window_seconds ?? 60,
@@ -522,8 +524,17 @@ export default function SteeringWafTab({ domainFilter, hasMultiDomain, domainMap
         </div>
         <div className="steering-pair">
           <Form.Item label="最低风险等级" field="min_severity"><Select options={['critical', 'high', 'medium', 'low'].map((v) => ({ label: v, value: v }))} /></Form.Item>
-          <Form.Item label="默认租约 TTL（秒）" field="ttl_seconds" rules={[{ required: true }]}><InputNumber min={30} max={2592000} style={{ width: '100%' }} /></Form.Item>
+          <Form.Item label="默认租约 TTL（秒）" field="ttl_seconds" rules={[{ required: true }]}><InputNumber min={60} max={604800} style={{ width: '100%' }} /></Form.Item>
         </div>
+        <div className="steering-pair">
+          <Form.Item label="触发阈值（次数）" field="threshold"><InputNumber min={1} max={1000} style={{ width: '100%' }} /></Form.Item>
+          <Form.Item label="统计窗口（秒）" field="window_seconds"><InputNumber min={1} max={86400} style={{ width: '100%' }} /></Form.Item>
+        </div>
+        <div className="steering-pair">
+          <Form.Item label="匹配事件类型（可选，逗号分隔）" field="event_types"><Input placeholder="web.request, web.credential" /></Form.Item>
+          <Form.Item label="匹配规则 Key（可选，逗号分隔）" field="rule_keys"><Input placeholder="rule-sqli, rule-xss" /></Form.Item>
+        </div>
+        <Form.Item label="匹配 WAF 攻击类型（可选，逗号分隔）" field="waf_attack_types"><Input placeholder="sqli, xss, rce" /></Form.Item>
         <div className="steering-pair">
           <Form.Item label="覆盖目标蜜罐（可选）" field="target_pot_id"><Select allowClear showSearch options={potOptions} /></Form.Item>
           <Form.Item label="覆盖目标上游（可选）" field="target_upstream"><Input placeholder="留空沿用连接器设置" /></Form.Item>
@@ -538,7 +549,7 @@ export default function SteeringWafTab({ domainFilter, hasMultiDomain, domainMap
         <Form.Item label="攻击者 IP" field="attacker_ip" rules={[{ required: true }]}><Input placeholder="198.51.100.24" /></Form.Item>
         <Form.Item label="WAF 连接器" field="connector_id"><Select allowClear options={connItems.map((c) => ({ label: c.name, value: c.id }))} /></Form.Item>
         <Form.Item label="目标蜜罐实例" field="target_pot_id"><Select allowClear showSearch options={potOptions} /></Form.Item>
-        <Form.Item label="TTL（秒）" field="ttl_seconds" initialValue={3600} rules={[{ required: true }]}><InputNumber min={30} max={2592000} style={{ width: '100%' }} /></Form.Item>
+        <Form.Item label="TTL（秒）" field="ttl_seconds" initialValue={3600} rules={[{ required: true }]}><InputNumber min={60} max={604800} style={{ width: '100%' }} /></Form.Item>
         <Form.Item label="牵引原因" field="reason"><Input placeholder="手动处置高危扫描源" /></Form.Item>
       </Form>
     </Modal>

@@ -55,12 +55,12 @@ type DomainPage = {
 };
 
 export const domainKindLabels: Record<string, string> = {
-  default: '默认域',
-  corp: '办公内网',
+  flat: '扁平网段',
+  vlan: 'VLAN 隔离域',
+  vrf: 'VRF 路由域',
+  vpc: '云专网 VPC',
   dmz: 'DMZ 业务区',
   ot: '工控 / OT',
-  cloud: '云专网',
-  branch: '分支机构',
 };
 
 export function domainKindLabel(kind?: string) {

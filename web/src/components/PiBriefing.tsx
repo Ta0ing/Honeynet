@@ -179,10 +179,10 @@ function BriefingDrawer({ admin, onConfigure }: Props & { admin: boolean }) {
             <h3>流量牵引与网络域 <small>本地统计</small></h3>
             <article>
               <dl>
-                {report.steering.domain_count !== undefined && <div><dt>纳管网络域</dt><dd>{report.steering.domain_count.toLocaleString('zh-CN')}</dd></div>}
-                {report.steering.waf_active_leases !== undefined && <div><dt>WAF 生效租约</dt><dd>{report.steering.waf_active_leases.toLocaleString('zh-CN')}</dd></div>}
-                {report.steering.darkip_active_leases !== undefined && <div><dt>空闲 IP 迁移</dt><dd>{report.steering.darkip_active_leases.toLocaleString('zh-CN')}</dd></div>}
-                {report.steering.kill_switch_active !== undefined && <div><dt>熔断连接器</dt><dd>{report.steering.kill_switch_active.toLocaleString('zh-CN')}</dd></div>}
+                {report.steering.network_domains !== undefined && <div><dt>纳管网络域</dt><dd>{report.steering.network_domains.toLocaleString('zh-CN')}</dd></div>}
+                {report.steering.active_traction_leases !== undefined && <div><dt>WAF 生效租约</dt><dd>{report.steering.active_traction_leases.toLocaleString('zh-CN')}</dd></div>}
+                {report.steering.active_darkip_leases !== undefined && <div><dt>空闲 IP 迁移</dt><dd>{report.steering.active_darkip_leases.toLocaleString('zh-CN')}</dd></div>}
+                {report.steering.conflict_yielded_leases !== undefined && <div><dt>冲突已让位</dt><dd>{report.steering.conflict_yielded_leases.toLocaleString('zh-CN')}</dd></div>}
               </dl>
               <div className="pi-follow-action">
                 <Link to="/steering" onClick={close}>查看流量牵引 <IconArrowRight /></Link>

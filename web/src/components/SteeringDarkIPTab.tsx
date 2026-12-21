@@ -46,9 +46,13 @@ const deviceReceiptMeta: Record<string, [string, string]> = {
 const excludedReasonLabels: Record<string, string> = {
   protected_address: '受保护关键地址',
   known_active_asset: '已知活跃资产',
-  existing_lease: '已有迁移租约',
-  node_interface: '节点已有网卡地址',
-  reserved_network_or_broadcast: '网络/广播保留地址',
+  coverage_business_ip: '业务覆盖授权 IP',
+  node_interface_ip: '节点已有网卡地址',
+  server_control_ip: 'Server 控制面地址',
+  trusted_proxy: '可信 WAF 代理地址',
+  active_darkip_lease: '已有迁移租约',
+  reserved_non_unicast: '保留/非单播地址',
+  network_or_broadcast: '网络/广播地址',
 };
 
 export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domainMap, domainOptions }: {
@@ -77,6 +81,7 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
 
   const [leaseForm] = Form.useForm();
   const [deviceForm] = Form.useForm();
+  const connectorMode = Form.useWatch('connector_mode', deviceForm);
 
   const devices = useQuery<any>({
     queryKey: ['steering', 'darkip-devices', domainFilter],
@@ -202,6 +207,10 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
         mode: v.mode,
         enabled: v.enabled !== false,
         connector_mode: v.connector_mode,
+        config: v.connector_mode === 'webhook' ? {
+          url: v.webhook_url?.trim() || '',
+          secret: v.webhook_secret?.trim() || '',
+        } : undefined,
         device_meta: {
           vrf: v.vrf?.trim() || '',
           ingress_interface: v.ingress_interface?.trim() || '',
@@ -247,6 +256,8 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
       mode: row.mode,
       enabled: row.enabled,
       connector_mode: row.connector_mode || 'manual',
+      webhook_url: row.config?.url === '********' ? '' : (row.config?.url || ''),
+      webhook_secret: '',
       vrf: row.device_meta?.vrf || '',
       ingress_interface: row.device_meta?.ingress_interface || '',
       acl_id: row.device_meta?.acl_id || '',
@@ -261,6 +272,8 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
       mode: 'l3_sinkhole_route',
       enabled: true,
       connector_mode: 'manual',
+      webhook_url: '',
+      webhook_secret: '',
       policy_name: 'HONEYNET_PBR',
       route_table_id: 58900,
       rule_priority: 18900,
@@ -479,9 +492,22 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
           <Form.Item label="ACL 编号" field="acl_id"><Input placeholder="3900" /></Form.Item>
         </div>
         <div className="steering-pair">
+          <Form.Item label="PBR 路由表 ID" field="route_table_id"><InputNumber min={1} max={65299} style={{ width: '100%' }} /></Form.Item>
+          <Form.Item label="策略规则优先级" field="rule_priority"><InputNumber min={1} max={32765} style={{ width: '100%' }} /></Form.Item>
+        </div>
+        <Form.Item label="路由标记（Route Tag）" field="route_tag"><InputNumber min={1} max={4294967295} style={{ width: '100%' }} /></Form.Item>
+        <div className="steering-pair">
           <Form.Item label="联动模式" field="connector_mode"><Select options={[{ label: '人工复制与回执确认', value: 'manual' }, { label: 'Webhook 自动联动', value: 'webhook' }]} /></Form.Item>
           <Form.Item label="启用设备" field="enabled" triggerPropName="checked"><Switch /></Form.Item>
         </div>
+        {connectorMode === 'webhook' && <div className="steering-pair">
+          <Form.Item label="Webhook URL" field="webhook_url" rules={[{ required: !editingDevice || editingDevice.connector_mode !== 'webhook', message: '请填写设备联动 Webhook URL' }]}>
+            <Input placeholder={editingDevice?.config?.url ? '留空保留原地址' : 'https://netops.example.invalid/pbr'} />
+          </Form.Item>
+          <Form.Item label="Webhook 签名密钥" field="webhook_secret">
+            <Input.Password placeholder={editingDevice ? '留空保留原密钥' : '留空将自动生成'} />
+          </Form.Item>
+        </div>}
       </Form>
     </Modal>
   </>;
