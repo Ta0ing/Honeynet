@@ -10,7 +10,29 @@ from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
 EXCLUDED_REVIEW = "2026-12-12-intel-readiness.md"
-SCREENS = ("overview", "pi-review", "interaction-timeline", "instances", "agent-health", "monitor")
+SCREENS = (
+    "overview",
+    "steering-waf",
+    "steering-waf-snippets",
+    "steering-darkip",
+    "steering-pbr-commands",
+    "network-domains",
+    "coverage-scopes",
+    "agent-health",
+    "node-onboarding",
+    "pots-matrix",
+    "instances",
+    "decoys",
+    "templates",
+    "alerts-incidents",
+    "attack-events",
+    "event-evidence",
+    "interaction-timeline",
+    "attack-sources",
+    "scan-awareness",
+    "pi-review",
+    "monitor",
+)
 EXTRA_ROUTES = {
     "isport/root/index.html.res",
     "isport/root/service/logon？path=overview",
