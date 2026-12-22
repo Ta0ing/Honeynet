@@ -1,23 +1,68 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Host console · System activity</title>
+<title>宝塔Linux面板 · 管理登录</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#315780;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#315780}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#f3f5f7;color:#333;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px 14px}
+.card{width:min(392px,100%);background:#fff;border-radius:8px;box-shadow:0 8px 28px rgba(15,23,42,.08);overflow:hidden;border:1px solid #e5e7eb}
+.banner{height:4px;background:linear-gradient(90deg,#20a53a,#3ecf8e)}
+.inner{padding:26px 28px 22px}
+.head{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:14px}
+.head svg{width:32px;height:32px}
+.head h1{margin:0;font-size:19px;font-weight:600;color:#222}
+.tabs{display:flex;border-bottom:1px solid #eceef2;margin-bottom:16px;font-size:13.5px}
+.tabs span{flex:1;text-align:center;padding:8px 0;color:#888}
+.tabs .on{color:#20a53a;font-weight:600;border-bottom:2px solid #20a53a}
+.notice{background:#fffbe6;border:1px solid #ffe58f;color:#8c6800;font-size:12px;padding:8px 10px;border-radius:4px;margin-bottom:14px;line-height:1.45}
+.inp{margin-bottom:12px}
+.inp input{width:100%;height:38px;border:1px solid #dcdfe6;border-radius:4px;padding:0 12px;font-size:13.5px;color:#333;outline:none}
+.inp input:focus{border-color:#20a53a}
+.vcode{display:flex;gap:8px}
+.vcode input{flex:1}
+.vcode svg{width:100px;height:38px;border:1px solid #dcdfe6;border-radius:4px;background:#f9fafb;flex:none}
+.submit{width:100%;height:40px;border:0;border-radius:4px;background:#20a53a;color:#fff;font-size:14px;font-weight:600;cursor:pointer;margin-top:4px}
+.submit:hover{background:#1b9232}
+.meta{margin-top:14px;display:flex;justify-content:space-between;font-size:12px;color:#8c939d}
+.meta a{color:#20a53a;text-decoration:none}
+.ver{margin-top:12px;font-size:12px;color:#909399;text-align:center}
 </style>
-<header>Infrastructure &nbsp; / &nbsp; Host console</header>
-<main>
-<small>Host console &nbsp; / &nbsp; Summary</small>
-<h1>System activity</h1>
-<section><article>Volumes<b>44</b></article><article>Jobs<b>4</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Host console</p><p><span>Complete</span>Storage check</p></details>
-<small>Last reporting interval · Read-only view</small>
-</main>
+</head>
+<body>
+<div class="card">
+  <div class="banner"></div>
+  <div class="inner">
+    <div class="head">
+      <svg viewBox="0 0 36 36" fill="none">
+        <polygon points="18,2 32,10 32,26 18,34 4,26 4,10" fill="#20a53a" fill-opacity=".14" stroke="#20a53a" stroke-width="2"/>
+        <path d="M18 9V27M11 15L18 11L25 15M11 21L18 25L25 21" stroke="#20a53a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <h1>宝塔Linux面板</h1>
+    </div>
+    <div class="tabs"><span class="on">账号登录</span><span>小程序扫码</span></div>
+    <div class="notice">当前通过安全入口登录，连续多次输错密码将触发面板临时锁定策略。</div>
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="inp"><input type="text" name="username" placeholder="请输入面板账号" autocomplete="username" required></div>
+      <div class="inp"><input type="password" name="password" placeholder="请输入面板密码" autocomplete="current-password" required></div>
+      <div class="inp vcode">
+        <input type="text" name="captcha" placeholder="验证码" maxlength="6" autocomplete="off">
+        <svg viewBox="0 0 100 38">
+          <rect width="100" height="38" fill="#f7f9fa"/>
+          <line x1="6" y1="29" x2="94" y2="11" stroke="#d1d5db" stroke-width="1.2"/>
+          <text x="14" y="26" fill="#20a53a" font-size="18" font-weight="700" font-family="monospace">6</text>
+          <text x="36" y="25" fill="#374151" font-size="18" font-weight="700" font-family="monospace">Y</text>
+          <text x="58" y="27" fill="#15803d" font-size="18" font-weight="700" font-family="monospace">3</text>
+          <text x="78" y="25" fill="#1f2937" font-size="18" font-weight="700" font-family="monospace">N</text>
+        </svg>
+      </div>
+      <button class="submit" type="submit">登 录</button>
+    </form>
+    <div class="meta"><span>已启用 SSL 加密传输</span><a href="#reset">忘记密码？</a></div>
+  </div>
+</div>
+<div class="ver">Linux 运维控制面板 v9.2.0 · 安全入口保护已开启</div>
+</body>
 </html>

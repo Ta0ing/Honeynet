@@ -1,23 +1,69 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Network inspection · Network operations</title>
+<title>绿盟下一代防火墙系统 · NSFOCUS NF</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#1657b2;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#1657b2}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:linear-gradient(170deg,#064e3b 0%,#065f46 36%,#ecfdf5 36.2%,#f8fafc 100%);font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:#1e293b;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px 14px}
+.card{width:min(420px,100%);background:#fff;border-radius:10px;box-shadow:0 16px 38px rgba(6,78,59,.18);border-left:5px solid #059669;padding:28px 30px 24px}
+.brand{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.brand h1{margin:0;font-size:19px;color:#064e3b}
+.brand span{display:block;font-size:12px;color:#059669;margin-top:2px}
+.fld{margin-bottom:13px}
+.fld label{display:block;font-size:12.5px;color:#334155;margin-bottom:5px;font-weight:500}
+.fld input{width:100%;height:38px;border:1px solid #cbd5e1;border-radius:5px;padding:0 11px;font-size:13.5px;outline:none}
+.fld input:focus{border-color:#059669;box-shadow:0 0 0 2px rgba(5,150,105,.12)}
+.cap{display:flex;gap:8px}
+.cap input{flex:1}
+.cap svg{width:98px;height:38px;border:1px solid #cbd5e1;border-radius:5px;flex:none}
+.btn{width:100%;height:40px;margin-top:6px;border:0;border-radius:5px;background:#059669;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+.btn:hover{background:#047857}
+.policy{margin-top:14px;padding:9px 11px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:5px;font-size:11.5px;color:#166534;line-height:1.5}
+.foot{margin-top:14px;font-size:11.5px;color:#64748b;text-align:center}
 </style>
-<header>Network &nbsp; / &nbsp; Network inspection</header>
-<main>
-<small>Network inspection &nbsp; / &nbsp; Summary</small>
-<h1>Network operations</h1>
-<section><article>Sessions<b>163</b></article><article>Routes<b>2</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Network inspection</p><p><span>Complete</span>Policy sync</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<main class="card">
+  <div class="brand">
+    <svg width="38" height="38" viewBox="0 0 38 38" fill="none">
+      <path d="M19 3L33 10V20C33 27.8 26.8 33.8 19 36C11.2 33.8 5 27.8 5 20V10L19 3Z" fill="#059669" fill-opacity=".14" stroke="#059669" stroke-width="2"/>
+      <path d="M13 24C13 17 18 12 25 12C25 19 20 24 13 24Z" fill="#059669"/>
+    </svg>
+    <div>
+      <h1>下一代防火墙系统</h1>
+      <span>网络边界安全防御平台 · NF V6.0</span>
+    </div>
+  </div>
+  <form method="post" action="/login">
+    <!--HONEYNET_AUTH_NOTICE-->
+    <div class="fld">
+      <label for="u">用户名</label>
+      <input id="u" name="username" type="text" placeholder="请输入管理员账号" autocomplete="username" required>
+    </div>
+    <div class="fld">
+      <label for="p">口令</label>
+      <input id="p" name="password" type="password" placeholder="请输入登录口令" autocomplete="current-password" required>
+    </div>
+    <div class="fld">
+      <label for="c">校验码</label>
+      <div class="cap">
+        <input id="c" name="captcha" type="text" placeholder="校验码" maxlength="6" autocomplete="off">
+        <svg viewBox="0 0 98 38">
+          <rect width="98" height="38" fill="#f8fafc"/>
+          <path d="M8 29L90 10" stroke="#a7f3d0" stroke-width="1.5"/>
+          <text x="12" y="26" fill="#065f46" font-size="18" font-weight="700" font-family="monospace">M</text>
+          <text x="35" y="25" fill="#059669" font-size="18" font-weight="700" font-family="monospace">6</text>
+          <text x="56" y="26" fill="#0f172a" font-size="18" font-weight="700" font-family="monospace">T</text>
+          <text x="77" y="25" fill="#047857" font-size="18" font-weight="700" font-family="monospace">2</text>
+        </svg>
+      </div>
+    </div>
+    <button class="btn" type="submit">登 录</button>
+  </form>
+  <div class="policy">安全提示：建议定期更换高强度口令，连续 5 次认证失败将自动锁定管理会话 15 分钟。</div>
 </main>
+<div class="foot">威胁特征库: 2026-12-20 · 设备状态: 正常运行</div>
+</body>
 </html>

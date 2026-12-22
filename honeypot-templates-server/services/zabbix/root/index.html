@@ -1,23 +1,46 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Availability · Equipment overview</title>
+<title>Zabbix · Infrastructure Monitoring Sign-In</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#7f5a28;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#7f5a28}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#2b2b2b;color:#1f2c33;font:14px/1.5 Arial,Tahoma,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 16px}
+.card{width:min(360px,100%);background:#fff;border:1px solid #dfe4e7;padding:30px 28px 24px;box-shadow:0 8px 28px rgba(0,0,0,.35)}
+.logo-row{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:24px}
+.z-badge{width:38px;height:38px;background:#d40000;color:#fff;font-weight:700;font-size:22px;display:grid;place-items:center}
+.logo-row span{font-size:22px;font-weight:700;letter-spacing:1.2px;color:#1f2c33}
+.fg{margin-bottom:15px}
+.fg label{display:block;font-size:13px;color:#3b464d;margin-bottom:4px}
+.fg input{width:100%;padding:8px 10px;border:1px solid #acbbc2;background:#fff;font-size:14px}
+.fg input:focus{outline:none;border-color:#0275b8}
+.auto{display:flex;align-items:center;gap:7px;font-size:12px;color:#4f5e66;margin-bottom:18px}
+.btn{width:100%;padding:9px;border:1px solid #0275b8;background:#0275b8;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+.btn:hover{background:#02629a}
+.foot{margin-top:20px;font-size:12px;color:#9eaab0;text-align:center}
 </style>
-<header>Operations &nbsp; / &nbsp; Availability</header>
-<main>
-<small>Availability &nbsp; / &nbsp; Summary</small>
-<h1>Equipment overview</h1>
-<section><article>Readings<b>63</b></article><article>Alerts<b>0</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Availability</p><p><span>Complete</span>Last sample</p></details>
-<small>Last reporting interval · Read-only view</small>
-</main>
+</head>
+<body>
+<section class="card">
+  <div class="logo-row">
+    <div class="z-badge">Z</div>
+    <span>ZABBIX</span>
+  </div>
+  <form method="post" action="/login">
+    <!--HONEYNET_AUTH_NOTICE-->
+    <div class="fg">
+      <label for="zb-name">Username</label>
+      <input id="zb-name" name="name" type="text" autocomplete="username" autofocus required>
+    </div>
+    <div class="fg">
+      <label for="zb-pass">Password</label>
+      <input id="zb-pass" name="password" type="password" autocomplete="current-password" required>
+    </div>
+    <label class="auto"><input type="checkbox" name="autologin" value="1"> Sign in automatically for 30 days</label>
+    <button class="btn" type="submit">Sign in</button>
+  </form>
+</section>
+<footer class="foot">Zabbix 6.4 LTS &middot; Monitoring Server Connected</footer>
+</body>
 </html>

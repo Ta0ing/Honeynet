@@ -1,23 +1,72 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Application server · Application status</title>
+<title>Servlet Container · Manager Administration</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#4b4b89;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#4b4b89}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#faf7f0;color:#292524;font:14px/1.55 system-ui,-apple-system,sans-serif}
+.banner{background:linear-gradient(90deg,#b45309 0%,#d97706 60%,#f59e0b 100%);color:#fff;padding:22px 32px;border-bottom:4px solid #78350f}
+.banner-inner{max-width:960px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+.banner h1{margin:0;font-size:23px;font-weight:700}
+.banner span{font-size:12px;background:rgba(0,0,0,.22);padding:4px 10px;border-radius:4px;font-family:ui-monospace,monospace}
+.meta-bar{background:#fff;border-bottom:1px solid #e7e5e4;padding:10px 32px;font-size:12px;color:#57534e}
+.meta-bar div{max-width:960px;margin:0 auto;display:flex;gap:24px;flex-wrap:wrap;font-family:ui-monospace,monospace}
+.wrap{max-width:960px;margin:28px auto;padding:0 18px;display:grid;grid-template-columns:1.1fr .9fr;gap:24px}
+.panel{background:#fff;border:1px solid #d6d3d1;border-radius:6px;padding:22px 24px;box-shadow:0 4px 12px rgba(0,0,0,.04)}
+.panel h2{margin:0 0 12px;font-size:17px;color:#78350f;border-bottom:2px solid #fef3c7;padding-bottom:8px}
+.srv-list{margin:0;padding:0;list-style:none;font-size:13px}
+.srv-list li{padding:8px 0;border-bottom:1px solid #f5f5f4;display:flex;justify-content:space-between}
+.srv-list b{color:#15803d;font-family:ui-monospace,monospace}
+.fg{margin-bottom:14px}
+.fg label{display:block;font-size:12px;font-weight:600;color:#44403c;margin-bottom:5px}
+.fg input{width:100%;padding:9px 11px;border:1px solid #d6d3d1;border-radius:4px;font-size:14px}
+.fg input:focus{outline:none;border-color:#d97706}
+.btn{width:100%;padding:10px;border:0;border-radius:4px;background:#b45309;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+.btn:hover{background:#92400e}
+@media(max-width:740px){.wrap{grid-template-columns:1fr}}
 </style>
-<header>Platform &nbsp; / &nbsp; Application server</header>
-<main>
-<small>Application server &nbsp; / &nbsp; Summary</small>
-<h1>Application status</h1>
-<section><article>Requests<b>14,094</b></article><article>Workers<b>10</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Application server</p><p><span>Complete</span>Runtime check</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<header class="banner">
+  <div class="banner-inner">
+    <h1>Servlet Container / 9.0.89</h1>
+    <span>CATALINA_HOME: /opt/servlet-runtime</span>
+  </div>
+</header>
+<div class="meta-bar">
+  <div>
+    <span>JVM: 17.0.11+9-LTS</span>
+    <span>OS: Linux 6.8.0-amd64</span>
+    <span>HTTP Connector: :8080 / :8443</span>
+  </div>
+</div>
+<main class="wrap">
+  <section class="panel">
+    <h2>Deployed Contexts &amp; Runtime Status</h2>
+    <ul class="srv-list">
+      <li><span>/ (ROOT Welcome Context)</span><b>RUNNING</b></li>
+      <li><span>/manager/html (Web Application Manager)</span><b>PROTECTED</b></li>
+      <li><span>/host-manager/html (Virtual Host Admin)</span><b>PROTECTED</b></li>
+      <li><span>/docs (Servlet Reference Manual)</span><b>AVAILABLE</b></li>
+    </ul>
+  </section>
+  <section class="panel">
+    <h2>Manager App &amp; Host Manager Sign-In</h2>
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="fg">
+        <label for="tc-u">Manager Username</label>
+        <input id="tc-u" name="username" type="text" autocomplete="username" placeholder="manager-gui user" required>
+      </div>
+      <div class="fg">
+        <label for="tc-p">Manager Password</label>
+        <input id="tc-p" name="password" type="password" autocomplete="current-password" placeholder="Password" required>
+      </div>
+      <button class="btn" type="submit">Sign in to Manager</button>
+    </form>
+  </section>
 </main>
+</body>
 </html>

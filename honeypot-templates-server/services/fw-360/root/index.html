@@ -1,23 +1,81 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Edge firewall · Network operations</title>
+<title>奇安信网神下一代防火墙 · NGFW 管理平台</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#1657b2;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#1657b2}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#f1f5f9;color:#18181b;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;display:flex;align-items:center;justify-content:center;padding:18px 14px}
+.card{width:min(800px,100%);background:#fff;border-radius:10px;box-shadow:0 16px 40px rgba(24,24,27,.12);display:grid;grid-template-columns:280px 1fr;overflow:hidden;border:1px solid #e4e4e7}
+.side{background:#18181b;color:#f4f4f5;padding:30px 24px;display:flex;flex-direction:column;justify-content:space-between;border-right:4px solid #dc2626}
+.side h1{margin:14px 0 6px;font-size:19px;font-weight:700}
+.side p{margin:0;font-size:12.5px;color:#a1a1aa;line-height:1.6}
+.hw{font-size:11.5px;color:#d4d4d8;background:#27272a;padding:10px 12px;border-radius:6px;line-height:1.7}
+.main{padding:32px 34px}
+.main h2{margin:0 0 4px;font-size:20px;color:#18181b}
+.main .desc{margin:0 0 18px;font-size:12.5px;color:#71717a}
+.fld{margin-bottom:13px}
+.fld label{display:block;font-size:12.5px;font-weight:500;color:#3f3f46;margin-bottom:5px}
+.fld input{width:100%;height:38px;border:1px solid #d4d4d8;border-radius:5px;padding:0 11px;font-size:13.5px;outline:none}
+.fld input:focus{border-color:#dc2626}
+.cap{display:flex;gap:8px}
+.cap input{flex:1}
+.cap svg{width:96px;height:38px;border:1px solid #d4d4d8;border-radius:5px;flex:none}
+.chk{display:flex;align-items:center;gap:7px;font-size:12px;color:#52525b;margin:4px 0 14px}
+.btn{width:100%;height:40px;border:0;border-radius:5px;background:#dc2626;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+.btn:hover{background:#b91c1c}
+@media(max-width:660px){.card{grid-template-columns:1fr}.side{display:none}}
 </style>
-<header>Network &nbsp; / &nbsp; Edge firewall</header>
-<main>
-<small>Edge firewall &nbsp; / &nbsp; Summary</small>
-<h1>Network operations</h1>
-<section><article>Sessions<b>117</b></article><article>Routes<b>10</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Edge firewall</p><p><span>Complete</span>Policy sync</p></details>
-<small>Last reporting interval · Read-only view</small>
-</main>
+</head>
+<body>
+<div class="card">
+  <aside class="side">
+    <div>
+      <svg width="42" height="42" viewBox="0 0 42 42" fill="none">
+        <polygon points="21,2 38,11.5 38,30.5 21,40 4,30.5 4,11.5" fill="#dc2626" fill-opacity=".18" stroke="#ef4444" stroke-width="2"/>
+        <path d="M14 21L19 26L29 16" stroke="#fca5a5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <h1>下一代安全网关</h1>
+      <p>集成入侵防御、威胁情报联动与精细化应用层访问控制。</p>
+    </div>
+    <div class="hw">
+      设备型号: NGFW-6000-E<br>
+      系统版本: V10.0.18<br>
+      双机热备: 主节点 (Active)
+    </div>
+  </aside>
+  <section class="main">
+    <h2>管理员认证</h2>
+    <p class="desc">请输入管理员凭据及校验码进入防火墙配置界面</p>
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="fld">
+        <label for="u">管理员账号</label>
+        <input id="u" name="username" type="text" placeholder="admin" autocomplete="username" required>
+      </div>
+      <div class="fld">
+        <label for="p">登录密码</label>
+        <input id="p" name="password" type="password" placeholder="请输入密码" autocomplete="current-password" required>
+      </div>
+      <div class="fld">
+        <label for="c">验证码</label>
+        <div class="cap">
+          <input id="c" name="captcha" type="text" placeholder="请输入右侧字符" maxlength="6" autocomplete="off">
+          <svg viewBox="0 0 96 38">
+            <rect width="96" height="38" fill="#fafafa"/>
+            <path d="M6 26L90 12" stroke="#d4d4d8" stroke-width="1.3"/>
+            <text x="14" y="26" fill="#dc2626" font-size="18" font-weight="700" font-family="monospace">3</text>
+            <text x="35" y="25" fill="#18181b" font-size="18" font-weight="700" font-family="monospace">Q</text>
+            <text x="56" y="26" fill="#b91c1c" font-size="18" font-weight="700" font-family="monospace">9</text>
+            <text x="76" y="25" fill="#27272a" font-size="18" font-weight="700" font-family="monospace">X</text>
+          </svg>
+        </div>
+      </div>
+      <label class="chk"><input type="checkbox" name="mfa" value="1"> 启用双因子动态口令校验</label>
+      <button class="btn" type="submit">登 录 系 统</button>
+    </form>
+  </section>
+</div>
+</body>
 </html>

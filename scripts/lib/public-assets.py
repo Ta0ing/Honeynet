@@ -49,9 +49,36 @@ EXTRA_ROUTES = {
 }
 
 
+FORBIDDEN_TEMPLATE_RE = re.compile(
+    r"(?i)\b(?:https?|wss?|ftp|file|mailto|javascript|vbscript):|"
+    r"(?:src|href|action)\s*=\s*[\"']?\s*//|"
+    r"<\s*(?:script|iframe|object|embed|applet|base)\b|"
+    r"<\s*meta[^>]+http-equiv|"
+    r"\bon[a-z]+\s*=|"
+    r"@import\b|"
+    r"url\s*\(\s*[\"']?\s*(?:https?:|wss?:|ftp:|file:|javascript:|vbscript:|//)"
+)
+TEMPLATE_ATTR_RE = re.compile(
+    r"""(?is)(?<![a-z0-9_-])(?:src|href|action)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))"""
+)
+RETIRED_TEMPLATE_MARKERS = ("Last reporting interval", "Document register", "AvailableDocument")
+
+
 def require(condition, reason):
     if not condition:
         raise SystemExit("Public package check failed: " + reason)
+
+
+def validate_template_content(relative, text):
+    """Reject external links, active scripting/embedding, non-local attrs, and retired dummy markers."""
+    require(not FORBIDDEN_TEMPLATE_RE.search(text), "external or active content in template: " + relative)
+    for attr in TEMPLATE_ATTR_RE.finditer(text):
+        val = next(group for group in attr.groups() if group is not None).strip()
+        local_ok = (val.startswith("/") and not val.startswith("//")) or val.startswith("#")
+        svg_data_ok = val.lower().startswith("data:image/svg+xml")
+        require(local_ok or svg_data_ok, "non-local attribute target in template: " + relative)
+    require(not any(marker in text for marker in RETIRED_TEMPLATE_MARKERS),
+            "retired placeholder marker in template: " + relative)
 
 
 def templates():
@@ -75,10 +102,7 @@ def templates():
         path = root / relative
         require(path.is_file() and path.stat().st_size < 32768, "missing or oversized web asset")
         text = path.read_text(encoding="utf-8")
-        require(not re.search(r"(?i)https?:|file:|<\s*(?:script|form|input|iframe|object|embed)\b|"
-                              r"\bon[a-z]+\s*=|(?:src|href|action)\s*=|url\s*\(|@import|"
-                              r"cookie|authorization|password|api[_-]?key|csrf", text),
-                "external, active or sensitive content in template")
+        validate_template_content(relative, text)
         if relative.endswith(".res"):
             for k, v in json.loads(text).items():
                 require((k, v) in {("Status-Code", 302), ("Location", "/service/logon?path=overview"),

@@ -1,23 +1,64 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Cluster overview · Application status</title>
+<title>Integrated Solutions Console · Login</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#4b4b89;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#4b4b89}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:linear-gradient(180deg,#1f2937 0%,#334155 42%,#e2e8f0 42%,#e2e8f0 100%);color:#111827;font:13px/1.5 "Segoe UI",Arial,sans-serif;display:flex;flex-direction:column}
+.bar{background:#111827;color:#f8fafc;padding:12px 28px;display:flex;justify-content:space-between;align-items:center}
+.bar strong{font-size:15px}
+.bar span{font-size:12px;color:#93c5fd;font-family:ui-monospace,monospace}
+.wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:24px 16px}
+.card{width:min(460px,100%);background:#fff;border:1px solid #94a3b8;box-shadow:0 16px 36px rgba(15,23,42,.2)}
+.accent{background:linear-gradient(90deg,#1d4ed8,#2563eb);color:#fff;padding:16px 22px}
+.accent h1{margin:0;font-size:18px;font-weight:600}
+.accent small{font-size:12px;color:#dbeafe}
+.inner{padding:24px 24px 26px}
+.row{display:grid;grid-template-columns:100px 1fr;gap:10px;align-items:center;margin-bottom:14px}
+.row label{font-weight:600;color:#334155;text-align:right}
+.row input{width:100%;padding:8px 10px;border:1px solid #94a3b8;font-size:13px}
+.row input:focus{outline:none;border-color:#2563eb}
+.actions{display:flex;justify-content:flex-end;margin-top:16px}
+.btn{padding:8px 22px;border:0;background:#1d4ed8;color:#fff;font-size:13px;font-weight:600;cursor:pointer}
+.btn:hover{background:#1e40af}
+.cell{margin-top:16px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;display:flex;justify-content:space-between}
+@media(max-width:480px){.row{grid-template-columns:1fr;gap:4px}.row label{text-align:left}}
 </style>
-<header>Platform &nbsp; / &nbsp; Cluster overview</header>
-<main>
-<small>Cluster overview &nbsp; / &nbsp; Summary</small>
-<h1>Application status</h1>
-<section><article>Requests<b>21,546</b></article><article>Workers<b>2</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Cluster overview</p><p><span>Complete</span>Runtime check</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<header class="bar">
+  <strong>Integrated Solutions Console</strong>
+  <span>WebSphere Application Server ND v9.0</span>
+</header>
+<main class="wrap">
+  <section class="card">
+    <div class="accent">
+      <h1>Log in to the console</h1>
+      <small>Cell: ProdCell01 &middot; Node: AppNode01</small>
+    </div>
+    <div class="inner">
+      <form method="post" action="/login">
+        <!--HONEYNET_AUTH_NOTICE-->
+        <div class="row">
+          <label for="ws-u">User ID:</label>
+          <input id="ws-u" name="j_username" type="text" autocomplete="username" required>
+        </div>
+        <div class="row">
+          <label for="ws-p">Password:</label>
+          <input id="ws-p" name="j_password" type="password" autocomplete="current-password" required>
+        </div>
+        <div class="actions">
+          <button class="btn" type="submit">Log in</button>
+        </div>
+      </form>
+      <div class="cell">
+        <span>Administrative Security: Enabled</span>
+        <span>Deployment Manager :9043</span>
+      </div>
+    </div>
+  </section>
 </main>
+</body>
 </html>

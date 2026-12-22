@@ -1,23 +1,50 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Training mail · Mail delivery</title>
+<title>Gophish · Login</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#435c9e;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#435c9e}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#eef2f6;color:#2c3e50;font-family:"Open Sans","Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px 14px}
+.card{width:min(380px,100%);background:#fff;border-radius:8px;box-shadow:0 8px 24px rgba(15,23,42,.08);padding:32px 28px 26px;border-top:4px solid #00a896}
+.logo{text-align:center;margin-bottom:22px}
+.logo svg{width:46px;height:46px;margin-bottom:8px}
+.logo h1{margin:0;font-size:22px;font-weight:700;color:#1e293b}
+.logo p{margin:4px 0 0;font-size:12.5px;color:#64748b}
+.fld{margin-bottom:14px}
+.fld label{display:block;font-size:12.5px;font-weight:600;color:#475569;margin-bottom:5px}
+.fld input{width:100%;height:40px;border:1px solid #cbd5e1;border-radius:5px;padding:0 12px;font-size:14px;outline:none}
+.fld input:focus{border-color:#00a896;box-shadow:0 0 0 3px rgba(0,168,150,.12)}
+.btn{width:100%;height:42px;border:0;border-radius:5px;background:#00a896;color:#fff;font-size:14.5px;font-weight:600;cursor:pointer;margin-top:4px}
+.btn:hover{background:#028a7b}
+.note{margin-top:16px;font-size:11.5px;color:#64748b;text-align:center;background:#f8fafc;padding:8px 10px;border-radius:5px;border:1px solid #e2e8f0}
 </style>
-<header>Messaging &nbsp; / &nbsp; Training mail</header>
-<main>
-<small>Training mail &nbsp; / &nbsp; Summary</small>
-<h1>Mail delivery</h1>
-<section><article>Delivered<b>137</b></article><article>Queued<b>9</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Training mail</p><p><span>Complete</span>Mailbox sync</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<main class="card">
+  <div class="logo">
+    <svg viewBox="0 0 48 48" fill="none">
+      <circle cx="24" cy="24" r="20" fill="#00a896" fill-opacity=".12" stroke="#00a896" stroke-width="2.2"/>
+      <path d="M27 12V28C27 31.3 24.3 34 21 34C17.7 34 15 31.3 15 28V25" stroke="#00a896" stroke-width="2.6" stroke-linecap="round"/>
+      <circle cx="27" cy="12" r="2.5" fill="#00a896"/>
+    </svg>
+    <h1>Gophish Admin</h1>
+    <p>Security Awareness &amp; Phishing Simulation</p>
+  </div>
+  <form method="post" action="/login">
+    <!--HONEYNET_AUTH_NOTICE-->
+    <div class="fld">
+      <label for="u">Username</label>
+      <input id="u" name="username" type="text" placeholder="admin" autocomplete="username" required>
+    </div>
+    <div class="fld">
+      <label for="p">Password</label>
+      <input id="p" name="password" type="password" placeholder="Password" autocomplete="current-password" required>
+    </div>
+    <button class="btn" type="submit">Sign In</button>
+  </form>
+  <div class="note">Gophish Framework v0.12.1 · Admin Interface :3333</div>
 </main>
+</body>
 </html>

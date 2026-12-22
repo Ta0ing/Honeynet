@@ -1,23 +1,76 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Protection center · Network operations</title>
+<title>火绒终端安全控制中心 · ESS 2.5</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#1657b2;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#1657b2}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#faf8f5;color:#1f2937;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;display:flex;flex-direction:column}
+.nav{background:#fff;border-bottom:1px solid #ede8e0;padding:12px 28px;display:flex;justify-content:space-between;align-items:center}
+.nav-l{display:flex;align-items:center;gap:10px;font-size:16px;font-weight:700;color:#1f2937}
+.nav-r{font-size:12px;color:#c2410c;background:#fff7ed;border:1px solid #fed7aa;padding:4px 10px;border-radius:99px}
+.stage{flex:1;display:flex;align-items:center;justify-content:center;padding:20px 14px}
+.card{width:min(410px,100%);background:#fff;border-radius:10px;box-shadow:0 12px 30px rgba(234,88,12,.09);border:1px solid #f1e8dc;padding:28px 28px 22px}
+.head{text-align:center;margin-bottom:20px}
+.head svg{width:46px;height:46px;margin-bottom:6px}
+.head h1{margin:0;font-size:19px;color:#111827}
+.head span{font-size:12px;color:#6b7280}
+.fld{margin-bottom:13px}
+.fld label{display:block;font-size:12.5px;color:#374151;margin-bottom:5px}
+.fld input{width:100%;height:38px;border:1px solid #d1d5db;border-radius:6px;padding:0 11px;font-size:13.5px;outline:none}
+.fld input:focus{border-color:#ff6a00;box-shadow:0 0 0 2px rgba(255,106,0,.14)}
+.cap{display:flex;gap:8px}
+.cap input{flex:1}
+.cap svg{width:96px;height:38px;border:1px solid #d1d5db;border-radius:6px;flex:none}
+.btn{width:100%;height:40px;margin-top:6px;border:0;border-radius:6px;background:linear-gradient(90deg,#ff6a00,#ea580c);color:#fff;font-size:14.5px;font-weight:600;cursor:pointer}
+.foot{margin-top:16px;padding-top:12px;border-top:1px solid #f3f4f6;display:flex;justify-content:space-between;font-size:11.5px;color:#6b7280}
 </style>
-<header>Network &nbsp; / &nbsp; Protection center</header>
-<main>
-<small>Protection center &nbsp; / &nbsp; Summary</small>
-<h1>Network operations</h1>
-<section><article>Sessions<b>23</b></article><article>Routes<b>6</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Protection center</p><p><span>Complete</span>Policy sync</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<header class="nav">
+  <div class="nav-l">
+    <svg width="26" height="26" viewBox="0 0 28 28" fill="none">
+      <path d="M14 3L24 8V15C24 21.2 19.6 25.4 14 27C8.4 25.4 4 21.2 4 15V8L14 3Z" fill="#ff6a00" fill-opacity=".16" stroke="#ff6a00" stroke-width="2"/>
+      <path d="M14 9C16.8 11.8 18 14.3 18 16.5C18 18.8 16.2 20.5 14 20.5C11.8 20.5 10 18.8 10 16.5C10 14.3 11.2 12.6 12.5 11.3C12.8 12.6 13.5 13.3 14 13.5C13.8 11.9 13.9 10.4 14 9Z" fill="#ff6a00"/>
+    </svg>
+    <span>终端安全控制中心</span>
+  </div>
+  <span class="nav-r">内网离线授权模式</span>
+</header>
+<main class="stage">
+  <section class="card">
+    <div class="head">
+      <svg viewBox="0 0 46 46" fill="none">
+        <circle cx="23" cy="23" r="20" fill="#fff7ed" stroke="#fdba74" stroke-width="1.5"/>
+        <path d="M23 10L33 15V22C33 28.4 28.6 33.6 23 35.5C17.4 33.6 13 28.4 13 22V15L23 10Z" fill="#ff6a00"/>
+        <path d="M19 23L22 26L28 19.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <h1>管理员登录</h1>
+      <span>企业级终端防护与策略统管平台 v2.5</span>
+    </div>
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="fld"><label for="u">管理员账号</label><input id="u" name="username" type="text" placeholder="admin" autocomplete="username" required></div>
+      <div class="fld"><label for="p">登录密码</label><input id="p" name="password" type="password" placeholder="请输入密码" autocomplete="current-password" required></div>
+      <div class="fld">
+        <label for="c">验证码</label>
+        <div class="cap">
+          <input id="c" name="captcha" type="text" placeholder="验证码" maxlength="6" autocomplete="off">
+          <svg viewBox="0 0 96 38">
+            <rect width="96" height="38" fill="#fff7ed"/>
+            <path d="M6 25Q34 9 62 24T91 13" stroke="#fdba74" fill="none" stroke-width="1.4"/>
+            <text x="14" y="26" fill="#ea580c" font-size="18" font-weight="700" font-family="monospace">F</text>
+            <text x="35" y="25" fill="#1f2937" font-size="18" font-weight="700" font-family="monospace">8</text>
+            <text x="56" y="26" fill="#c2410c" font-size="18" font-weight="700" font-family="monospace">K</text>
+            <text x="76" y="25" fill="#374151" font-size="18" font-weight="700" font-family="monospace">3</text>
+          </svg>
+        </div>
+      </div>
+      <button class="btn" type="submit">登 录 控 制 中 心</button>
+    </form>
+    <div class="foot"><span>终端在线率: 99.4%</span><span>病毒库: 2026-12-21</span></div>
+  </section>
 </main>
+</body>
 </html>

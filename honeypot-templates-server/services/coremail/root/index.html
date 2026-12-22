@@ -1,23 +1,98 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Mail center · Mail delivery</title>
+<title>Coremail XT · 企业电子邮件系统</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#435c9e;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#435c9e}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:linear-gradient(160deg,#e8f1fb 0%,#f6f9fd 60%,#e3edf9 100%);font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:#1e293b;display:flex;flex-direction:column}
+.hdr{padding:14px 32px;display:flex;align-items:center;justify-content:space-between;background:rgba(255,255,255,.85);border-bottom:1px solid #dbe6f2}
+.brand{display:flex;align-items:center;gap:10px;font-size:18px;font-weight:700;color:#1954a6}
+.hdr-links{font-size:12.5px;color:#64748b;display:flex;gap:16px}
+.hdr-links a{color:#475569;text-decoration:none}
+.stage{flex:1;display:flex;align-items:center;justify-content:center;padding:20px 16px}
+.box{width:min(820px,100%);display:grid;grid-template-columns:1fr 390px;gap:28px;align-items:center}
+.art{padding:16px}
+.art h2{margin:0 0 8px;font-size:22px;color:#133e7c}
+.art p{margin:0 0 18px;font-size:13.5px;color:#475569;line-height:1.6}
+.card{background:#fff;border-radius:8px;box-shadow:0 12px 32px rgba(25,84,166,.12);padding:26px 26px 22px;border:1px solid #dce6f2}
+.tabs{display:flex;gap:20px;border-bottom:1px solid #e5e7eb;margin-bottom:18px;font-size:14px}
+.tabs span{padding-bottom:9px;color:#64748b}
+.tabs .on{color:#1954a6;font-weight:600;border-bottom:2px solid #1954a6}
+.row{margin-bottom:13px}
+.mail-grp{display:flex;border:1px solid #cbd5e1;border-radius:5px;overflow:hidden}
+.mail-grp input{flex:1;border:0;height:38px;padding:0 11px;font-size:13.5px;outline:none}
+.mail-grp select{border:0;border-left:1px solid #e2e8f0;background:#f8fafc;padding:0 8px;font-size:12.5px;color:#334155;outline:none}
+.row input.pwd{width:100%;height:38px;border:1px solid #cbd5e1;border-radius:5px;padding:0 11px;font-size:13.5px;outline:none}
+.row input.pwd:focus,.mail-grp:focus-within{border-color:#1954a6}
+.cap{display:flex;gap:8px}
+.cap input{flex:1;height:38px;border:1px solid #cbd5e1;border-radius:5px;padding:0 11px;font-size:13.5px}
+.cap svg{width:96px;height:38px;border:1px solid #cbd5e1;border-radius:5px;flex:none}
+.opt{display:flex;justify-content:space-between;font-size:12px;color:#64748b;margin:4px 0 14px}
+.btn{width:100%;height:40px;border:0;border-radius:5px;background:#1954a6;color:#fff;font-size:14.5px;font-weight:600;cursor:pointer}
+.btn:hover{background:#144387}
+@media(max-width:700px){.box{grid-template-columns:1fr}.art{display:none}}
 </style>
-<header>Messaging &nbsp; / &nbsp; Mail center</header>
-<main>
-<small>Mail center &nbsp; / &nbsp; Summary</small>
-<h1>Mail delivery</h1>
-<section><article>Delivered<b>91</b></article><article>Queued<b>6</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Mail center</p><p><span>Complete</span>Mailbox sync</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<header class="hdr">
+  <div class="brand">
+    <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+      <rect x="2" y="5" width="24" height="18" rx="3" fill="#1954a6" fill-opacity=".12" stroke="#1954a6" stroke-width="2"/>
+      <path d="M3 7L14 15.5L25 7" stroke="#1954a6" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+    <span>Coremail XT 企业邮箱</span>
+  </div>
+  <div class="hdr-links"><a href="#client">客户端配置</a><a href="#help">登录帮助</a></div>
+</header>
+<main class="stage">
+  <div class="box">
+    <section class="art">
+      <h2>安全高效的企业邮件协同平台</h2>
+      <p>支持组织通讯录、大附件加密传输、反垃圾网关过滤与多终端安全同步。</p>
+      <svg viewBox="0 0 320 140" fill="none" style="width:100%;max-width:300px">
+        <rect x="14" y="24" width="220" height="96" rx="8" fill="#fff" stroke="#bfdbfe" stroke-width="1.5"/>
+        <rect x="28" y="40" width="90" height="10" rx="3" fill="#1954a6" fill-opacity=".2"/>
+        <rect x="28" y="60" width="176" height="8" rx="3" fill="#e2e8f0"/>
+        <rect x="28" y="76" width="150" height="8" rx="3" fill="#e2e8f0"/>
+        <rect x="28" y="92" width="110" height="8" rx="3" fill="#e2e8f0"/>
+        <circle cx="252" cy="72" r="34" fill="#1954a6" fill-opacity=".12" stroke="#1954a6" stroke-width="1.8"/>
+        <path d="M238 72L248 81L267 62" stroke="#1954a6" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </section>
+    <section class="card">
+      <div class="tabs"><span class="on">账号登录</span><span>管理员入口</span></div>
+      <form method="post" action="/login">
+        <!--HONEYNET_AUTH_NOTICE-->
+        <div class="row">
+          <div class="mail-grp">
+            <input type="text" name="username" placeholder="邮箱用户名" autocomplete="username" required>
+            <select name="domain"><option value="corp.internal">@corp.internal</option><option value="mail.local">@mail.local</option></select>
+          </div>
+        </div>
+        <div class="row">
+          <input class="pwd" type="password" name="password" placeholder="请输入邮箱密码" autocomplete="current-password" required>
+        </div>
+        <div class="row cap">
+          <input type="text" name="captcha" placeholder="验证码" maxlength="6" autocomplete="off">
+          <svg viewBox="0 0 96 38">
+            <rect width="96" height="38" fill="#f8fafc"/>
+            <path d="M6 12C28 28 62 8 90 25" stroke="#cbd5e1" fill="none" stroke-width="1.4"/>
+            <text x="14" y="26" fill="#1954a6" font-size="18" font-weight="700" font-family="monospace">5</text>
+            <text x="35" y="25" fill="#0f172a" font-size="18" font-weight="700" font-family="monospace">M</text>
+            <text x="56" y="26" fill="#2563eb" font-size="18" font-weight="700" font-family="monospace">8</text>
+            <text x="75" y="25" fill="#334155" font-size="18" font-weight="700" font-family="monospace">Q</text>
+          </svg>
+        </div>
+        <div class="opt">
+          <label><input type="checkbox" name="remember" value="1"> 记住用户名</label>
+          <span>SSL 全程加密</span>
+        </div>
+        <button class="btn" type="submit">登 录 邮 箱</button>
+      </form>
+    </section>
+  </div>
 </main>
+</body>
 </html>

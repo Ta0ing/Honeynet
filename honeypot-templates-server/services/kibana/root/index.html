@@ -1,23 +1,61 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Analytics · Application status</title>
+<title>Elastic · Kibana Login</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#4b4b89;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#4b4b89}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#f5f7fa;color:#1a1c21;font-family:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:flex;align-items:center;justify-content:center;padding:20px 14px}
+.card{width:min(420px,100%);background:#fff;border-radius:8px;box-shadow:0 8px 28px rgba(15,23,42,.08);display:grid;grid-template-columns:6px 1fr;overflow:hidden;border:1px solid #d3dae6}
+.stripe{background:linear-gradient(180deg,#00bfb3 0%,#0077cc 38%,#f04e98 72%,#fec514 100%)}
+.inner{padding:30px 30px 24px}
+.brand{display:flex;align-items:center;gap:11px;margin-bottom:20px}
+.brand h1{margin:0;font-size:21px;font-weight:700;color:#1a1c21}
+.brand span{display:block;font-size:12px;color:#69707d}
+.fld{margin-bottom:14px}
+.fld label{display:block;font-size:12.5px;font-weight:600;color:#343741;margin-bottom:5px}
+.fld input{width:100%;height:38px;border:1px solid #c9d1dd;border-radius:4px;padding:0 11px;font-size:14px;background:#fbfcfd;outline:none}
+.fld input:focus{border-color:#006bb4;background:#fff;box-shadow:0 0 0 2px rgba(0,107,180,.15)}
+.btn{width:100%;height:40px;border:0;border-radius:4px;background:#006bb4;color:#fff;font-size:14px;font-weight:600;cursor:pointer;margin-top:4px}
+.btn:hover{background:#005792}
+.cluster{margin-top:18px;padding:9px 12px;background:#f7f9fc;border:1px solid #e2e8f0;border-radius:4px;font-size:12px;color:#343741;display:flex;align-items:center;justify-content:space-between}
+.dot{display:inline-flex;align-items:center;gap:6px;color:#017d73;font-weight:600}
+.dot i{width:8px;height:8px;border-radius:50%;background:#00bfb3;display:inline-block}
 </style>
-<header>Platform &nbsp; / &nbsp; Analytics</header>
-<main>
-<small>Analytics &nbsp; / &nbsp; Summary</small>
-<h1>Application status</h1>
-<section><article>Requests<b>29,160</b></article><article>Workers<b>4</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Analytics</p><p><span>Complete</span>Runtime check</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<main class="card">
+  <div class="stripe"></div>
+  <div class="inner">
+    <div class="brand">
+      <svg width="34" height="34" viewBox="0 0 34 34" fill="none">
+        <path d="M5 4H29L5 24V4Z" fill="#f04e98"/>
+        <path d="M5 24L18 13.2L29 30H5V24Z" fill="#00bfb3"/>
+        <path d="M5 17L14 17L5 24V17Z" fill="#fec514"/>
+      </svg>
+      <div>
+        <h1>Welcome to Elastic</h1>
+        <span>Kibana Observability &amp; SIEM · v8.15.3</span>
+      </div>
+    </div>
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="fld">
+        <label for="u">Username</label>
+        <input id="u" name="username" type="text" placeholder="elastic" autocomplete="username" required>
+      </div>
+      <div class="fld">
+        <label for="p">Password</label>
+        <input id="p" name="password" type="password" placeholder="Enter your password" autocomplete="current-password" required>
+      </div>
+      <button class="btn" type="submit">Log in</button>
+    </form>
+    <div class="cluster">
+      <span>Elasticsearch Cluster</span>
+      <span class="dot"><i></i>green · 6 nodes</span>
+    </div>
+  </div>
 </main>
+</body>
 </html>

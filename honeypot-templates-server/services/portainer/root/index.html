@@ -1,23 +1,52 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Container host · System activity</title>
+<title>Portainer · Container Environment Sign-In</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#315780;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#315780}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(circle at 50% 0,#172554 0,#090d16 68%);color:#e2e8f0;font:14px/1.55 "Inter",system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 16px}
+.card{width:min(400px,100%);background:#111827;border:1px solid #1e293b;border-radius:12px;padding:34px 30px 28px;box-shadow:0 24px 60px rgba(0,0,0,.55)}
+.logo{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:20px}
+.logo span{font-size:21px;font-weight:700;letter-spacing:.3px;color:#fff}
+.env-badge{text-align:center;margin-bottom:22px;font-size:12px;color:#38bdf8;background:rgba(14,165,233,.1);border:1px solid rgba(56,189,248,.22);border-radius:999px;padding:4px 12px;display:inline-block}
+.center{text-align:center}
+.fg{margin-bottom:14px}
+.fg label{display:block;font-size:12px;font-weight:600;color:#cbd5e1;margin-bottom:5px}
+.fg input{width:100%;padding:10px 12px;border:1px solid #334155;border-radius:6px;background:#0b1120;color:#fff;font-size:14px}
+.fg input:focus{outline:none;border-color:#06b6d4;box-shadow:0 0 0 3px rgba(6,182,212,.18)}
+.btn{width:100%;padding:11px;border:0;border-radius:6px;background:#0284c7;color:#fff;font-size:14px;font-weight:600;cursor:pointer;margin-top:6px}
+.btn:hover{background:#0369a1}
+.foot{margin-top:18px;text-align:center;font-size:12px;color:#64748b}
 </style>
-<header>Infrastructure &nbsp; / &nbsp; Container host</header>
-<main>
-<small>Container host &nbsp; / &nbsp; Summary</small>
-<h1>System activity</h1>
-<section><article>Volumes<b>20</b></article><article>Jobs<b>9</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Container host</p><p><span>Complete</span>Storage check</p></details>
-<small>Last reporting interval · Read-only view</small>
-</main>
+</head>
+<body>
+<section class="card">
+  <div class="logo">
+    <svg viewBox="0 0 32 32" width="30" height="30" fill="none">
+      <rect x="4" y="13" width="6" height="5" rx="1" fill="#38bdf8"/>
+      <rect x="12" y="13" width="6" height="5" rx="1" fill="#38bdf8"/>
+      <rect x="20" y="13" width="6" height="5" rx="1" fill="#06b6d4"/>
+      <rect x="12" y="6" width="6" height="5" rx="1" fill="#7dd3fc"/>
+      <path d="M3 21h25c-1.5 4.2-5.5 6-11 6-6.5 0-12-2.2-14-6z" fill="#0284c7"/>
+    </svg>
+    <span>Portainer CE</span>
+  </div>
+  <div class="center"><span class="env-badge">local-docker-engine &middot; 14 stacks</span></div>
+  <form method="post" action="/login">
+    <!--HONEYNET_AUTH_NOTICE-->
+    <div class="fg">
+      <label for="pt-u">Username</label>
+      <input id="pt-u" name="username" type="text" autocomplete="username" placeholder="admin" required>
+    </div>
+    <div class="fg">
+      <label for="pt-p">Password</label>
+      <input id="pt-p" name="password" type="password" autocomplete="current-password" placeholder="Enter password" required>
+    </div>
+    <button class="btn" type="submit">Login</button>
+  </form>
+  <div class="foot">Container Orchestration Management &middot; v2.19.4</div>
+</section>
+</body>
 </html>

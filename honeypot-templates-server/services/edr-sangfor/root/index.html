@@ -1,23 +1,95 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Endpoint monitor · Network operations</title>
+<title>终端检测与响应中心 · EDR Console</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#1657b2;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#1657b2}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#0b1924;color:#e2e8f0;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;display:flex;flex-direction:column}
+.top{padding:12px 26px;background:#08131c;border-bottom:1px solid #163042;display:flex;align-items:center;justify-content:space-between}
+.top-l{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:600;color:#f8fafc}
+.top-r{font-size:12px;color:#2dd4bf}
+.stage{flex:1;display:flex;align-items:center;justify-content:center;padding:20px 16px}
+.layout{width:min(860px,100%);display:grid;grid-template-columns:1.1fr .9fr;gap:24px;align-items:center}
+.telemetry{padding:16px}
+.telemetry h2{margin:0 0 8px;font-size:22px;color:#fff}
+.telemetry p{margin:0 0 18px;font-size:13px;color:#94a3b8;line-height:1.6}
+.grid-stat{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.stat{background:#112433;border:1px solid #1e3a4f;border-radius:8px;padding:12px 14px}
+.stat b{display:block;font-size:18px;color:#14b8a6}
+.stat span{font-size:11.5px;color:#94a3b8}
+.card{background:#102231;border:1px solid rgba(20,184,166,.35);border-radius:10px;padding:28px 26px;box-shadow:0 16px 40px rgba(0,0,0,.4)}
+.card h3{margin:0 0 4px;font-size:18px;color:#f8fafc}
+.card .hint{margin:0 0 18px;font-size:12px;color:#94a3b8}
+.fld{margin-bottom:13px}
+.fld label{display:block;font-size:12px;color:#cbd5e1;margin-bottom:5px}
+.fld input{width:100%;height:38px;border:1px solid #284b63;background:#091722;color:#f8fafc;border-radius:6px;padding:0 11px;font-size:13.5px;outline:none}
+.fld input:focus{border-color:#14b8a6}
+.cap{display:flex;gap:8px}
+.cap input{flex:1}
+.cap svg{width:98px;height:38px;border-radius:6px;border:1px solid #284b63;flex:none}
+.btn{width:100%;height:40px;margin-top:6px;border:0;border-radius:6px;background:linear-gradient(90deg,#0d9488,#14b8a6);color:#042f2e;font-size:14px;font-weight:700;cursor:pointer}
+.foot{margin-top:14px;font-size:11.5px;color:#64748b;text-align:center}
+@media(max-width:700px){.layout{grid-template-columns:1fr}.telemetry{display:none}}
 </style>
-<header>Network &nbsp; / &nbsp; Endpoint monitor</header>
-<main>
-<small>Endpoint monitor &nbsp; / &nbsp; Summary</small>
-<h1>Network operations</h1>
-<section><article>Sessions<b>94</b></article><article>Routes<b>3</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Endpoint monitor</p><p><span>Complete</span>Policy sync</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<header class="top">
+  <div class="top-l">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+      <circle cx="12" cy="12" r="9.5" stroke="#14b8a6" stroke-width="1.8"/>
+      <circle cx="12" cy="12" r="5" stroke="#2dd4bf" stroke-width="1.5" stroke-dasharray="3 2"/>
+      <circle cx="12" cy="12" r="2" fill="#2dd4bf"/>
+    </svg>
+    <span>EDR 终端检测与响应中心</span>
+  </div>
+  <span class="top-r">集群节点 Master-01 · 运行正常</span>
+</header>
+<main class="stage">
+  <div class="layout">
+    <section class="telemetry">
+      <h2>全网终端安全态势与微隔离联动</h2>
+      <p>实时采集进程行为树、内核级异常注入与横向移动轨迹，自动触发东西向阻断与勒索诱捕。</p>
+      <div class="grid-stat">
+        <div class="stat"><b>3,842</b><span>受控在线终端</span></div>
+        <div class="stat"><b>100%</b><span>微隔离策略下发</span></div>
+        <div class="stat"><b>已就绪</b><span>勒索诱饵防线</span></div>
+        <div class="stat"><b>V3.8.2</b><span>联动响应引擎</span></div>
+      </div>
+    </section>
+    <section class="card">
+      <h3>管理平台认证</h3>
+      <p class="hint">请使用安全管理员账号登录 EDR 控制台</p>
+      <form method="post" action="/login">
+        <!--HONEYNET_AUTH_NOTICE-->
+        <div class="fld">
+          <label for="u">管理员账号</label>
+          <input id="u" name="username" type="text" placeholder="admin" autocomplete="username" required>
+        </div>
+        <div class="fld">
+          <label for="p">登录密码</label>
+          <input id="p" name="password" type="password" placeholder="请输入密码" autocomplete="current-password" required>
+        </div>
+        <div class="fld">
+          <label for="c">安全验证码</label>
+          <div class="cap">
+            <input id="c" name="captcha" type="text" placeholder="验证码" maxlength="6" autocomplete="off">
+            <svg viewBox="0 0 98 38">
+              <rect width="98" height="38" fill="#091722"/>
+              <path d="M5 24Q34 8 62 24T94 14" stroke="#1e3a4f" fill="none" stroke-width="1.5"/>
+              <text x="15" y="25" fill="#2dd4bf" font-size="17" font-weight="700" font-family="monospace">8</text>
+              <text x="36" y="26" fill="#e2e8f0" font-size="17" font-weight="700" font-family="monospace">N</text>
+              <text x="57" y="24" fill="#14b8a6" font-size="17" font-weight="700" font-family="monospace">2</text>
+              <text x="77" y="26" fill="#99f6e4" font-size="17" font-weight="700" font-family="monospace">P</text>
+            </svg>
+          </div>
+        </div>
+        <button class="btn" type="submit">安 全 登 录</button>
+      </form>
+      <div class="foot">支持硬件令牌与双因子认证校验</div>
+    </section>
+  </div>
 </main>
+</body>
 </html>

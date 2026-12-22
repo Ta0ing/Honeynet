@@ -1,23 +1,57 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Site control · System activity</title>
+<title>cPanel Login</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#315780;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#315780}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#f0f2f5;color:#293a4a;font-family:"Open Sans","Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px 14px}
+.panel{width:min(360px,100%);background:#fff;border-radius:6px;box-shadow:0 4px 18px rgba(0,0,0,.09);border-top:4px solid #ff6c2c;padding:28px 26px 24px}
+.brand{text-align:center;margin-bottom:22px}
+.brand svg{width:54px;height:36px;margin-bottom:6px}
+.brand h1{margin:0;font-size:21px;font-weight:700;color:#293a4a}
+.brand span{font-size:12px;color:#6c7a89}
+.grp{margin-bottom:14px}
+.grp label{display:block;font-size:12.5px;font-weight:600;color:#3b4b5c;margin-bottom:5px}
+.grp input{width:100%;height:38px;border:1px solid #cbd2d9;border-radius:4px;padding:0 11px;font-size:14px;color:#1f2933}
+.grp input:focus{outline:none;border-color:#1776bf}
+.btn{width:100%;height:40px;border:0;border-radius:4px;background:#1776bf;color:#fff;font-size:14px;font-weight:600;cursor:pointer;margin-top:4px}
+.btn:hover{background:#125e99}
+.reset{text-align:center;margin-top:14px;font-size:12.5px}
+.reset a{color:#1776bf;text-decoration:none}
+.locales{margin-top:18px;display:flex;gap:12px;flex-wrap:wrap;justify-content:center;font-size:12px;color:#6c7a89}
+.locales a{color:#4b5563;text-decoration:none}
+.ver{margin-top:10px;font-size:11.5px;color:#829ab1}
 </style>
-<header>Infrastructure &nbsp; / &nbsp; Site control</header>
-<main>
-<small>Site control &nbsp; / &nbsp; Summary</small>
-<h1>System activity</h1>
-<section><article>Volumes<b>90</b></article><article>Jobs<b>7</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Site control</p><p><span>Complete</span>Storage check</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<main class="panel">
+  <div class="brand">
+    <svg viewBox="0 0 60 36" fill="none">
+      <path d="M22 8H14C8.5 8 4 12.5 4 18C4 23.5 8.5 28 14 28H22" stroke="#ff6c2c" stroke-width="5" stroke-linecap="round"/>
+      <path d="M30 28V8H41C46.5 8 51 11.4 51 16C51 20.6 46.5 24 41 24H30" stroke="#293a4a" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <h1>cPanel &amp; WHM</h1>
+    <span>Web Hosting Control Panel</span>
+  </div>
+  <form method="post" action="/login">
+    <!--HONEYNET_AUTH_NOTICE-->
+    <div class="grp">
+      <label for="user">Username</label>
+      <input id="user" name="user" type="text" placeholder="Enter your username" autocomplete="username" required>
+    </div>
+    <div class="grp">
+      <label for="pass">Password</label>
+      <input id="pass" name="pass" type="password" placeholder="Enter your account password" autocomplete="current-password" required>
+    </div>
+    <button class="btn" type="submit">Log in</button>
+  </form>
+  <div class="reset"><a href="#reset">Reset Password</a></div>
 </main>
+<div class="locales">
+  <a href="#en">English</a> · <a href="#zh">中文</a> · <a href="#es">español</a> · <a href="#fr">français</a> · <a href="#de">Deutsch</a>
+</div>
+<div class="ver">cPanel &amp; WHM v120.0.14 · Port 2083 TLS</div>
+</body>
 </html>

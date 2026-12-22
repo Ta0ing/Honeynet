@@ -1,23 +1,78 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Core switch · Access network</title>
+<title>企业级网关与无线控制器网管平台</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#047d66;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#047d66}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#eff4fa;color:#1e293b;font:14px/1.5 "PingFang SC","Microsoft YaHei",sans-serif;display:flex;flex-direction:column}
+.bar{background:#1d4ed8;color:#fff;padding:14px 28px;display:flex;justify-content:space-between;align-items:center}
+.bar strong{font-size:16px}
+.bar span{font-size:12px;opacity:.9;font-family:ui-monospace,monospace}
+.stage{flex:1;display:flex;align-items:center;justify-content:center;padding:24px 16px}
+.card{width:min(760px,100%);background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:26px;box-shadow:0 14px 34px rgba(30,58,138,.1)}
+.faceplate{background:#1e293b;border-radius:6px;padding:14px 18px;margin-bottom:22px;display:flex;align-items:center;justify-content:space-between;color:#e2e8f0}
+.fp-leds{display:flex;gap:14px;font-family:ui-monospace,monospace;font-size:11px}
+.fp-led{display:flex;align-items:center;gap:5px}
+.dot-g{width:8px;height:8px;border-radius:50%;background:#22c55e}
+.dot-a{width:8px;height:8px;border-radius:50%;background:#38bdf8}
+.cols{display:grid;grid-template-columns:.9fr 1.1fr;gap:26px;align-items:center}
+.specs{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:18px;font-size:13px;color:#475569}
+.specs h2{margin:0 0 10px;font-size:15px;color:#1e3a8a}
+.specs p{margin:6px 0}
+.form-area h2{margin:0 0 16px;font-size:18px;color:#0f172a}
+.fg{margin-bottom:13px}
+.fg label{display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:5px}
+.fg input{width:100%;padding:9px 11px;border:1px solid #cbd5e1;border-radius:5px;font-size:14px}
+.fg input:focus{outline:none;border-color:#1d4ed8}
+.btn{width:100%;padding:10px;border:0;border-radius:5px;background:#1d4ed8;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+.btn:hover{background:#1e40af}
+@media(max-width:680px){.cols{grid-template-columns:1fr}.faceplate{flex-direction:column;gap:10px;align-items:flex-start}}
 </style>
-<header>Routing &nbsp; / &nbsp; Core switch</header>
-<main>
-<small>Core switch &nbsp; / &nbsp; Summary</small>
-<h1>Access network</h1>
-<section><article>Connected<b>181</b></article><article>Interfaces<b>3</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Core switch</p><p><span>Complete</span>Link check</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<header class="bar">
+  <strong>企业级出口网关与无线网管平台</strong>
+  <span>EG-3230 &middot; Firmware 12.6(1)B09</span>
+</header>
+<main class="stage">
+  <section class="card">
+    <div class="faceplate">
+      <span style="font-family:ui-monospace,monospace;font-size:12px">RACK-UNIT-01 &middot; FRONT PANEL TELEMETRY</span>
+      <div class="fp-leds">
+        <span class="fp-led"><i class="dot-g"></i>PWR</span>
+        <span class="fp-led"><i class="dot-g"></i>SYS</span>
+        <span class="fp-led"><i class="dot-a"></i>WAN1</span>
+        <span class="fp-led"><i class="dot-a"></i>WAN2</span>
+        <span class="fp-led"><i class="dot-g"></i>LAN1-4</span>
+      </div>
+    </div>
+    <div class="cols">
+      <aside class="specs">
+        <h2>网关运行状态</h2>
+        <p>运行模式：路由网关 + AC 控制器</p>
+        <p>接入 AP 在线数：24 / 24</p>
+        <p>会话管理：HTTPS 安全加密</p>
+        <p>支持策略行为审计与双线负载均衡</p>
+      </aside>
+      <div class="form-area">
+        <h2>设备管理认证</h2>
+        <form method="post" action="/login">
+          <!--HONEYNET_AUTH_NOTICE-->
+          <div class="fg">
+            <label for="rj-u">管理员用户名</label>
+            <input id="rj-u" name="username" type="text" autocomplete="username" placeholder="请输入管理员账号" required>
+          </div>
+          <div class="fg">
+            <label for="rj-p">管理密码</label>
+            <input id="rj-p" name="password" type="password" autocomplete="current-password" placeholder="请输入设备密码" required>
+          </div>
+          <button class="btn" type="submit">登 录</button>
+        </form>
+      </div>
+    </div>
+  </section>
 </main>
+</body>
 </html>

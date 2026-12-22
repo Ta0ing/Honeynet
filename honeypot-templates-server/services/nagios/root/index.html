@@ -1,23 +1,74 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Service monitor · Equipment overview</title>
+<title>Nagios Core · Infrastructure Monitor</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#7f5a28;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#7f5a28}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#eceff1;color:#1f2937;font-family:Verdana,Geneva,Tahoma,sans-serif;font-size:13px;display:flex;flex-direction:column}
+.top{background:#0f172a;color:#f8fafc;padding:9px 20px;display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #22c55e}
+.top-l{font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px}
+.tac{font-family:ui-monospace,monospace;font-size:11.5px;display:flex;gap:12px}
+.ok{color:#4ade80}.warn{color:#facc15}.crit{color:#f87171}
+.layout{width:min(820px,96%);margin:22px auto;display:grid;grid-template-columns:180px 1fr;gap:16px;flex:1;align-items:start}
+.menu{background:#fff;border:1px solid #cbd5e1;border-radius:4px;overflow:hidden}
+.menu h3{margin:0;background:#1e293b;color:#fff;font-size:12px;padding:8px 12px}
+.menu a{display:block;padding:8px 12px;color:#334155;text-decoration:none;border-bottom:1px solid #f1f5f9;font-size:12px}
+.menu a.on{background:#f1f5f9;font-weight:700;color:#0f172a}
+.panel{background:#fff;border:1px solid #cbd5e1;border-radius:4px;padding:24px 26px}
+.panel h1{margin:0 0 6px;font-size:17px;color:#0f172a}
+.panel p{margin:0 0 18px;font-size:12px;color:#64748b}
+.fld{margin-bottom:13px}
+.fld label{display:block;font-size:12px;font-weight:700;color:#334155;margin-bottom:4px}
+.fld input{width:100%;height:34px;border:1px solid #94a3b8;border-radius:3px;padding:0 10px;font-size:13px}
+.fld input:focus{outline:none;border-color:#0f172a}
+.btn{background:#1e293b;color:#fff;border:0;height:36px;padding:0 22px;border-radius:3px;font-size:13px;font-weight:700;cursor:pointer}
+.btn:hover{background:#0f172a}
+@media(max-width:600px){.layout{grid-template-columns:1fr}.menu{display:none}.tac{display:none}}
 </style>
-<header>Operations &nbsp; / &nbsp; Service monitor</header>
-<main>
-<small>Service monitor &nbsp; / &nbsp; Summary</small>
-<h1>Equipment overview</h1>
-<section><article>Readings<b>17</b></article><article>Alerts<b>0</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Service monitor</p><p><span>Complete</span>Last sample</p></details>
-<small>Last reporting interval · Read-only view</small>
-</main>
+</head>
+<body>
+<header class="top">
+  <div class="top-l">
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+      <circle cx="10" cy="10" r="8" stroke="#22c55e" stroke-width="2"/>
+      <path d="M5 10H8L9.5 6L11.5 14L13 10H15" stroke="#4ade80" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <span>Nagios Core 4.5.2</span>
+  </div>
+  <div class="tac">
+    <span>NODE: mon-core-01</span>
+    <span class="ok">412 OK</span>
+    <span class="warn">3 WARN</span>
+    <span class="crit">1 CRIT</span>
+  </div>
+</header>
+<div class="layout">
+  <aside class="menu">
+    <h3>Monitoring Views</h3>
+    <a class="on" href="#auth">Authentication</a>
+    <a href="#tactical">Tactical Overview</a>
+    <a href="#hosts">Hosts (68)</a>
+    <a href="#services">Services (416)</a>
+    <a href="#alerts">Alert History</a>
+  </aside>
+  <main class="panel">
+    <h1>Nagios Core Authentication Required</h1>
+    <p>Sign in with an authorized monitoring contact to inspect host status, ACK alerts, or schedule downtime.</p>
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="fld">
+        <label for="u">Username</label>
+        <input id="u" name="username" type="text" value="nagiosadmin" autocomplete="username" required>
+      </div>
+      <div class="fld">
+        <label for="p">Password</label>
+        <input id="p" name="password" type="password" placeholder="Enter password" autocomplete="current-password" required>
+      </div>
+      <button class="btn" type="submit">Authenticate</button>
+    </form>
+  </main>
+</div>
+</body>
 </html>

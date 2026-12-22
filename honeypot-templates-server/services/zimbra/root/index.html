@@ -1,23 +1,58 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Web mail · Mail delivery</title>
+<title>Zimbra Web Client Sign In</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#435c9e;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#435c9e}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:linear-gradient(145deg,#075985 0%,#0369a1 50%,#0c4a6e 100%);color:#1e293b;font:14px/1.5 "Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 16px}
+.box{width:min(450px,100%);background:#fff;border-radius:10px;padding:34px 32px 26px;box-shadow:0 24px 54px rgba(0,0,0,.32)}
+.head{display:flex;align-items:center;gap:12px;margin-bottom:22px}
+.head h1{margin:0;font-size:21px;color:#0369a1}
+.head small{display:block;font-size:12px;color:#64748b}
+.fg{margin-bottom:14px}
+.fg label{display:block;font-size:12px;font-weight:600;color:#334155;margin-bottom:5px}
+.fg input,.fg select{width:100%;padding:9px 11px;border:1px solid #cbd5e1;border-radius:5px;font-size:14px;background:#fff}
+.fg input:focus,.fg select:focus{outline:none;border-color:#0284c7}
+.btn{width:100%;padding:11px;border:0;border-radius:5px;background:#0369a1;color:#fff;font-size:14px;font-weight:600;cursor:pointer;margin-top:6px}
+.btn:hover{background:#075985}
+.foot{margin-top:18px;font-size:12px;color:rgba(255,255,255,.82);text-align:center}
 </style>
-<header>Messaging &nbsp; / &nbsp; Web mail</header>
-<main>
-<small>Web mail &nbsp; / &nbsp; Summary</small>
-<h1>Mail delivery</h1>
-<section><article>Delivered<b>21</b></article><article>Queued<b>8</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Web mail</p><p><span>Complete</span>Mailbox sync</p></details>
-<small>Last reporting interval · Read-only view</small>
-</main>
+</head>
+<body>
+<section class="box">
+  <div class="head">
+    <svg viewBox="0 0 36 36" width="32" height="32" fill="none">
+      <rect width="36" height="36" rx="8" fill="#0369a1"/>
+      <path d="M10 11h16L10 25h16" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <div>
+      <h1>Zimbra Collaboration</h1>
+      <small>Webmail, Calendar &amp; Briefcase Portal</small>
+    </div>
+  </div>
+  <form method="post" action="/login">
+    <!--HONEYNET_AUTH_NOTICE-->
+    <div class="fg">
+      <label for="zb-u">Username</label>
+      <input id="zb-u" name="username" type="text" autocomplete="username" placeholder="Username" required>
+    </div>
+    <div class="fg">
+      <label for="zb-p">Password</label>
+      <input id="zb-p" name="password" type="password" autocomplete="current-password" placeholder="Password" required>
+    </div>
+    <div class="fg">
+      <label for="zb-c">Version</label>
+      <select id="zb-c" name="client">
+        <option value="preferred">Default</option>
+        <option value="advanced">Modern Web App</option>
+        <option value="standard">Standard (HTML)</option>
+      </select>
+    </div>
+    <button class="btn" type="submit">Sign In</button>
+  </form>
+</section>
+<footer class="foot">Zimbra Collaboration Suite 10.0 &middot; Enterprise Messaging</footer>
+</body>
 </html>

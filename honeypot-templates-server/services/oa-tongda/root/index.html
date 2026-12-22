@@ -1,23 +1,129 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Team workspace · Service desk</title>
+<title>协同办公自动化系统 · 工作台登录</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#00786f;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#00786f}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font:14px/1.55 "PingFang SC","Microsoft YaHei",sans-serif;color:#1e293b;background:linear-gradient(180deg,#e0f2fe 0%,#f8fafc 45%,#f1f5f9 100%);display:flex;flex-direction:column}
+.nav{background:#fff;border-bottom:1px solid #dbeafe;padding:12px 32px;display:flex;align-items:center;justify-content:space-between}
+.nav-brand{display:flex;align-items:center;gap:10px;font-size:17px;font-weight:700;color:#0369a1}
+.nav-links{display:flex;gap:18px;font-size:13px;color:#475569}
+.nav-links a{color:#475569;text-decoration:none}
+.main{flex:1;display:flex;align-items:center;justify-content:center;padding:28px 16px}
+.shell{width:min(900px,100%);display:grid;grid-template-columns:1.1fr .9fr;gap:28px;align-items:center}
+.showcase{padding:16px}
+.showcase h1{margin:0 0 10px;font-size:26px;color:#0c4a6e}
+.showcase p{margin:0 0 20px;color:#475569}
+.diagram{background:#fff;border:1px solid #bae6fd;border-radius:14px;padding:18px;box-shadow:0 10px 28px rgba(2,132,199,.08)}
+.login-box{background:#fff;border-radius:12px;border:1px solid #cbd5e1;padding:28px 28px 24px;box-shadow:0 16px 36px rgba(15,23,42,.08);position:relative}
+.mode-radio{position:absolute;opacity:0;pointer-events:none}
+.mode-tabs{display:flex;gap:18px;border-bottom:1px solid #e2e8f0;margin-bottom:20px}
+.mode-tabs label{padding:0 0 10px;font-size:15px;font-weight:600;color:#64748b;cursor:pointer;border-bottom:2px solid transparent}
+#td-acc:checked ~ .mode-tabs label[for="td-acc"],
+#td-scan:checked ~ .mode-tabs label[for="td-scan"]{color:#0284c7;border-bottom-color:#0284c7}
+.acc-view,.scan-view{display:none}
+#td-acc:checked ~ .acc-view{display:block}
+#td-scan:checked ~ .scan-view{display:block}
+.fg{margin-bottom:14px}
+.fg label{display:block;font-size:12px;color:#475569;margin-bottom:5px;font-weight:600}
+.fg input{width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:6px;font-size:14px}
+.fg input:focus{outline:none;border-color:#0284c7;box-shadow:0 0 0 3px rgba(2,132,199,.12)}
+.opts{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#64748b;margin-bottom:16px}
+.opts a{color:#0284c7;text-decoration:none}
+.submit{width:100%;padding:11px;border:0;border-radius:6px;background:#0284c7;color:#fff;font-size:15px;font-weight:600;cursor:pointer}
+.submit:hover{background:#0369a1}
+.scan-card{text-align:center;padding:18px 10px;border:1px dashed #bae6fd;border-radius:10px;background:#f0f9ff}
+.foot{text-align:center;padding:14px;font-size:12px;color:#64748b}
+@media(max-width:780px){.shell{grid-template-columns:1fr}.showcase{display:none}}
 </style>
-<header>Office &nbsp; / &nbsp; Team workspace</header>
-<main>
-<small>Team workspace &nbsp; / &nbsp; Summary</small>
-<h1>Service desk</h1>
-<section><article>Open items<b>184</b></article><article>Workspaces<b>11</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Team workspace</p><p><span>Complete</span>Directory sync</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<header class="nav">
+  <div class="nav-brand">
+    <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
+      <rect x="2" y="2" width="24" height="24" rx="6" fill="#0284c7"/>
+      <path d="M8 10h12M14 10v10" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>
+    </svg>
+    <span>协同办公自动化系统</span>
+  </div>
+  <nav class="nav-links">
+    <a href="#portal">办公门户</a>
+    <a href="#client">客户端下载</a>
+    <a href="#help">使用帮助</a>
+  </nav>
+</header>
+<main class="main" id="portal">
+  <section class="shell">
+    <div class="showcase">
+      <h1>高效流转，敏捷协同</h1>
+      <p>集成流程中心、文档知识库、日程任务与人事考勤，为企业各部门提供一体化桌面及移动办公入口。</p>
+      <div class="diagram">
+        <svg viewBox="0 0 420 210" width="100%" height="auto">
+          <rect x="8" y="10" width="404" height="190" rx="10" fill="#f8fafc" stroke="#e2e8f0"/>
+          <rect x="22" y="26" width="90" height="158" rx="6" fill="#0369a1"/>
+          <rect x="34" y="42" width="66" height="10" rx="3" fill="#7dd3fc"/>
+          <rect x="34" y="64" width="54" height="8" rx="3" fill="rgba(255,255,255,.45)"/>
+          <rect x="34" y="82" width="60" height="8" rx="3" fill="rgba(255,255,255,.3)"/>
+          <rect x="34" y="100" width="48" height="8" rx="3" fill="rgba(255,255,255,.3)"/>
+          <rect x="128" y="26" width="128" height="68" rx="6" fill="#fff" stroke="#cbd5e1"/>
+          <text x="142" y="50" font-size="12" fill="#64748b" font-family="sans-serif">待办审批流程</text>
+          <text x="142" y="76" font-size="22" font-weight="700" fill="#0284c7" font-family="sans-serif">18</text>
+          <rect x="268" y="26" width="128" height="68" rx="6" fill="#fff" stroke="#cbd5e1"/>
+          <text x="282" y="50" font-size="12" fill="#64748b" font-family="sans-serif">已归档公文</text>
+          <text x="282" y="76" font-size="22" font-weight="700" fill="#0f766e" font-family="sans-serif">142</text>
+          <rect x="128" y="108" width="268" height="76" rx="6" fill="#fff" stroke="#cbd5e1"/>
+          <rect x="142" y="124" width="180" height="10" rx="3" fill="#e2e8f0"/>
+          <rect x="142" y="144" width="220" height="8" rx="3" fill="#f1f5f9"/>
+          <rect x="142" y="160" width="150" height="8" rx="3" fill="#f1f5f9"/>
+        </svg>
+      </div>
+    </div>
+    <div class="login-box">
+      <input class="mode-radio" type="radio" name="td_mode" id="td-acc" checked>
+      <input class="mode-radio" type="radio" name="td_mode" id="td-scan">
+      <div class="mode-tabs">
+        <label for="td-acc">账号登录</label>
+        <label for="td-scan">手机客户端扫码</label>
+      </div>
+      <div class="acc-view">
+        <form method="post" action="/login">
+          <!--HONEYNET_AUTH_NOTICE-->
+          <div class="fg">
+            <label for="td-u">用户名 / 员工号</label>
+            <input id="td-u" name="username" type="text" autocomplete="username" placeholder="请输入 OA 用户名" required>
+          </div>
+          <div class="fg">
+            <label for="td-p">密码</label>
+            <input id="td-p" name="password" type="password" autocomplete="current-password" placeholder="请输入登录密码" required>
+          </div>
+          <div class="opts">
+            <label><input type="checkbox" name="remember" value="1"> 记住用户名</label>
+            <a href="#help">登录遇到问题？</a>
+          </div>
+          <button class="submit" type="submit">登 录</button>
+        </form>
+      </div>
+      <div class="scan-view" id="client">
+        <div class="scan-card">
+          <svg viewBox="0 0 120 120" width="116" height="116">
+            <rect width="120" height="120" fill="#fff" rx="6"/>
+            <rect x="10" y="10" width="28" height="28" fill="none" stroke="#0369a1" stroke-width="5"/>
+            <rect x="18" y="18" width="12" height="12" fill="#0369a1"/>
+            <rect x="82" y="10" width="28" height="28" fill="none" stroke="#0369a1" stroke-width="5"/>
+            <rect x="90" y="18" width="12" height="12" fill="#0369a1"/>
+            <rect x="10" y="82" width="28" height="28" fill="none" stroke="#0369a1" stroke-width="5"/>
+            <rect x="18" y="90" width="12" height="12" fill="#0369a1"/>
+            <path d="M50 12h12v12H50zM48 48h24v24H48zM84 50h22v12H84zM14 52h22v12H14zM50 86h20v20H50zM86 86h22v22H86z" fill="#0f172a"/>
+          </svg>
+          <p style="margin:10px 0 4px;font-weight:600">打开移动端工作台扫码确认</p>
+          <small style="color:#64748b">支持桌面精灵快速免密接入</small>
+        </div>
+      </div>
+    </div>
+  </section>
 </main>
+<footer class="foot" id="help">协同办公自动化系统 V12 &middot; 支持企业内网单点登录</footer>
+</body>
 </html>

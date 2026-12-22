@@ -1,23 +1,57 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Routing console · Access network</title>
+<title>RouterOS WebFig v7.14.2</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#047d66;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#047d66}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#d1d5db;color:#111827;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;display:flex;align-items:center;justify-content:center;padding:24px 16px}
+.win{width:min(420px,100%);background:#f3f4f6;border:1px solid #6b7280;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.titlebar{background:#1e3a8a;color:#fff;padding:8px 12px;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:12px}
+.inner{padding:18px 20px 20px}
+.banner{background:#fff;border:1px solid #cbd5e1;padding:10px 12px;margin-bottom:16px;font-size:12px;color:#334155}
+.banner b{display:block;color:#0f172a;margin-bottom:3px}
+.row{display:grid;grid-template-columns:92px 1fr;gap:10px;align-items:center;margin-bottom:10px}
+.row label{text-align:right;font-weight:600;color:#1f2937}
+.row input{width:100%;padding:6px 8px;border:1px solid #9ca3af;background:#fff;font:inherit;color:#111827}
+.row input:focus{outline:none;border-color:#1e3a8a}
+.btns{display:flex;justify-content:flex-end;margin-top:14px}
+.btn{padding:6px 18px;border:1px solid #1e3a8a;background:#1e40af;color:#fff;font:inherit;font-weight:700;cursor:pointer}
+.btn:hover{background:#1d4ed8}
+.foot{margin-top:14px;padding-top:10px;border-top:1px solid #d1d5db;font-size:11px;color:#4b5563;display:flex;justify-content:space-between}
 </style>
-<header>Routing &nbsp; / &nbsp; Routing console</header>
-<main>
-<small>Routing console &nbsp; / &nbsp; Summary</small>
-<h1>Access network</h1>
-<section><article>Connected<b>42</b></article><article>Interfaces<b>6</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Routing console</p><p><span>Complete</span>Link check</p></details>
-<small>Last reporting interval · Read-only view</small>
-</main>
+</head>
+<body>
+<section class="win">
+  <div class="titlebar">
+    <span>RouterOS WebFig v7.14.2</span>
+    <span>CCR2004-16G-2S+</span>
+  </div>
+  <div class="inner">
+    <div class="banner">
+      <b>EDGE-BGP-RTR01 (arm64)</b>
+      Identity: core-gw-01 &middot; Uptime: 41d 08:19:44
+    </div>
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="row">
+        <label for="ros-u">Login:</label>
+        <input id="ros-u" name="username" type="text" autocomplete="username" value="admin" required>
+      </div>
+      <div class="row">
+        <label for="ros-p">Password:</label>
+        <input id="ros-p" name="password" type="password" autocomplete="current-password">
+      </div>
+      <div class="btns">
+        <button class="btn" type="submit">Login</button>
+      </div>
+    </form>
+    <div class="foot">
+      <span>WebFig Configuration</span>
+      <span>WinBox :8291 | API-SSL :8729</span>
+    </div>
+  </div>
+</section>
+</body>
 </html>

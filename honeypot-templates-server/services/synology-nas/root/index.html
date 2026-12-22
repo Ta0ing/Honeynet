@@ -1,23 +1,67 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Storage manager · System activity</title>
+<title>DiskStation DSM · 网络存储管理桌面</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#315780;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#315780}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;color:#fff;font:14px/1.5 "PingFang SC","Microsoft YaHei",sans-serif;background:linear-gradient(155deg,#1e1b4b 0%,#312e81 42%,#0369a1 100%);display:flex;flex-direction:column;justify-content:space-between;position:relative;overflow:hidden}
+.peaks{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
+.top-bar{position:relative;z-index:1;padding:16px 26px;display:flex;justify-content:space-between;align-items:center;font-size:12px;color:rgba(255,255,255,.85)}
+.stage{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;padding:24px 16px}
+.glass{width:min(360px,100%);background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);border-radius:18px;padding:32px 28px 26px;backdrop-filter:blur(16px);box-shadow:0 24px 60px rgba(15,23,42,.42);text-align:center}
+.avatar{width:64px;height:64px;border-radius:50%;margin:0 auto 12px;background:rgba(255,255,255,.22);border:1px solid rgba(255,255,255,.4);display:grid;place-items:center}
+.glass h1{margin:0 0 4px;font-size:20px;font-weight:600}
+.glass small{display:block;font-size:12px;color:rgba(224,242,254,.85);margin-bottom:20px}
+.fg{margin-bottom:12px;text-align:left}
+.fg input{width:100%;padding:11px 14px;border:1px solid rgba(255,255,255,.3);border-radius:8px;background:rgba(15,23,42,.36);color:#fff;font-size:14px}
+.fg input::placeholder{color:rgba(226,232,240,.72)}
+.fg input:focus{outline:none;border-color:#7dd3fc;background:rgba(15,23,42,.52)}
+.opts{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:rgba(241,245,249,.9);margin:4px 0 16px}
+.btn{width:100%;padding:11px;border:0;border-radius:8px;background:#0ea5e9;color:#fff;font-size:15px;font-weight:600;cursor:pointer}
+.btn:hover{background:#0284c7}
+.foot{position:relative;z-index:1;padding:14px 26px;font-size:12px;color:rgba(255,255,255,.78);display:flex;justify-content:space-between}
 </style>
-<header>Infrastructure &nbsp; / &nbsp; Storage manager</header>
-<main>
-<small>Storage manager &nbsp; / &nbsp; Summary</small>
-<h1>System activity</h1>
-<section><article>Volumes<b>43</b></article><article>Jobs<b>5</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Storage manager</p><p><span>Complete</span>Storage check</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<svg class="peaks" viewBox="0 0 1440 900" preserveAspectRatio="none">
+  <path d="M0 640 L320 430 L620 590 L980 350 L1440 560 L1440 900 L0 900 Z" fill="rgba(15,23,42,.28)"/>
+  <path d="M0 730 L420 530 L780 680 L1140 480 L1440 650 L1440 900 L0 900 Z" fill="rgba(15,23,42,.42)"/>
+</svg>
+<header class="top-bar">
+  <span>NAS-STORAGE-01</span>
+  <span>DSM 7.2.1 &middot; RAID-10 在线</span>
+</header>
+<main class="stage">
+  <section class="glass">
+    <div class="avatar">
+      <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="#fff" stroke-width="1.8">
+        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+        <circle cx="12" cy="7" r="4"/>
+      </svg>
+    </div>
+    <h1>DiskStation</h1>
+    <small>企业集中存储与备份桌面</small>
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="fg">
+        <input name="username" type="text" autocomplete="username" placeholder="账号" required>
+      </div>
+      <div class="fg">
+        <input name="password" type="password" autocomplete="current-password" placeholder="密码" required>
+      </div>
+      <div class="opts">
+        <label><input type="checkbox" name="remember" value="1"> 保持登录状态</label>
+        <span>QuickConnect</span>
+      </div>
+      <button class="btn" type="submit">登 录</button>
+    </form>
+  </section>
 </main>
+<footer class="foot">
+  <span>存储池 1：正常 (24.0 TB)</span>
+  <span>HTTPS 安全连接已建立</span>
+</footer>
+</body>
 </html>

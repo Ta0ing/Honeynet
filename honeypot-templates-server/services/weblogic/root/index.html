@@ -1,23 +1,69 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Domain status · Application status</title>
+<title>WebLogic Server 12c Administration Console</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#4b4b89;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#4b4b89}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#e5e7eb;color:#1f2937;font:13px/1.5 "Segoe UI",Arial,sans-serif;display:flex;flex-direction:column}
+.hdr{background:#1e3a5f;color:#fff;padding:12px 26px;border-bottom:4px solid #b91c1c;display:flex;justify-content:space-between;align-items:center}
+.hdr h1{margin:0;font-size:17px;font-weight:600}
+.hdr span{font-size:12px;color:#cbd5e1;font-family:ui-monospace,monospace}
+.wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:24px 16px}
+.box{width:min(740px,100%);background:#fff;border:1px solid #9ca3af;box-shadow:0 8px 22px rgba(0,0,0,.1);display:grid;grid-template-columns:.85fr 1.15fr}
+.domain{background:#f8fafc;border-right:1px solid #cbd5e1;padding:24px}
+.domain h2{margin:0 0 10px;font-size:15px;color:#1e3a5f}
+.domain ul{margin:0;padding:0;list-style:none;font-size:12px;color:#475569}
+.domain li{padding:7px 0;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between}
+.domain b{color:#15803d}
+.login{padding:26px 30px}
+.login h2{margin:0 0 6px;font-size:18px;color:#1e3a5f}
+.login p{margin:0 0 18px;font-size:12px;color:#64748b}
+.fg{margin-bottom:13px}
+.fg label{display:block;font-size:12px;font-weight:700;color:#374151;margin-bottom:4px}
+.fg input{width:100%;padding:8px 10px;border:1px solid #9ca3af;font-size:13px}
+.fg input:focus{outline:none;border-color:#1e3a5f}
+.btn{padding:8px 20px;border:1px solid #1e3a5f;background:#1e3a5f;color:#fff;font-size:13px;font-weight:600;cursor:pointer;margin-top:4px}
+.btn:hover{background:#162d4b}
+.foot{text-align:center;padding:12px;font-size:11px;color:#4b5563}
+@media(max-width:660px){.box{grid-template-columns:1fr}.domain{border-right:0;border-bottom:1px solid #cbd5e1}}
 </style>
-<header>Platform &nbsp; / &nbsp; Domain status</header>
-<main>
-<small>Domain status &nbsp; / &nbsp; Summary</small>
-<h1>Application status</h1>
-<section><article>Requests<b>17,820</b></article><article>Workers<b>6</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Domain status</p><p><span>Complete</span>Runtime check</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<header class="hdr">
+  <h1>Application Server Administration Console 12c</h1>
+  <span>Domain: base_domain &middot; Production Mode</span>
+</header>
+<main class="wrap">
+  <section class="box">
+    <aside class="domain">
+      <h2>Domain Health</h2>
+      <ul>
+        <li><span>AdminServer (:7001)</span><b>RUNNING</b></li>
+        <li><span>ManagedServer_1</span><b>RUNNING</b></li>
+        <li><span>JMS &amp; JDBC Pool</span><b>ACTIVE</b></li>
+        <li><span>Console Version</span><b>12.2.1.4.0</b></li>
+      </ul>
+    </aside>
+    <div class="login">
+      <h2>Welcome</h2>
+      <p>Enter your username and password to access the Administration Console.</p>
+      <form method="post" action="/login">
+        <!--HONEYNET_AUTH_NOTICE-->
+        <div class="fg">
+          <label for="wl-u">Username:</label>
+          <input id="wl-u" name="j_username" type="text" autocomplete="username" required>
+        </div>
+        <div class="fg">
+          <label for="wl-p">Password:</label>
+          <input id="wl-p" name="j_password" type="password" autocomplete="current-password" required>
+        </div>
+        <button class="btn" type="submit">Log In</button>
+      </form>
+    </div>
+  </section>
 </main>
+<footer class="foot">Enterprise Java EE Application Server Console &middot; Restricted Administrative Access</footer>
+</body>
 </html>

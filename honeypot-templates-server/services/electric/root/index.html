@@ -1,23 +1,102 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Energy monitor · Equipment overview</title>
+<title>SCADA 智能电网配电监控平台</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#7f5a28;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#7f5a28}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#0b131e;color:#e2e8f0;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;display:flex;flex-direction:column}
+.bar{background:#111c2d;border-bottom:1px solid #1e324c;padding:10px 22px;display:flex;justify-content:space-between;align-items:center;font-size:12.5px}
+.bar-title{display:flex;align-items:center;gap:9px;font-size:15px;font-weight:700;color:#f8fafc}
+.bar-kpi{display:flex;gap:14px;font-family:ui-monospace,monospace;color:#38bdf8}
+.bar-kpi b{color:#fbbf24}
+.wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:18px 16px}
+.grid{width:min(860px,100%);display:grid;grid-template-columns:1.15fr .85fr;gap:18px;align-items:stretch}
+.scada{background:#101b2b;border:1px solid #1e324c;border-radius:8px;padding:20px;display:flex;flex-direction:column;justify-content:space-between}
+.scada h2{margin:0 0 6px;font-size:15px;color:#38bdf8;letter-spacing:.3px}
+.scada p{margin:0 0 12px;font-size:12px;color:#94a3b8}
+.bus{background:#080f19;border:1px solid #1b2d45;border-radius:6px;padding:12px}
+.nodes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px;font-size:11.5px}
+.nd{background:#0d1726;border:1px solid #1e324c;border-radius:5px;padding:8px}
+.nd span{display:block;color:#64748b;font-size:10.5px}
+.nd b{color:#34d399;font-family:ui-monospace,monospace}
+.auth{background:#132033;border:1px solid #264266;border-radius:8px;padding:24px}
+.auth h1{margin:0 0 4px;font-size:18px;color:#fff}
+.auth .sub{margin:0 0 16px;font-size:12px;color:#94a3b8}
+.row{margin-bottom:12px}
+.row label{display:block;font-size:12px;color:#cbd5e1;margin-bottom:5px}
+.row input,.row select{width:100%;height:36px;border:1px solid #2c4a6f;background:#0a1320;color:#f1f5f9;border-radius:5px;padding:0 10px;font-size:13.5px}
+.row input:focus,.row select:focus{outline:none;border-color:#fbbf24}
+.btn{width:100%;height:38px;margin-top:6px;border:0;border-radius:5px;background:#d97706;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+.btn:hover{background:#b45309}
+@media(max-width:700px){.grid{grid-template-columns:1fr}.scada{display:none}.bar-kpi{display:none}}
 </style>
-<header>Operations &nbsp; / &nbsp; Energy monitor</header>
-<main>
-<small>Energy monitor &nbsp; / &nbsp; Summary</small>
-<h1>Equipment overview</h1>
-<section><article>Readings<b>156</b></article><article>Alerts<b>0</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Energy monitor</p><p><span>Complete</span>Last sample</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<header class="bar">
+  <div class="bar-title">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+      <path d="M13 2L4 14H11L10 22L20 10H13L13 2Z" fill="#fbbf24" stroke="#fde68a" stroke-width="1.3" stroke-linejoin="round"/>
+    </svg>
+    <span>电力调度 SCADA 配电自动化监控系统</span>
+  </div>
+  <div class="bar-kpi"><span>电网频率: <b>50.00Hz</b></span><span>母线负荷: <b>64.2%</b></span></div>
+</header>
+<main class="wrap">
+  <div class="grid">
+    <section class="scada">
+      <div>
+        <h2>110kV 主变电站一次接线遥测图</h2>
+        <p>实时监测高区配电母线电压、遥信开关变位与保护装置定值状态</p>
+        <div class="bus">
+          <svg viewBox="0 0 360 110" fill="none" style="width:100%;height:auto">
+            <line x1="20" y1="22" x2="340" y2="22" stroke="#38bdf8" stroke-width="3"/>
+            <text x="20" y="14" fill="#7dd3fc" font-size="10" font-family="monospace">110kV BUS-I</text>
+            <line x1="90" y1="22" x2="90" y2="48" stroke="#38bdf8" stroke-width="2"/>
+            <rect x="78" y="48" width="24" height="16" rx="2" fill="#dc2626" stroke="#fca5a5"/>
+            <text x="90" y="59" fill="#fff" font-size="9" text-anchor="middle">合闸</text>
+            <line x1="90" y1="64" x2="90" y2="88" stroke="#34d399" stroke-width="2"/>
+            <text x="90" y="102" fill="#cbd5e1" font-size="10" text-anchor="middle">1#主变 48.2MW</text>
+            <line x1="250" y1="22" x2="250" y2="48" stroke="#38bdf8" stroke-width="2"/>
+            <rect x="238" y="48" width="24" height="16" rx="2" fill="#dc2626" stroke="#fca5a5"/>
+            <text x="250" y="59" fill="#fff" font-size="9" text-anchor="middle">合闸</text>
+            <line x1="250" y1="64" x2="250" y2="88" stroke="#34d399" stroke-width="2"/>
+            <text x="250" y="102" fill="#cbd5e1" font-size="10" text-anchor="middle">2#主变 44.6MW</text>
+          </svg>
+        </div>
+      </div>
+      <div class="nodes">
+        <div class="nd"><span>前置采集机 A</span><b>ONLINE</b></div>
+        <div class="nd"><span>IEC-104 规约</span><b>SYNC OK</b></div>
+        <div class="nd"><span>遥控操作锁</span><b>ENABLED</b></div>
+      </div>
+    </section>
+    <section class="auth">
+      <h1>调度员认证</h1>
+      <p class="sub">遥控与定值下发需经双人核验及安全审计</p>
+      <form method="post" action="/login">
+        <!--HONEYNET_AUTH_NOTICE-->
+        <div class="row">
+          <label for="u">值班工号</label>
+          <input id="u" name="username" type="text" placeholder="operator01" autocomplete="username" required>
+        </div>
+        <div class="row">
+          <label for="p">操作口令</label>
+          <input id="p" name="password" type="password" placeholder="请输入调度口令" autocomplete="current-password" required>
+        </div>
+        <div class="row">
+          <label for="s">值班班次</label>
+          <select id="s" name="shift">
+            <option value="day">早班 (08:00 - 16:00)</option>
+            <option value="mid">中班 (16:00 - 00:00)</option>
+            <option value="night">夜班 (00:00 - 08:00)</option>
+          </select>
+        </div>
+        <button class="btn" type="submit">进 入 监 控 台</button>
+      </form>
+    </section>
+  </div>
 </main>
+</body>
 </html>

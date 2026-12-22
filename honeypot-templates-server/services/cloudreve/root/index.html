@@ -1,23 +1,55 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Storage workspace · System activity</title>
+<title>Cloudreve · 企业云盘存储系统</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#315780;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#315780}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#f5f7fa;color:#1f2937;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px 14px}
+.box{width:min(396px,100%);background:#fff;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.07);padding:30px 28px 24px;border:1px solid #e5e7eb}
+.logo{display:flex;flex-direction:column;align-items:center;margin-bottom:20px}
+.logo svg{width:46px;height:46px;margin-bottom:10px}
+.logo h1{margin:0;font-size:20px;font-weight:600;color:#111827}
+.logo span{margin-top:4px;font-size:12.5px;color:#6b7280}
+.field{margin-bottom:14px}
+.field label{display:block;font-size:12.5px;color:#4b5563;margin-bottom:5px}
+.field input{width:100%;height:40px;padding:0 12px;border:1px solid #d1d5db;border-radius:6px;font-size:14px;outline:none}
+.field input:focus{border-color:#1976d2;box-shadow:0 0 0 2px rgba(25,118,210,.15)}
+.btn{width:100%;height:40px;border:0;border-radius:6px;background:#1976d2;color:#fff;font-size:14.5px;font-weight:600;cursor:pointer;margin-top:4px}
+.btn:hover{background:#1565c0}
+.links{display:flex;justify-content:space-between;margin-top:14px;font-size:12.5px}
+.links a{color:#1976d2;text-decoration:none}
+.pill{margin-top:16px;padding:8px 12px;background:#eff6ff;border-radius:6px;font-size:11.5px;color:#1e40af;text-align:center}
 </style>
-<header>Infrastructure &nbsp; / &nbsp; Storage workspace</header>
-<main>
-<small>Storage workspace &nbsp; / &nbsp; Summary</small>
-<h1>System activity</h1>
-<section><article>Volumes<b>67</b></article><article>Jobs<b>11</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Storage workspace</p><p><span>Complete</span>Storage check</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<main class="box">
+  <div class="logo">
+    <svg viewBox="0 0 48 48" fill="none">
+      <path d="M14 35H35C39.4 35 43 31.4 43 27C43 22.9 39.9 19.6 35.9 19.1C34.5 13.3 29.3 9 23 9C15.8 9 10 14.8 10 22C10 22.4 10 22.8 10.1 23.2C6.6 24.3 4 27.5 4 31.4C4 33.4 5.6 35 7.6 35H14Z" fill="#1976d2" fill-opacity=".14" stroke="#1976d2" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M23 19V29M19 23L23 19L27 23" stroke="#1976d2" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <h1>登录到 Cloudreve 云盘</h1>
+    <span>内部文件协作与对象存储中心</span>
+  </div>
+  <form method="post" action="/login">
+    <!--HONEYNET_AUTH_NOTICE-->
+    <div class="field">
+      <label for="u">电子邮箱 / 用户名</label>
+      <input id="u" name="username" type="text" placeholder="name@corp.internal" autocomplete="username" required>
+    </div>
+    <div class="field">
+      <label for="p">密码</label>
+      <input id="p" name="password" type="password" placeholder="请输入密码" autocomplete="current-password" required>
+    </div>
+    <button class="btn" type="submit">登 录</button>
+  </form>
+  <div class="links">
+    <a href="#sso">使用企业 SSO 登录</a>
+    <a href="#reset">忘记密码</a>
+  </div>
+  <div class="pill">分布式对象存储 · WebDAV 与离线下载已就绪</div>
 </main>
+</body>
 </html>

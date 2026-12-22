@@ -1,23 +1,57 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Site health · Service desk</title>
+<title>Log In &lsaquo; Corporate Portal &mdash; WordPress</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#00786f;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#00786f}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#f0f0f1;color:#3c434a;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 16px}
+.wp-wrap{width:min(340px,100%)}
+.wp-logo{display:flex;justify-content:center;margin-bottom:20px}
+.wp-card{background:#fff;border:1px solid #c3c4c7;padding:24px 24px 28px;box-shadow:0 1px 3px rgba(0,0,0,.04)}
+.fg{margin-bottom:16px}
+.fg label{display:block;font-size:14px;margin-bottom:4px;color:#3c434a}
+.fg input{width:100%;padding:8px 10px;border:1px solid #8c8f94;border-radius:4px;font-size:16px;color:#2c3338;background:#fff}
+.fg input:focus{outline:none;border-color:#2271b1;box-shadow:0 0 0 1px #2271b1}
+.submit-row{display:flex;align-items:center;justify-content:space-between;margin-top:8px}
+.rem{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:#3c434a}
+.btn{padding:7px 14px;border:1px solid #2271b1;border-radius:3px;background:#2271b1;color:#fff;font-size:13px;font-weight:600;cursor:pointer}
+.btn:hover{background:#135e96}
+.links{margin:16px 0 0;padding:0 10px;font-size:13px;display:flex;justify-content:space-between}
+.links a{color:#50575e;text-decoration:none}
+.links a:hover{color:#135e96}
 </style>
-<header>Office &nbsp; / &nbsp; Site health</header>
-<main>
-<small>Site health &nbsp; / &nbsp; Summary</small>
-<h1>Service desk</h1>
-<section><article>Open items<b>68</b></article><article>Workspaces<b>10</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Site health</p><p><span>Complete</span>Directory sync</p></details>
-<small>Last reporting interval · Read-only view</small>
-</main>
+</head>
+<body>
+<div class="wp-wrap">
+  <div class="wp-logo">
+    <svg viewBox="0 0 64 64" width="60" height="60" fill="none">
+      <circle cx="32" cy="32" r="29" stroke="#3c434a" stroke-width="3.5" fill="#fff"/>
+      <path d="M16 21l8.5 23L31 26l6.5 18L46 21" stroke="#2271b1" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+  </div>
+  <section class="wp-card">
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="fg">
+        <label for="user_login">Username or Email Address</label>
+        <input id="user_login" name="log" type="text" autocomplete="username" required>
+      </div>
+      <div class="fg">
+        <label for="user_pass">Password</label>
+        <input id="user_pass" name="pwd" type="password" autocomplete="current-password" required>
+      </div>
+      <div class="submit-row">
+        <label class="rem"><input type="checkbox" name="rememberme" value="forever"> Remember Me</label>
+        <button class="btn" type="submit">Log In</button>
+      </div>
+    </form>
+  </section>
+  <p class="links">
+    <a href="#lost">Lost your password?</a>
+    <a href="/">&larr; Go to Site</a>
+  </p>
+</div>
+</body>
 </html>

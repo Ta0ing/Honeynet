@@ -1,23 +1,76 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Knowledge base · Service desk</title>
+<title>Log in · Confluence Knowledge Base</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#00786f;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#00786f}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#f4f5f7;color:#172b4d;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column}
+.nav{background:#091e42;color:#fff;padding:12px 24px;display:flex;align-items:center;justify-content:space-between}
+.nav-brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px}
+.nav-tag{font-size:12px;color:#b3d4ff}
+.main{flex:1;display:flex;align-items:center;justify-content:center;padding:22px 16px}
+.grid{width:min(780px,100%);display:grid;grid-template-columns:1.1fr .9fr;gap:20px;align-items:stretch}
+.card{background:#fff;border-radius:4px;box-shadow:0 4px 16px rgba(9,30,66,.12);padding:28px 30px}
+.card h1{margin:0 0 6px;font-size:21px;color:#091e42}
+.card p{margin:0 0 18px;font-size:13px;color:#5e6c84}
+.grp{margin-bottom:13px}
+.grp label{display:block;font-size:12px;font-weight:600;color:#42526e;margin-bottom:5px}
+.grp input{width:100%;height:38px;border:2px solid #dfe1e6;border-radius:4px;padding:0 10px;font-size:14px;background:#fafbfc}
+.grp input:focus{outline:none;border-color:#2684ff;background:#fff}
+.chk{display:flex;align-items:center;gap:7px;font-size:12.5px;color:#42526e;margin:6px 0 14px}
+.btn{width:100%;height:38px;border:0;border-radius:4px;background:#0052cc;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+.btn:hover{background:#0747a6}
+.spaces{background:#fff;border-radius:4px;border:1px solid #dfe1e6;padding:24px;display:flex;flex-direction:column;justify-content:space-between}
+.spaces h2{margin:0 0 12px;font-size:14px;text-transform:uppercase;letter-spacing:.4px;color:#5e6c84}
+.space-item{padding:10px 12px;border-radius:4px;background:#f4f5f7;margin-bottom:9px;display:flex;justify-content:space-between;align-items:center;font-size:13px}
+.lock{font-size:11px;color:#0052cc;background:#deebff;padding:2px 7px;border-radius:3px;font-weight:600}
+.foot{font-size:11.5px;color:#6b778c;margin-top:8px}
+@media(max-width:680px){.grid{grid-template-columns:1fr}.spaces{display:none}}
 </style>
-<header>Office &nbsp; / &nbsp; Knowledge base</header>
-<main>
-<small>Knowledge base &nbsp; / &nbsp; Summary</small>
-<h1>Service desk</h1>
-<section><article>Open items<b>46</b></article><article>Workspaces<b>2</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Knowledge base</p><p><span>Complete</span>Directory sync</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<header class="nav">
+  <div class="nav-brand">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+      <path d="M3 16.5C5.2 12.6 8.4 12.2 12.2 14.1L16.5 16.2C17.2 16.5 17.5 17.4 17.1 18.1L15.6 21C15.2 21.7 14.4 21.9 13.7 21.6L9.4 19.5C6.8 18.2 5.2 18.5 4.2 20.1L3 16.5Z" fill="#2684ff"/>
+      <path d="M21 7.5C18.8 11.4 15.6 11.8 11.8 9.9L7.5 7.8C6.8 7.5 6.5 6.6 6.9 5.9L8.4 3C8.8 2.3 9.6 2.1 10.3 2.4L14.6 4.5C17.2 5.8 18.8 5.5 19.8 3.9L21 7.5Z" fill="#4c9aff"/>
+    </svg>
+    <span>Confluence Data Center</span>
+  </div>
+  <span class="nav-tag">Enterprise Wiki · v8.5.14</span>
+</header>
+<main class="main">
+  <div class="grid">
+    <section class="card">
+      <h1>Log in to Confluence</h1>
+      <p>Enter your internal directory credentials to view team documentation.</p>
+      <form method="post" action="/login">
+        <!--HONEYNET_AUTH_NOTICE-->
+        <div class="grp">
+          <label for="u">Username</label>
+          <input id="u" name="username" type="text" autocomplete="username" required>
+        </div>
+        <div class="grp">
+          <label for="p">Password</label>
+          <input id="p" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <label class="chk"><input type="checkbox" name="remember" value="1"> Keep me logged in</label>
+        <button class="btn" type="submit">Log in</button>
+      </form>
+    </section>
+    <aside class="spaces">
+      <div>
+        <h2>Protected Spaces</h2>
+        <div class="space-item"><span>Engineering Runbooks</span><span class="lock">Restricted</span></div>
+        <div class="space-item"><span>Architecture RFCs</span><span class="lock">Internal</span></div>
+        <div class="space-item"><span>Incident Postmortems</span><span class="lock">Restricted</span></div>
+        <div class="space-item"><span>Security Compliance</span><span class="lock">Auth Req</span></div>
+      </div>
+      <div class="foot">Single Sign-On &amp; Audit Logging Enabled · Node DC-01</div>
+    </aside>
+  </div>
 </main>
+</body>
 </html>

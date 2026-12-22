@@ -1,23 +1,103 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Operations desk · Service desk</title>
+<title>企业集团 ERP 与财务协同门户</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#00786f;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#00786f}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#f4f5f7;color:#1f2937;font:14px/1.55 "PingFang SC","Microsoft YaHei",sans-serif;display:flex;flex-direction:column}
+.header{background:#fff;border-bottom:2px solid #dc2626;padding:14px 32px;display:flex;align-items:center;justify-content:space-between}
+.brand{display:flex;align-items:center;gap:12px}
+.brand h1{margin:0;font-size:19px;color:#111827}
+.brand span{font-size:12px;color:#6b7280}
+.env-pill{font-size:12px;color:#312e81;background:#eef2ff;border:1px solid #c7d2fe;padding:4px 10px;border-radius:4px;font-weight:600}
+.stage{flex:1;display:flex;align-items:center;justify-content:center;padding:28px 16px}
+.erp-card{width:min(920px,100%);background:#fff;border:1px solid #d1d5db;border-radius:8px;overflow:hidden;box-shadow:0 14px 36px rgba(17,24,39,.08);display:grid;grid-template-columns:1fr 1fr}
+.modules{background:linear-gradient(160deg,#1e1b4b 0%,#312e81 100%);color:#fff;padding:34px 30px;display:flex;flex-direction:column;justify-content:space-between}
+.modules h2{margin:0 0 8px;font-size:20px}
+.modules p{margin:0 0 22px;font-size:13px;color:#c7d2fe}
+.mod-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.mod-item{background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.15);border-radius:6px;padding:12px}
+.mod-item strong{display:block;font-size:13px;margin-bottom:4px}
+.mod-item span{font-size:12px;color:#a5b4fc}
+.ledger-note{font-size:12px;color:#c7d2fe;border-top:1px solid rgba(255,255,255,.16);padding-top:14px;margin-top:20px}
+.form-pane{padding:34px 34px 28px}
+.form-pane h2{margin:0 0 18px;font-size:18px;color:#111827}
+.fg{margin-bottom:14px}
+.fg label{display:block;font-size:12px;font-weight:600;color:#374151;margin-bottom:5px}
+.fg input,.fg select{width:100%;padding:9px 11px;border:1px solid #cbd5e1;border-radius:5px;font-size:14px;background:#fff}
+.fg input:focus,.fg select:focus{outline:none;border-color:#4338ca;box-shadow:0 0 0 3px rgba(67,56,202,.12)}
+.grid-2{display:grid;grid-template-columns:1.35fr .65fr;gap:10px}
+.btn{width:100%;padding:11px;border:0;border-radius:5px;background:#dc2626;color:#fff;font-size:15px;font-weight:600;cursor:pointer;margin-top:6px}
+.btn:hover{background:#b91c1c}
+.foot{text-align:center;padding:12px;font-size:12px;color:#6b7280}
+@media(max-width:760px){.erp-card{grid-template-columns:1fr}.grid-2{grid-template-columns:1fr}}
 </style>
-<header>Office &nbsp; / &nbsp; Operations desk</header>
-<main>
-<small>Operations desk &nbsp; / &nbsp; Summary</small>
-<h1>Service desk</h1>
-<section><article>Open items<b>22</b></article><article>Workspaces<b>7</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Operations desk</p><p><span>Complete</span>Directory sync</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<header class="header">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" width="30" height="30" fill="none">
+      <rect width="32" height="32" rx="6" fill="#dc2626"/>
+      <path d="M8 10h6l2 5 2-5h6l-5 10v5h-6v-5L8 10z" fill="#fff"/>
+    </svg>
+    <div>
+      <h1>企业集团 ERP 与财务协同门户</h1>
+      <span>Enterprise Resource &amp; Financial Cloud Platform</span>
+    </div>
+  </div>
+  <span class="env-pill">账套服务：NC-CLOUD-PROD01</span>
+</header>
+<main class="stage">
+  <section class="erp-card">
+    <aside class="modules">
+      <div>
+        <h2>集团财务业务一体化平台</h2>
+        <p>面向集团总部及下属核算单位提供总账、合并报表、供应链与资金集中结算服务。</p>
+        <div class="mod-grid">
+          <div class="mod-item"><strong>总账核算</strong><span>凭证审核与自动结账</span></div>
+          <div class="mod-item"><strong>合并报表</strong><span>集团内部交易抵销</span></div>
+          <div class="mod-item"><strong>供应链协同</strong><span>采购付款三单匹配</span></div>
+          <div class="mod-item"><strong>资金结算</strong><span>银企直联实时对账</span></div>
+        </div>
+      </div>
+      <div class="ledger-note">账套权限校验已开启 &middot; 请核对操作员所属会计主体及核算年度</div>
+    </aside>
+    <div class="form-pane">
+      <h2>操作员身份登录</h2>
+      <form method="post" action="/login">
+        <!--HONEYNET_AUTH_NOTICE-->
+        <div class="grid-2">
+          <div class="fg">
+            <label for="yy-book">账套选择</label>
+            <select id="yy-book" name="account_book">
+              <option value="001">001 集团合并账套</option>
+              <option value="002">002 华东区域核算账套</option>
+              <option value="003">003 资金管理专户账套</option>
+            </select>
+          </div>
+          <div class="fg">
+            <label for="yy-year">会计年度</label>
+            <select id="yy-year" name="fiscal_year">
+              <option value="2026">2026 年度</option>
+              <option value="2025">2025 年度</option>
+            </select>
+          </div>
+        </div>
+        <div class="fg">
+          <label for="yy-user">用户编码</label>
+          <input id="yy-user" name="username" type="text" autocomplete="username" placeholder="请输入财务操作员编码" required>
+        </div>
+        <div class="fg">
+          <label for="yy-pass">操作员口令</label>
+          <input id="yy-pass" name="password" type="password" autocomplete="current-password" placeholder="请输入登录口令" required>
+        </div>
+        <button class="btn" type="submit">登录业务门户</button>
+      </form>
+    </div>
+  </section>
 </main>
+<footer class="foot">集团财务信息化中心 &middot; 业务系统受操作权限与日志审计保护</footer>
+</body>
 </html>

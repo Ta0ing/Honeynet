@@ -1,23 +1,54 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Wireless controller · Access network</title>
+<title>Mobility Controller WebUI · Sign In</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#047d66;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#047d66}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:linear-gradient(155deg,#1f2937 0%,#111827 100%);color:#f8fafc;font:14px/1.55 "Segoe UI",system-ui,sans-serif;display:flex;align-items:center;justify-content:center;padding:24px 16px}
+.panel{width:min(440px,100%);background:#fff;color:#111827;border-radius:8px;overflow:hidden;box-shadow:0 24px 52px rgba(0,0,0,.45);border-top:5px solid #ea580c}
+.head{padding:26px 28px 18px;border-bottom:1px solid #e5e7eb;display:flex;align-items:center;justify-content:space-between}
+.head h1{margin:0;font-size:19px;color:#111827}
+.head small{display:block;font-size:12px;color:#6b7280;margin-top:2px}
+.role{font-size:11px;font-weight:700;color:#ea580c;background:#fff7ed;border:1px solid #fed7aa;padding:3px 8px;border-radius:4px}
+.body{padding:24px 28px 28px}
+.fg{margin-bottom:15px}
+.fg label{display:block;font-size:12px;font-weight:600;color:#374151;margin-bottom:5px}
+.fg input{width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:5px;font-size:14px}
+.fg input:focus{outline:none;border-color:#ea580c;box-shadow:0 0 0 3px rgba(234,88,12,.14)}
+.btn{width:100%;padding:11px;border:0;border-radius:5px;background:#ea580c;color:#fff;font-size:14px;font-weight:600;cursor:pointer;margin-top:4px}
+.btn:hover{background:#c2410c}
+.meta{margin-top:18px;padding:10px 12px;background:#f9fafb;border:1px solid #e5e7eb;border-radius:5px;font-size:12px;color:#4b5563;display:flex;justify-content:space-between}
 </style>
-<header>Routing &nbsp; / &nbsp; Wireless controller</header>
-<main>
-<small>Wireless controller &nbsp; / &nbsp; Summary</small>
-<h1>Access network</h1>
-<section><article>Connected<b>89</b></article><article>Interfaces<b>8</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Wireless controller</p><p><span>Complete</span>Link check</p></details>
-<small>Last reporting interval · Read-only view</small>
-</main>
+</head>
+<body>
+<section class="panel">
+  <div class="head">
+    <div>
+      <h1>WLAN Mobility Controller</h1>
+      <small>Enterprise Wireless LAN Management Console</small>
+    </div>
+    <span class="role">MASTER</span>
+  </div>
+  <div class="body">
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="fg">
+        <label for="ar-u">Username</label>
+        <input id="ar-u" name="username" type="text" autocomplete="username" placeholder="Controller admin username" required>
+      </div>
+      <div class="fg">
+        <label for="ar-p">Password</label>
+        <input id="ar-p" name="password" type="password" autocomplete="current-password" placeholder="Password" required>
+      </div>
+      <button class="btn" type="submit">Log In</button>
+    </form>
+    <div class="meta">
+      <span>AOS 8.10.0.11</span>
+      <span>Active APs: 48 &middot; Clients: 612</span>
+    </div>
+  </div>
+</section>
+</body>
 </html>

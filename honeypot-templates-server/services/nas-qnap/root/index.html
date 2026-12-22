@@ -1,23 +1,65 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Disk station · System activity</title>
+<title>QNAP QTS · 智能 NAS 存储桌面门户</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#315780;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#315780}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:linear-gradient(145deg,#082032 0%,#123e59 55%,#0e4f6e 100%);color:#f8fafc;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;display:flex;flex-direction:column;justify-content:space-between;padding:18px 16px}
+.top{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;color:#bae6fd;padding:0 6px}
+.top strong{font-size:15px;color:#fff;letter-spacing:.4px}
+.center{flex:1;display:flex;align-items:center;justify-content:center;padding:16px 0}
+.glass{width:min(380px,100%);background:rgba(12,33,51,.84);border:1px solid rgba(125,211,252,.25);border-radius:12px;padding:28px 28px 24px;box-shadow:0 22px 50px rgba(0,0,0,.45)}
+.head{text-align:center;margin-bottom:20px}
+.head svg{width:46px;height:46px;margin-bottom:8px}
+.head h1{margin:0;font-size:19px;color:#fff;font-weight:600}
+.head span{font-size:12px;color:#7dd3fc}
+.fld{margin-bottom:13px}
+.fld label{display:block;font-size:12px;color:#cbd5e1;margin-bottom:5px}
+.fld input{width:100%;height:38px;background:rgba(8,22,36,.85);border:1px solid #2b5475;border-radius:6px;padding:0 11px;color:#fff;font-size:13.5px;outline:none}
+.fld input:focus{border-color:#00a8e8}
+.chk{display:flex;align-items:center;gap:7px;font-size:12px;color:#94a3b8;margin:4px 0 16px}
+.btn{width:100%;height:40px;border:0;border-radius:6px;background:linear-gradient(90deg,#0099cc,#00b4d8);color:#fff;font-size:14.5px;font-weight:600;cursor:pointer}
+.dock{display:flex;justify-content:center;gap:14px;flex-wrap:wrap;font-size:11.5px;color:#bae6fd;background:rgba(8,22,36,.55);border:1px solid rgba(125,211,252,.15);border-radius:99px;padding:7px 16px;margin:0 auto}
 </style>
-<header>Infrastructure &nbsp; / &nbsp; Disk station</header>
-<main>
-<small>Disk station &nbsp; / &nbsp; Summary</small>
-<h1>System activity</h1>
-<section><article>Volumes<b>182</b></article><article>Jobs<b>2</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Disk station</p><p><span>Complete</span>Storage check</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<header class="top">
+  <strong>QTS 5.1.7</strong>
+  <span>TS-464C2-NAS · 内部存储节点</span>
+</header>
+<main class="center">
+  <section class="glass">
+    <div class="head">
+      <svg viewBox="0 0 46 46" fill="none">
+        <rect x="6" y="10" width="34" height="26" rx="4" fill="#0099cc" fill-opacity=".18" stroke="#38bdf8" stroke-width="2"/>
+        <rect x="11" y="15" width="7" height="16" rx="1.5" fill="#0ea5e9"/>
+        <rect x="20" y="15" width="7" height="16" rx="1.5" fill="#38bdf8"/>
+        <rect x="29" y="15" width="6" height="16" rx="1.5" fill="#7dd3fc"/>
+      </svg>
+      <h1>欢迎登录 QNAP NAS</h1>
+      <span>智能数据存储与快照备份中心</span>
+    </div>
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="fld">
+        <label for="u">账号</label>
+        <input id="u" name="username" type="text" placeholder="admin" autocomplete="username" required>
+      </div>
+      <div class="fld">
+        <label for="p">密码</label>
+        <input id="p" name="password" type="password" placeholder="请输入登录密码" autocomplete="current-password" required>
+      </div>
+      <label class="chk"><input type="checkbox" name="remember" value="1"> 保持登录状态</label>
+      <button class="btn" type="submit">登 录</button>
+    </form>
+  </section>
 </main>
+<footer class="dock">
+  <span>存储池 1: 正常 (RAID 5)</span>
+  <span>系统温度: 39°C</span>
+  <span>链路: 10GbE 在线</span>
+</footer>
+</body>
 </html>

@@ -1,23 +1,63 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Access control · Network operations</title>
+<title>运维安全审计与访问控制平台 · 堡垒机</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#1657b2;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#1657b2}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#0f172a;color:#e2e8f0;font:14px/1.55 "PingFang SC","Microsoft YaHei",sans-serif;display:flex;align-items:center;justify-content:center;padding:24px 16px}
+.box{width:min(820px,100%);background:#1e293b;border:1px solid #334155;border-radius:12px;overflow:hidden;display:grid;grid-template-columns:1fr 1fr;box-shadow:0 24px 54px rgba(0,0,0,.45)}
+.audit{padding:32px 28px;background:linear-gradient(165deg,#0f172a 0%,#164e63 100%);display:flex;flex-direction:column;justify-content:space-between}
+.audit h1{margin:0 0 10px;font-size:20px;color:#fff}
+.audit p{margin:0 0 18px;font-size:13px;color:#a5f3fc}
+.checklist{list-style:none;margin:0;padding:0;font-size:13px;color:#e2e8f0}
+.checklist li{padding:7px 0;border-bottom:1px solid rgba(165,243,252,.15)}
+.badge{margin-top:18px;padding:10px 12px;border-radius:6px;background:rgba(6,182,212,.14);border:1px solid rgba(6,182,212,.35);font-size:12px;color:#67e8f9}
+.form{padding:32px 30px;background:#fff;color:#0f172a}
+.form h2{margin:0 0 18px;font-size:18px}
+.fg{margin-bottom:14px}
+.fg label{display:block;font-size:12px;font-weight:600;color:#334155;margin-bottom:5px}
+.fg input{width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:6px;font-size:14px}
+.fg input:focus{outline:none;border-color:#0891b2}
+.btn{width:100%;padding:11px;border:0;border-radius:6px;background:#0891b2;color:#fff;font-size:14px;font-weight:600;cursor:pointer;margin-top:4px}
+.btn:hover{background:#0e7490}
+@media(max-width:720px){.box{grid-template-columns:1fr}.audit{display:none}}
 </style>
-<header>Network &nbsp; / &nbsp; Access control</header>
-<main>
-<small>Access control &nbsp; / &nbsp; Summary</small>
-<h1>Network operations</h1>
-<section><article>Sessions<b>93</b></article><article>Routes<b>4</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Access control</p><p><span>Complete</span>Policy sync</p></details>
-<small>Last reporting interval · Read-only view</small>
-</main>
+</head>
+<body>
+<section class="box">
+  <aside class="audit">
+    <div>
+      <h1>运维安全审计与访问控制平台</h1>
+      <p>特权账号集中管控与 SSH/RDP/数据库操作指令全量录像网关。</p>
+      <ul class="checklist">
+        <li>全量会话字符与图形录像留痕</li>
+        <li>高危运维命令实时拦截与工单复核</li>
+        <li>双因素动态口令强认证策略</li>
+      </ul>
+    </div>
+    <div class="badge">当前节点：BASTION-AUDIT-01 &middot; 审计策略强制生效</div>
+  </aside>
+  <div class="form">
+    <h2>运维人员身份认证</h2>
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="fg">
+        <label for="qz-u">运维账号</label>
+        <input id="qz-u" name="username" type="text" autocomplete="username" placeholder="请输入堡垒机运维账号" required>
+      </div>
+      <div class="fg">
+        <label for="qz-p">认证口令</label>
+        <input id="qz-p" name="password" type="password" autocomplete="current-password" placeholder="请输入认证口令" required>
+      </div>
+      <div class="fg">
+        <label for="qz-o">双因素动态码（选填）</label>
+        <input id="qz-o" name="token" type="text" maxlength="8" placeholder="6 位 OTP 动态口令">
+      </div>
+      <button class="btn" type="submit">认证并进入会话</button>
+    </form>
+  </div>
+</section>
+</body>
 </html>

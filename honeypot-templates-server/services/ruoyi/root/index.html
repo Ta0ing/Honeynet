@@ -1,23 +1,79 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Management console · Service desk</title>
+<title>若依后台管理系统 · 登录</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#00786f;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#00786f}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font:14px/1.5 "Helvetica Neue",Helvetica,"PingFang SC","Microsoft YaHei",sans-serif;color:#303133;background:linear-gradient(135deg,#1d4e89 0%,#0f766e 55%,#134e4a 100%);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 16px;position:relative;overflow:hidden}
+.bg-geo{position:fixed;inset:0;opacity:.16;pointer-events:none}
+.login-panel{position:relative;width:min(400px,100%);background:#fff;border-radius:8px;padding:28px 28px 22px;box-shadow:0 20px 50px rgba(0,0,0,.28)}
+.title-row{display:flex;align-items:center;justify-content:center;gap:10px;margin:0 0 22px}
+.title-row h1{margin:0;font-size:20px;font-weight:600;color:#475569;letter-spacing:.5px}
+.fg{margin-bottom:15px}
+.input-group{display:flex;align-items:center;border:1px solid #dcdfe6;border-radius:4px;padding:0 11px;background:#fff;transition:border-color .15s}
+.input-group:focus-within{border-color:#409eff}
+.input-group svg{width:16px;height:16px;color:#909399;margin-right:8px;flex-shrink:0}
+.input-group input{width:100%;border:0;padding:10px 0;font-size:14px;color:#303133;outline:none}
+.code-wrap{display:grid;grid-template-columns:1fr 116px;gap:10px}
+.code-img{border:1px solid #dcdfe6;border-radius:4px;background:#f5f7fa;display:grid;place-items:center;overflow:hidden}
+.rem{display:flex;align-items:center;justify-content:space-between;font-size:13px;color:#606266;margin:4px 0 18px}
+.rem label{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.btn{width:100%;padding:11px;border:0;border-radius:4px;background:#409eff;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+.btn:hover{background:#337ecc}
+.copy{position:relative;margin-top:24px;font-size:12px;color:rgba(255,255,255,.82);text-align:center}
 </style>
-<header>Office &nbsp; / &nbsp; Management console</header>
-<main>
-<small>Management console &nbsp; / &nbsp; Summary</small>
-<h1>Service desk</h1>
-<section><article>Open items<b>45</b></article><article>Workspaces<b>3</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Management console</p><p><span>Complete</span>Directory sync</p></details>
-<small>Last reporting interval · Read-only view</small>
-</main>
+</head>
+<body>
+<svg class="bg-geo" viewBox="0 0 1200 700" preserveAspectRatio="none">
+  <polygon points="0,700 420,260 880,700" fill="#ffffff"/>
+  <polygon points="560,700 940,180 1200,460 1200,700" fill="#99f6e4"/>
+</svg>
+<section class="login-panel">
+  <div class="title-row">
+    <svg viewBox="0 0 32 32" width="28" height="28" fill="none">
+      <rect width="32" height="32" rx="6" fill="#1c84c6"/>
+      <path d="M9 10h8a4 4 0 0 1 0 8H9V10zm5 8l5 5" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <h1>若依后台管理系统</h1>
+  </div>
+  <form method="post" action="/login">
+    <!--HONEYNET_AUTH_NOTICE-->
+    <div class="fg">
+      <div class="input-group">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <input name="username" type="text" autocomplete="username" placeholder="账号" required>
+      </div>
+    </div>
+    <div class="fg">
+      <div class="input-group">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        <input name="password" type="password" autocomplete="current-password" placeholder="密码" required>
+      </div>
+    </div>
+    <div class="fg">
+      <div class="code-wrap">
+        <div class="input-group">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <input name="code" type="text" maxlength="4" placeholder="验证码">
+        </div>
+        <div class="code-img" title="算术验证码">
+          <svg viewBox="0 0 116 38" width="116" height="38">
+            <rect width="116" height="38" fill="#f0f4f8"/>
+            <path d="M6 27 C34 10, 74 30, 110 11" stroke="#93c5fd" stroke-width="1.4" fill="none"/>
+            <text x="14" y="26" font-family="ui-monospace,monospace" font-size="18" font-weight="700" fill="#1e40af">6 + 9 = ?</text>
+          </svg>
+        </div>
+      </div>
+    </div>
+    <div class="rem">
+      <label><input type="checkbox" name="rememberMe" value="true"> 记住密码</label>
+      <span>RuoYi-Vue v3.8</span>
+    </div>
+    <button class="btn" type="submit">登 录</button>
+  </form>
+</section>
+<footer class="copy">RuoYi Enterprise Management System &middot; 内部管理门户</footer>
+</body>
 </html>

@@ -1,23 +1,70 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Device console · Network operations</title>
+<title>Intel® Active Management Technology</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#1657b2;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#1657b2}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#e5e7eb;color:#1f2937;font-family:Arial,Helvetica,sans-serif;font-size:13px;display:flex;flex-direction:column}
+.hdr{background:#0068b5;color:#fff;padding:10px 20px;display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #003c71}
+.hdr h1{margin:0;font-size:16px;font-weight:700;letter-spacing:.2px}
+.hdr span{font-size:11.5px;color:#dbeafe}
+.shell{width:min(820px,96%);margin:18px auto;background:#fff;border:1px solid #9ca3af;display:grid;grid-template-columns:190px 1fr;flex:1;max-height:460px}
+.nav{background:#f3f4f6;border-right:1px solid #d1d5db;padding:12px 0}
+.nav a{display:block;padding:9px 16px;color:#374151;text-decoration:none;border-left:3px solid transparent;font-size:12.5px}
+.nav a.on{background:#fff;border-left-color:#0068b5;color:#0068b5;font-weight:700}
+.content{padding:18px 22px}
+.content h2{margin:0 0 10px;font-size:15px;color:#003c71;border-bottom:1px solid #d1d5db;padding-bottom:6px}
+.tbl{width:100%;border-collapse:collapse;margin-bottom:16px;font-size:12px}
+.tbl td{padding:5px 8px;border:1px solid #e5e7eb}
+.tbl td:first-child{background:#f9fafb;color:#4b5563;width:38%;font-weight:700}
+.logon{background:#f8fafc;border:1px solid #cbd5e1;padding:14px 16px;border-radius:3px}
+.logon h3{margin:0 0 10px;font-size:13.5px;color:#111827}
+.row{display:grid;grid-template-columns:100px 1fr;gap:8px;align-items:center;margin-bottom:9px}
+.row label{font-size:12px;color:#374151;font-weight:700}
+.row input{height:28px;border:1px solid #9ca3af;padding:0 8px;font-size:12.5px;background:#fff}
+.btn{background:#0068b5;color:#fff;border:1px solid #004f8a;padding:6px 16px;font-size:12.5px;font-weight:700;cursor:pointer;margin-left:108px}
+@media(max-width:600px){.shell{grid-template-columns:1fr}.nav{display:none}}
 </style>
-<header>Network &nbsp; / &nbsp; Device console</header>
-<main>
-<small>Device console &nbsp; / &nbsp; Summary</small>
-<h1>Network operations</h1>
-<section><article>Sessions<b>47</b></article><article>Routes<b>1</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Device console</p><p><span>Complete</span>Policy sync</p></details>
-<small>Last reporting interval · Read-only view</small>
-</main>
+</head>
+<body>
+<header class="hdr">
+  <h1>Intel® Active Management Technology · Out-of-Band Console</h1>
+  <span>MEBx WebUI v16.1</span>
+</header>
+<div class="shell">
+  <nav class="nav">
+    <a class="on" href="#status">System Status</a>
+    <a href="#hw">Hardware Information</a>
+    <a href="#power">Remote Power Control</a>
+    <a href="#net">Network Settings</a>
+    <a href="#log">Event Log</a>
+  </nav>
+  <main class="content">
+    <h2>Platform &amp; Firmware Summary</h2>
+    <table class="tbl">
+      <tr><td>System Power State</td><td>S0 (Working)</td></tr>
+      <tr><td>Intel® ME Firmware</td><td>16.1.27.2141 (Corporate)</td></tr>
+      <tr><td>Provisioning Mode</td><td>Admin Control Mode (ACM)</td></tr>
+      <tr><td>SOL / IDE-R / KVM</td><td>Enabled (TLS Port 16993)</td></tr>
+    </table>
+    <div class="logon">
+      <h3>Log On to Unlock Remote Control &amp; KVM</h3>
+      <form method="post" action="/login">
+        <!--HONEYNET_AUTH_NOTICE-->
+        <div class="row">
+          <label for="u">User Name</label>
+          <input id="u" name="username" type="text" value="admin" autocomplete="username" required>
+        </div>
+        <div class="row">
+          <label for="p">Password</label>
+          <input id="p" name="password" type="password" placeholder="MEBx / Digest password" autocomplete="current-password" required>
+        </div>
+        <button class="btn" type="submit">Log On</button>
+      </form>
+    </div>
+  </main>
+</div>
+</body>
 </html>

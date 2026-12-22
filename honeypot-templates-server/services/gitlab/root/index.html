@@ -1,23 +1,76 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Project activity · Application status</title>
+<title>Sign in · GitLab</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#4b4b89;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#4b4b89}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#fff;color:#303030;font-family:"GitLab Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column}
+.bar{border-bottom:1px solid #ececef;padding:10px 24px;display:flex;align-items:center;justify-content:center;gap:8px;font-size:15px;font-weight:600;color:#1f1e24}
+.stage{flex:1;display:flex;align-items:center;justify-content:center;padding:24px 16px}
+.wrap{width:min(820px,100%);display:grid;grid-template-columns:1fr 380px;gap:36px;align-items:center}
+.intro h1{margin:0 0 10px;font-size:26px;font-weight:600;color:#1f1e24;line-height:1.25}
+.intro p{margin:0 0 14px;font-size:14px;color:#535158;line-height:1.6}
+.chips{display:flex;gap:8px;flex-wrap:wrap;font-size:12px}
+.chips span{background:#f5f5f7;border:1px solid #dcdce0;border-radius:99px;padding:4px 10px;color:#3f3d45}
+.box{border:1px solid #dcdcde;border-radius:6px;padding:24px;background:#fff}
+.tabs{display:flex;border-bottom:1px solid #ececef;margin-bottom:16px;font-size:13.5px}
+.tabs span{flex:1;text-align:center;padding:8px 0;color:#66656b}
+.tabs .on{color:#1f1e24;font-weight:600;border-bottom:2px solid #1f75cb}
+.fld{margin-bottom:14px}
+.fld label{display:block;font-size:13px;font-weight:600;color:#1f1e24;margin-bottom:5px}
+.fld input{width:100%;height:36px;border:1px solid #89888d;border-radius:4px;padding:0 10px;font-size:14px;outline:none}
+.fld input:focus{border-color:#1f75cb;box-shadow:0 0 0 2px rgba(31,117,203,.2)}
+.row-opt{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;margin:4px 0 16px}
+.row-opt a{color:#1f75cb;text-decoration:none}
+.btn{width:100%;height:38px;border:0;border-radius:4px;background:#1f75cb;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+.btn:hover{background:#1068bf}
+.foot{border-top:1px solid #ececef;padding:12px 24px;text-align:center;font-size:12px;color:#737278}
+@media(max-width:700px){.wrap{grid-template-columns:1fr}.intro{display:none}}
 </style>
-<header>Platform &nbsp; / &nbsp; Project activity</header>
-<main>
-<small>Project activity &nbsp; / &nbsp; Summary</small>
-<h1>Application status</h1>
-<section><article>Requests<b>14,256</b></article><article>Workers<b>9</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Project activity</p><p><span>Complete</span>Runtime check</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<header class="bar">
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+    <path d="M12 21L4 9L8 3L12 10L16 3L20 9L12 21Z" fill="#fc6d26"/>
+    <path d="M12 21L4 9H12V21Z" fill="#e24329"/>
+    <path d="M12 21L20 9H12V21Z" fill="#fca326"/>
+  </svg>
+  <span>GitLab Enterprise Edition</span>
+</header>
+<main class="stage">
+  <div class="wrap">
+    <section class="intro">
+      <h1>DevSecOps Platform</h1>
+      <p>Internal source code repositories, CI/CD runner pipelines, container registry, and security scanning for engineering teams.</p>
+      <div class="chips">
+        <span>GitLab 17.5.2-ee</span>
+        <span>LDAP Sync Active</span>
+        <span>14 Shared Runners</span>
+      </div>
+    </section>
+    <section class="box">
+      <div class="tabs"><span class="on">Standard</span><span>LDAP</span></div>
+      <form method="post" action="/login">
+        <!--HONEYNET_AUTH_NOTICE-->
+        <div class="fld">
+          <label for="u">Username or primary email</label>
+          <input id="u" name="username" type="text" autocomplete="username" required>
+        </div>
+        <div class="fld">
+          <label for="p">Password</label>
+          <input id="p" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <div class="row-opt">
+          <label><input type="checkbox" name="remember_me" value="1"> Remember me</label>
+          <a href="#reset">Forgot your password?</a>
+        </div>
+        <button class="btn" type="submit">Sign in</button>
+      </form>
+    </section>
+  </div>
 </main>
+<footer class="foot">GitLab Internal Instance · Explore · Help · About GitLab</footer>
+</body>
 </html>

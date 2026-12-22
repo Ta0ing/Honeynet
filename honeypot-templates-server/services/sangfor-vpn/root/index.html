@@ -1,23 +1,100 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Remote services · Network operations</title>
+<title>SSL VPN 远程安全接入网关</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#1657b2;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#1657b2}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:linear-gradient(135deg,#071326 0%,#0c2444 60%,#133b6b 100%);color:#e2e8f0;font:14px/1.55 "PingFang SC","Microsoft YaHei",sans-serif;display:flex;flex-direction:column}
+.hdr{padding:16px 32px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(148,163,184,.18)}
+.hdr-l{display:flex;align-items:center;gap:10px;font-size:17px;font-weight:700;color:#fff}
+.hdr-r{font-size:12px;color:#93c5fd}
+.wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:26px 16px}
+.shell{width:min(920px,100%);background:#fff;color:#0f172a;border-radius:12px;overflow:hidden;display:grid;grid-template-columns:1.02fr .98fr;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.left{background:linear-gradient(160deg,#0b1e38 0%,#12345e 100%);color:#f8fafc;padding:34px 30px;display:flex;flex-direction:column;justify-content:space-between}
+.left h2{margin:0 0 10px;font-size:21px}
+.left p{margin:0 0 20px;font-size:13px;color:#bfdbfe}
+.topo{background:rgba(15,23,42,.45);border:1px solid rgba(147,197,253,.24);border-radius:10px;padding:16px;text-align:center}
+.decl{margin-top:20px;padding:12px;background:rgba(2,132,199,.18);border-left:3px solid #38bdf8;font-size:12px;color:#e0f2fe}
+.right{padding:34px 34px 28px;position:relative}
+.mode-r{position:absolute;opacity:0;pointer-events:none}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;background:#f1f5f9;padding:4px;border-radius:8px;margin-bottom:20px}
+.tabs label{text-align:center;padding:8px 6px;border-radius:6px;font-size:13px;font-weight:600;color:#64748b;cursor:pointer}
+#sv-pwd:checked ~ .tabs label[for="sv-pwd"],
+#sv-otp:checked ~ .tabs label[for="sv-otp"]{background:#fff;color:#0f4c81;box-shadow:0 1px 4px rgba(0,0,0,.08)}
+.otp-hint{display:none;padding:10px 12px;margin-bottom:14px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;font-size:12px;color:#1e40af}
+#sv-otp:checked ~ .otp-hint{display:block}
+.fg{margin-bottom:14px}
+.fg label{display:block;font-size:12px;font-weight:600;color:#334155;margin-bottom:5px}
+.fg input{width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:6px;font-size:14px}
+.fg input:focus{outline:none;border-color:#0284c7;box-shadow:0 0 0 3px rgba(2,132,199,.12)}
+.btn{width:100%;padding:11px;border:0;border-radius:6px;background:#0f4c81;color:#fff;font-size:15px;font-weight:600;cursor:pointer;margin-top:4px}
+.btn:hover{background:#0b3b66}
+.foot{text-align:center;padding:12px;font-size:12px;color:#94a3b8}
+@media(max-width:760px){.shell{grid-template-columns:1fr}.left{display:none}}
 </style>
-<header>Network &nbsp; / &nbsp; Remote services</header>
-<main>
-<small>Remote services &nbsp; / &nbsp; Summary</small>
-<h1>Network operations</h1>
-<section><article>Sessions<b>139</b></article><article>Routes<b>7</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Remote services</p><p><span>Complete</span>Policy sync</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<header class="hdr">
+  <div class="hdr-l">
+    <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
+      <path d="M14 2L24 6.5V14c0 6.2-4.3 10.9-10 12.2C8.3 24.9 4 20.2 4 14V6.5L14 2z" stroke="#38bdf8" stroke-width="2" fill="rgba(56,189,248,.16)"/>
+      <path d="M10 14.5l3 3 5.5-6" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <span>SSL VPN 远程安全接入网关</span>
+  </div>
+  <span class="hdr-r">虚拟专网零信任隧道 &middot; TLS 1.3</span>
+</header>
+<main class="wrap">
+  <section class="shell">
+    <aside class="left">
+      <div>
+        <h2>企业内网安全接入通道</h2>
+        <p>所有远程接入流量均通过加密隧道转发，登录前将进行终端环境核验与双因素身份鉴权。</p>
+        <div class="topo">
+          <svg viewBox="0 0 340 120" width="100%" height="auto">
+            <rect x="14" y="38" width="78" height="44" rx="6" fill="#1e3a8a" stroke="#60a5fa"/>
+            <text x="53" y="64" text-anchor="middle" font-size="11" fill="#fff" font-family="sans-serif">远程终端</text>
+            <line x1="92" y1="60" x2="132" y2="60" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4 3"/>
+            <rect x="132" y="32" width="84" height="56" rx="8" fill="#0284c7" stroke="#bae6fd"/>
+            <text x="174" y="57" text-anchor="middle" font-size="11" font-weight="700" fill="#fff" font-family="sans-serif">SSL VPN</text>
+            <text x="174" y="73" text-anchor="middle" font-size="10" fill="#e0f2fe" font-family="sans-serif">安全接入网关</text>
+            <line x1="216" y1="60" x2="252" y2="60" stroke="#34d399" stroke-width="2"/>
+            <rect x="252" y="38" width="76" height="44" rx="6" fill="#065f46" stroke="#34d399"/>
+            <text x="290" y="64" text-anchor="middle" font-size="11" fill="#fff" font-family="sans-serif">核心业务网</text>
+          </svg>
+        </div>
+      </div>
+      <div class="decl">虚拟专网安全声明：未经授权禁止扫描内部端口或共享个人 VPN 证书。</div>
+    </aside>
+    <div class="right">
+      <input class="mode-r" type="radio" name="sv_mode" id="sv-pwd" checked>
+      <input class="mode-r" type="radio" name="sv_mode" id="sv-otp">
+      <div class="tabs">
+        <label for="sv-pwd">账号密码认证</label>
+        <label for="sv-otp">动态令牌 / OTP</label>
+      </div>
+      <div class="otp-hint">已启用双因素叠加校验，请输入静态口令及 6 位动态令牌码。</div>
+      <form method="post" action="/login">
+        <!--HONEYNET_AUTH_NOTICE-->
+        <div class="fg">
+          <label for="sv-u">VPN 用户名</label>
+          <input id="sv-u" name="svpn_name" type="text" autocomplete="username" placeholder="请输入域账号或 VPN 用户名" required>
+        </div>
+        <div class="fg">
+          <label for="sv-p">认证口令</label>
+          <input id="sv-p" name="svpn_password" type="password" autocomplete="current-password" placeholder="请输入访问口令" required>
+        </div>
+        <div class="fg">
+          <label for="sv-t">动态令牌 / 短信验证码（选填）</label>
+          <input id="sv-t" name="token" type="text" maxlength="8" placeholder="如策略要求请填写 6 位动态码">
+        </div>
+        <button class="btn" type="submit">建立安全连接</button>
+      </form>
+    </div>
+  </section>
 </main>
+<footer class="foot">SSL VPN Access Gateway M7600 &middot; 安全接入策略已生效</footer>
+</body>
 </html>

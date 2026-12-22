@@ -1,23 +1,56 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Terminal access · Network operations</title>
+<title>终端安全准入控制系统 · NAC 管理平台</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#1657b2;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#1657b2}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#f1f5f9;color:#1e293b;font:14px/1.55 "PingFang SC","Microsoft YaHei",sans-serif;display:flex;flex-direction:column}
+.hdr{background:#1e40af;color:#fff;padding:15px 28px;display:flex;justify-content:space-between;align-items:center}
+.hdr h1{margin:0;font-size:17px}
+.hdr span{font-size:12px;color:#dbeafe}
+.wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:24px 16px}
+.card{width:min(440px,100%);background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:30px 28px;box-shadow:0 14px 32px rgba(30,64,175,.1)}
+.badges{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:20px}
+.b-item{background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;padding:8px 6px;text-align:center;font-size:12px;color:#1e40af;font-weight:600}
+.card h2{margin:0 0 16px;font-size:18px;color:#0f172a}
+.fg{margin-bottom:14px}
+.fg label{display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:5px}
+.fg input{width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:6px;font-size:14px}
+.fg input:focus{outline:none;border-color:#1e40af}
+.btn{width:100%;padding:11px;border:0;border-radius:6px;background:#1e40af;color:#fff;font-size:14px;font-weight:600;cursor:pointer;margin-top:6px}
+.btn:hover{background:#1e3a8a}
+.foot{text-align:center;padding:12px;font-size:12px;color:#64748b}
 </style>
-<header>Network &nbsp; / &nbsp; Terminal access</header>
-<main>
-<small>Terminal access &nbsp; / &nbsp; Summary</small>
-<h1>Network operations</h1>
-<section><article>Sessions<b>185</b></article><article>Routes<b>10</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Terminal access</p><p><span>Complete</span>Policy sync</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<header class="hdr">
+  <h1>终端安全准入控制系统</h1>
+  <span>Network Access Control &middot; Policy Server</span>
+</header>
+<main class="wrap">
+  <section class="card">
+    <div class="badges">
+      <div class="b-item">基线核查</div>
+      <div class="b-item">补丁合规</div>
+      <div class="b-item">准入隔离</div>
+    </div>
+    <h2>准入策略管理登录</h2>
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="fg">
+        <label for="ua-u">管理员账号</label>
+        <input id="ua-u" name="username" type="text" autocomplete="username" placeholder="请输入 NAC 管理员账号" required>
+      </div>
+      <div class="fg">
+        <label for="ua-p">管理员密码</label>
+        <input id="ua-p" name="password" type="password" autocomplete="current-password" placeholder="请输入管理密码" required>
+      </div>
+      <button class="btn" type="submit">登录准入控制台</button>
+    </form>
+  </section>
 </main>
+<footer class="foot">内网终端入网合规审计中心 &middot; 802.1X / Portal 联动引擎</footer>
+</body>
 </html>

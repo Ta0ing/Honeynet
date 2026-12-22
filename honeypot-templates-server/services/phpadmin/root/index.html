@@ -1,23 +1,74 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Database console · Application status</title>
+<title>Database Administration Console · Sign In</title>
+<link rel="stylesheet" href="/js/codemirror/lib/codemirror.css?v=4.6.6">
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#4b4b89;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#4b4b89}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#f3f4f6;color:#222;font:13px/1.5 system-ui,-apple-system,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 16px}
+.box{width:min(440px,100%);background:#fff;border:1px solid #aaa;border-radius:4px;box-shadow:0 4px 14px rgba(0,0,0,.09);overflow:hidden}
+.head{background:#e5e7eb;border-bottom:1px solid #bbb;padding:16px 22px;display:flex;align-items:center;gap:12px}
+.head h1{margin:0;font-size:19px;font-weight:700;color:#334155}
+.head small{display:block;font-size:11px;color:#475569}
+.inner{padding:20px 22px 22px}
+fieldset{border:1px solid #ccc;border-radius:3px;padding:14px 16px 16px;margin:0}
+legend{padding:0 6px;font-weight:700;color:#334155;font-size:13px}
+.row{display:grid;grid-template-columns:122px 1fr;gap:10px;align-items:center;margin-bottom:12px}
+.row label{font-weight:600;color:#374151}
+.row input,.row select{width:100%;padding:6px 8px;border:1px solid #9ca3af;border-radius:2px;font-size:13px;background:#fff}
+.row input:focus,.row select:focus{outline:none;border-color:#2563eb}
+.foot-btn{display:flex;justify-content:flex-end;margin-top:14px}
+.btn{padding:7px 18px;border:1px solid #475569;border-radius:3px;background:#334155;color:#fff;font-size:13px;font-weight:600;cursor:pointer}
+.btn:hover{background:#1e293b}
+.ver{margin-top:14px;font-size:11px;color:#64748b;display:flex;justify-content:space-between}
+@media(max-width:460px){.row{grid-template-columns:1fr;gap:4px}}
 </style>
-<header>Platform &nbsp; / &nbsp; Database console</header>
-<main>
-<small>Database console &nbsp; / &nbsp; Summary</small>
-<h1>Application status</h1>
-<section><article>Requests<b>6,642</b></article><article>Workers<b>7</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Database console</p><p><span>Complete</span>Runtime check</p></details>
-<small>Last reporting interval · Read-only view</small>
-</main>
+</head>
+<body>
+<section class="box">
+  <div class="head">
+    <svg viewBox="0 0 36 36" width="32" height="32" fill="none">
+      <ellipse cx="18" cy="9" rx="12" ry="4.5" fill="#475569"/>
+      <path d="M6 9v18c0 2.5 5.4 4.5 12 4.5s12-2 12-4.5V9" stroke="#475569" stroke-width="2" fill="#e2e8f0"/>
+      <path d="M6 18c0 2.5 5.4 4.5 12 4.5s12-2 12-4.5" stroke="#d97706" stroke-width="2"/>
+    </svg>
+    <div>
+      <h1>SQL Web Admin 5.2.1</h1>
+      <small>Relational Database Management Portal</small>
+    </div>
+  </div>
+  <div class="inner">
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <fieldset>
+        <legend>Log in</legend>
+        <div class="row">
+          <label for="pma-u">Username:</label>
+          <input id="pma-u" name="pma_username" type="text" autocomplete="username" required>
+        </div>
+        <div class="row">
+          <label for="pma-p">Password:</label>
+          <input id="pma-p" name="pma_password" type="password" autocomplete="current-password">
+        </div>
+        <div class="row" style="margin-bottom:4px">
+          <label for="pma-s">Server Choice:</label>
+          <select id="pma-s" name="server">
+            <option value="1">MySQL 8.0 (127.0.0.1:3306)</option>
+            <option value="2">Read Replica (127.0.0.1:3307)</option>
+          </select>
+        </div>
+      </fieldset>
+      <div class="foot-btn">
+        <button class="btn" type="submit">Log in</button>
+      </div>
+    </form>
+    <div class="ver">
+      <span>UTF-8 Unicode</span>
+      <span>libmysql - mysqlnd 8.2</span>
+    </div>
+  </div>
+</section>
+</body>
 </html>

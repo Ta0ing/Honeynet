@@ -1,23 +1,56 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Access router · Access network</title>
+<title>OpenWrt - LuCI</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#047d66;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#047d66}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#f4f4f4;color:#222;font:14px/1.5 system-ui,-apple-system,sans-serif;display:flex;flex-direction:column}
+header{background:#0099cc;color:#fff;padding:10px 24px;display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #0077aa}
+header strong{font-size:15px;letter-spacing:.3px}
+header span{font-size:12px;opacity:.9;font-family:ui-monospace,monospace}
+main{flex:1;display:flex;align-items:flex-start;justify-content:center;padding:54px 16px}
+.cbi-map{width:min(460px,100%);background:#fff;border:1px solid #d4d4d4;border-top:3px solid #0099cc;border-radius:3px;padding:22px 24px;box-shadow:0 2px 8px rgba(0,0,0,.06)}
+.cbi-map h2{margin:0 0 6px;font-size:19px;font-weight:600;color:#222}
+.cbi-desc{margin:0 0 18px;font-size:13px;color:#555}
+.cbi-value{display:grid;grid-template-columns:120px 1fr;align-items:center;gap:12px;margin-bottom:14px}
+.cbi-value label{font-size:13px;font-weight:600;color:#333;text-align:right}
+.cbi-value input{width:100%;padding:7px 9px;border:1px solid #bbb;border-radius:2px;font-size:14px;background:#fff}
+.cbi-value input:focus{outline:none;border-color:#0099cc}
+.actions{display:flex;justify-content:flex-end;gap:10px;border-top:1px solid #e5e5e5;padding-top:16px;margin-top:8px}
+.btn-primary{padding:7px 18px;border:1px solid #0077aa;border-radius:2px;background:#0099cc;color:#fff;font-size:13px;font-weight:600;cursor:pointer}
+.btn-reset{padding:7px 14px;border:1px solid #ccc;border-radius:2px;background:#f7f7f7;color:#333;font-size:13px;cursor:pointer}
+footer{padding:12px 24px;font-size:12px;color:#666;border-top:1px solid #e0e0e0;background:#fff;text-align:center}
+@media(max-width:480px){.cbi-value{grid-template-columns:1fr;gap:5px}.cbi-value label{text-align:left}}
 </style>
-<header>Routing &nbsp; / &nbsp; Access router</header>
+</head>
+<body>
+<header>
+  <strong>OPENWRT-EDGE-GW</strong>
+  <span>LuCI openwrt-23.05 branch</span>
+</header>
 <main>
-<small>Access router &nbsp; / &nbsp; Summary</small>
-<h1>Access network</h1>
-<section><article>Connected<b>158</b></article><article>Interfaces<b>7</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Access router</p><p><span>Complete</span>Link check</p></details>
-<small>Last reporting interval · Read-only view</small>
+  <section class="cbi-map">
+    <h2>Authorization Required</h2>
+    <p class="cbi-desc">Please enter your username and password.</p>
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="cbi-value">
+        <label for="luci-user">Username</label>
+        <input id="luci-user" name="luci_username" type="text" value="root" autocomplete="username" required>
+      </div>
+      <div class="cbi-value">
+        <label for="luci-pass">Password</label>
+        <input id="luci-pass" name="luci_password" type="password" autocomplete="current-password" autofocus>
+      </div>
+      <div class="actions">
+        <button class="btn-reset" type="reset">Reset</button>
+        <button class="btn-primary" type="submit">Login</button>
+      </div>
+    </form>
+  </section>
 </main>
+<footer>Powered by LuCI (openwrt-23.05) / Wireless Freedom</footer>
+</body>
 </html>

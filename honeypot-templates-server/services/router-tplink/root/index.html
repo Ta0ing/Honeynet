@@ -1,23 +1,64 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Internet gateway · Access network</title>
+<title>企业级千兆无线网关管理页</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#047d66;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#047d66}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#f0fdfa;color:#134e4a;font:14px/1.55 "PingFang SC","Microsoft YaHei",sans-serif;display:flex;flex-direction:column}
+.top{background:#0f766e;color:#fff;padding:13px 28px;display:flex;justify-content:space-between;align-items:center}
+.top h1{margin:0;font-size:17px}
+.top span{font-size:12px;color:#ccfbf1;font-family:ui-monospace,monospace}
+.wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:24px 16px}
+.card{width:min(410px,100%);background:#fff;border:1px solid #99f6e4;border-radius:10px;padding:30px 28px;box-shadow:0 14px 30px rgba(15,118,110,.1)}
+.icon-head{display:flex;align-items:center;gap:12px;margin-bottom:18px;padding-bottom:14px;border-bottom:1px solid #e2e8f0}
+.icon-head h2{margin:0;font-size:17px;color:#0f172a}
+.icon-head small{color:#64748b;font-size:12px}
+.fg{margin-bottom:14px}
+.fg label{display:block;font-size:12px;font-weight:600;color:#334155;margin-bottom:5px}
+.fg input{width:100%;padding:9px 11px;border:1px solid #cbd5e1;border-radius:6px;font-size:14px}
+.fg input:focus{outline:none;border-color:#0f766e;box-shadow:0 0 0 3px rgba(15,118,110,.12)}
+.btn{width:100%;padding:11px;border:0;border-radius:6px;background:#0f766e;color:#fff;font-size:14px;font-weight:600;cursor:pointer;margin-top:6px}
+.btn:hover{background:#115e59}
+.hw{margin-top:16px;padding-top:12px;border-top:1px dashed #cbd5e1;font-size:12px;color:#64748b;display:flex;justify-content:space-between;font-family:ui-monospace,monospace}
 </style>
-<header>Routing &nbsp; / &nbsp; Internet gateway</header>
-<main>
-<small>Internet gateway &nbsp; / &nbsp; Summary</small>
-<h1>Access network</h1>
-<section><article>Connected<b>19</b></article><article>Interfaces<b>10</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Internet gateway</p><p><span>Complete</span>Link check</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<header class="top">
+  <h1>企业级千兆多 WAN 无线网关</h1>
+  <span>TL-ER3220G &middot; Gigabit VPN Router</span>
+</header>
+<main class="wrap">
+  <section class="card">
+    <div class="icon-head">
+      <svg viewBox="0 0 36 36" width="34" height="34" fill="none">
+        <rect width="36" height="36" rx="8" fill="#ccfbf1"/>
+        <path d="M9 20a13 13 0 0 1 18 0M12.5 23.5a8 8 0 0 1 11 0" stroke="#0f766e" stroke-width="2.2" stroke-linecap="round"/>
+        <circle cx="18" cy="27" r="1.8" fill="#0f766e"/>
+      </svg>
+      <div>
+        <h2>设备管理认证</h2>
+        <small>请输入管理员密码以进入路由器配置页</small>
+      </div>
+    </div>
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="fg">
+        <label for="tp-u">管理员账号</label>
+        <input id="tp-u" name="username" type="text" autocomplete="username" value="admin" required>
+      </div>
+      <div class="fg">
+        <label for="tp-p">管理密码</label>
+        <input id="tp-p" name="password" type="password" autocomplete="current-password" placeholder="请输入 6-32 位管理密码" required>
+      </div>
+      <button class="btn" type="submit">进入管理界面</button>
+    </form>
+    <div class="hw">
+      <span>MAC: 68-FF-7B-41-2A-10</span>
+      <span>HW: v3.0</span>
+    </div>
+  </section>
 </main>
+</body>
 </html>

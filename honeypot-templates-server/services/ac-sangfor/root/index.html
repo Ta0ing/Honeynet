@@ -1,23 +1,108 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Access gateway · Network operations</title>
+<title>上网行为管理控制台 · AC Gateway</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#1657b2;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#1657b2}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;background:linear-gradient(135deg,#071426 0%,#0f294a 55%,#123b69 100%);color:#e2e8f0;display:flex;align-items:center;justify-content:center;padding:20px 16px}
+.shell{width:min(920px,100%);display:grid;grid-template-columns:1.15fr .95fr;background:rgba(10,25,47,.72);border:1px solid rgba(56,189,248,.22);border-radius:14px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.brand{padding:36px 34px;display:flex;flex-direction:column;justify-content:space-between;background:radial-gradient(circle at 18% 20%,rgba(14,165,233,.22),transparent 60%)}
+.logo-row{display:flex;align-items:center;gap:12px}
+.logo-row svg{width:40px;height:40px;flex:none}
+.logo-text h1{margin:0;font-size:20px;color:#fff;letter-spacing:.4px}
+.logo-text span{font-size:12px;color:#7dd3fc}
+.diagram{margin:22px 0;padding:18px;border-radius:10px;background:rgba(15,41,74,.65);border:1px solid rgba(125,211,252,.18)}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.metric{background:rgba(7,20,38,.7);border:1px solid rgba(56,189,248,.16);border-radius:8px;padding:10px 12px}
+.metric b{display:block;font-size:16px;color:#38bdf8;margin-bottom:2px}
+.metric small{font-size:11px;color:#94a3b8}
+.panel{background:#fff;color:#0f172a;padding:34px 32px;display:flex;flex-direction:column;justify-content:center}
+.panel h2{margin:0 0 6px;font-size:20px;color:#0f294a}
+.sub{margin:0 0 18px;font-size:12.5px;color:#64748b}
+.tabs{display:flex;gap:16px;border-bottom:1px solid #e2e8f0;margin-bottom:18px;font-size:13px}
+.tabs span{padding-bottom:8px;cursor:default;color:#64748b}
+.tabs .active{color:#0284c7;font-weight:600;border-bottom:2px solid #0284c7}
+.field{margin-bottom:13px}
+.field label{display:block;font-size:12.5px;color:#334155;margin-bottom:5px;font-weight:500}
+.field input{width:100%;height:38px;padding:0 12px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;color:#0f172a;outline:none}
+.field input:focus{border-color:#0284c7;box-shadow:0 0 0 3px rgba(2,132,199,.12)}
+.cap-row{display:flex;gap:10px;align-items:center}
+.cap-row input{flex:1}
+.cap-svg{width:104px;height:38px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;flex:none}
+.btn{width:100%;height:40px;margin-top:6px;border:0;border-radius:6px;background:linear-gradient(90deg,#0284c7,#0369a1);color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+.foot{margin-top:16px;font-size:11.5px;color:#94a3b8;display:flex;justify-content:space-between}
+@media(max-width:700px){.shell{grid-template-columns:1fr}.brand{display:none}}
 </style>
-<header>Network &nbsp; / &nbsp; Access gateway</header>
-<main>
-<small>Access gateway &nbsp; / &nbsp; Summary</small>
-<h1>Network operations</h1>
-<section><article>Sessions<b>48</b></article><article>Routes<b>11</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Access gateway</p><p><span>Complete</span>Policy sync</p></details>
-<small>Last reporting interval · Read-only view</small>
-</main>
+</head>
+<body>
+<div class="shell">
+  <section class="brand">
+    <div>
+      <div class="logo-row">
+        <svg viewBox="0 0 40 40" fill="none">
+          <path d="M20 3L35 9.5V19.5C35 28.4 28.6 35.6 20 38C11.4 35.6 5 28.4 5 19.5V9.5L20 3Z" fill="#0284c7" fill-opacity=".22" stroke="#38bdf8" stroke-width="2"/>
+          <path d="M12 20L17.5 25L28 14.5" stroke="#7dd3fc" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div class="logo-text">
+          <h1>上网行为管理网关</h1>
+          <span>AC Series Secure Access &amp; Audit · V13.0.47</span>
+        </div>
+      </div>
+      <div class="diagram">
+        <svg viewBox="0 0 360 88" fill="none" style="width:100%;height:auto">
+          <rect x="6" y="24" width="76" height="40" rx="6" fill="#0f294a" stroke="#38bdf8"/>
+          <text x="44" y="48" fill="#e0f2fe" font-size="11" text-anchor="middle">内网终端区</text>
+          <path d="M84 44H136" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4 3"/>
+          <rect x="138" y="16" width="84" height="56" rx="8" fill="#0284c7" fill-opacity=".28" stroke="#7dd3fc" stroke-width="1.5"/>
+          <text x="180" y="41" fill="#fff" font-size="11.5" font-weight="600" text-anchor="middle">AC 行为审计</text>
+          <text x="180" y="57" fill="#bae6fd" font-size="10" text-anchor="middle">DPI 深度识别</text>
+          <path d="M224 44H276" stroke="#34d399" stroke-width="2" stroke-dasharray="4 3"/>
+          <rect x="278" y="24" width="76" height="40" rx="6" fill="#0f294a" stroke="#34d399"/>
+          <text x="316" y="48" fill="#d1fae5" font-size="11" text-anchor="middle">互联网出口</text>
+        </svg>
+      </div>
+    </div>
+    <div class="metrics">
+      <div class="metric"><b>1,428</b><small>在线认证终端</small></div>
+      <div class="metric"><b>运行中</b><small>应用流控引擎</small></div>
+      <div class="metric"><b>2026.12</b><small>应用特征规则库</small></div>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>管理员安全登录</h2>
+    <p class="sub">请使用授权管理员账号访问策略与审计控制台</p>
+    <div class="tabs"><span class="active">密码认证</span><span>USB Key 认证</span></div>
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="field">
+        <label for="u">管理员账号</label>
+        <input id="u" name="username" type="text" placeholder="请输入管理员账号" autocomplete="username" required>
+      </div>
+      <div class="field">
+        <label for="p">登录密码</label>
+        <input id="p" name="password" type="password" placeholder="请输入登录密码" autocomplete="current-password" required>
+      </div>
+      <div class="field">
+        <label for="c">验证码</label>
+        <div class="cap-row">
+          <input id="c" name="captcha" type="text" placeholder="右侧字符" maxlength="6" autocomplete="off">
+          <svg class="cap-svg" viewBox="0 0 104 38">
+            <rect width="104" height="38" fill="#f1f5f9"/>
+            <path d="M6 28Q36 8 68 25T100 12" stroke="#94a3b8" fill="none" stroke-width="1.2"/>
+            <path d="M10 11L94 29" stroke="#cbd5e1" stroke-width="1"/>
+            <text x="16" y="26" fill="#0f294a" font-size="18" font-weight="700" font-family="monospace" transform="rotate(-6 16 26)">7</text>
+            <text x="38" y="25" fill="#0284c7" font-size="18" font-weight="700" font-family="monospace" transform="rotate(8 38 25)">K</text>
+            <text x="60" y="27" fill="#1e293b" font-size="18" font-weight="700" font-family="monospace" transform="rotate(-5 60 27)">4</text>
+            <text x="80" y="25" fill="#0369a1" font-size="18" font-weight="700" font-family="monospace" transform="rotate(6 80 25)">M</text>
+          </svg>
+        </div>
+      </div>
+      <button class="btn" type="submit">登 录 控 制 台</button>
+    </form>
+    <div class="foot"><span>序列号: AC-8820-E4F9</span><span>HTTPS 安全通道</span></div>
+  </section>
+</div>
+</body>
 </html>

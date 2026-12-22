@@ -1,23 +1,58 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Message queue · Mail delivery</title>
+<title>Poste Webmail · Mail Server Sign-In</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#435c9e;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#435c9e}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#fafaf9;color:#1c1917;font:14px/1.55 "Inter",system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 16px}
+.card{width:min(410px,100%);background:#fff;border:1px solid #e7e5e4;border-radius:14px;padding:34px 30px 26px;box-shadow:0 16px 38px rgba(28,25,23,.07)}
+.brand{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.brand h1{margin:0;font-size:20px;color:#1c1917}
+.brand small{display:block;font-size:12px;color:#78716c}
+.protos{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px}
+.protos span{font-size:11px;padding:3px 9px;border-radius:999px;background:#eef2ff;color:#4338ca;font-weight:600}
+.fg{margin-bottom:14px}
+.fg label{display:block;font-size:12px;font-weight:600;color:#44403c;margin-bottom:5px}
+.fg input{width:100%;padding:10px 12px;border:1px solid #d6d3d1;border-radius:8px;font-size:14px}
+.fg input:focus{outline:none;border-color:#4f46e5;box-shadow:0 0 0 3px rgba(79,70,229,.12)}
+.btn{width:100%;padding:11px;border:0;border-radius:8px;background:#4f46e5;color:#fff;font-size:14px;font-weight:600;cursor:pointer;margin-top:6px}
+.btn:hover{background:#4338ca}
+.foot{margin-top:18px;text-align:center;font-size:12px;color:#78716c}
 </style>
-<header>Messaging &nbsp; / &nbsp; Message queue</header>
-<main>
-<small>Message queue &nbsp; / &nbsp; Summary</small>
-<h1>Mail delivery</h1>
-<section><article>Delivered<b>183</b></article><article>Queued<b>1</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Message queue</p><p><span>Complete</span>Mailbox sync</p></details>
-<small>Last reporting interval · Read-only view</small>
-</main>
+</head>
+<body>
+<section class="card">
+  <div class="brand">
+    <svg viewBox="0 0 36 36" width="34" height="34" fill="none">
+      <rect width="36" height="36" rx="9" fill="#4f46e5"/>
+      <path d="M8 12l10 7 10-7v13H8V12z" stroke="#fff" stroke-width="2" fill="none"/>
+      <path d="M8 12h20" stroke="#f97316" stroke-width="2"/>
+    </svg>
+    <div>
+      <h1>Enterprise Webmail</h1>
+      <small>Mail &amp; Administration Portal</small>
+    </div>
+  </div>
+  <div class="protos">
+    <span>IMAP / TLS</span>
+    <span>SMTP Submission</span>
+    <span>Sieve Filters</span>
+  </div>
+  <form method="post" action="/login">
+    <!--HONEYNET_AUTH_NOTICE-->
+    <div class="fg">
+      <label for="pm-e">Email Address</label>
+      <input id="pm-e" name="email" type="text" autocomplete="username" placeholder="user@corp.internal" required>
+    </div>
+    <div class="fg">
+      <label for="pm-p">Password</label>
+      <input id="pm-p" name="password" type="password" autocomplete="current-password" placeholder="Enter mailbox password" required>
+    </div>
+    <button class="btn" type="submit">Sign in</button>
+  </form>
+  <div class="foot">Poste Mail Server Suite &middot; Encrypted Transport</div>
+</section>
+</body>
 </html>

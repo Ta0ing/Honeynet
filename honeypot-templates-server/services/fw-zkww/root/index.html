@@ -1,23 +1,78 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Policy gateway · Network operations</title>
+<title>中科网威下一代防火墙 · AnySec-FW</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#1657b2;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#1657b2}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#111827;color:#e5e7eb;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;display:flex;align-items:center;justify-content:center;padding:18px 14px}
+.frame{width:min(820px,100%);background:#1f2937;border:1px solid #374151;border-top:3px solid #3b82f6;border-radius:8px;display:grid;grid-template-columns:290px 1fr;overflow:hidden;box-shadow:0 20px 48px rgba(0,0,0,.45)}
+.stats{background:#111827;padding:26px 22px;border-right:1px solid #374151;display:flex;flex-direction:column;justify-content:space-between}
+.title{display:flex;align-items:center;gap:10px;margin-bottom:18px}
+.title h1{margin:0;font-size:17px;color:#fff}
+.title span{display:block;font-size:11px;color:#60a5fa}
+.meter{margin-bottom:12px}
+.meter label{display:flex;justify-content:space-between;font-size:12px;color:#9ca3af;margin-bottom:4px}
+.bar{height:6px;background:#1f2937;border-radius:99px;overflow:hidden}
+.bar i{display:block;height:100%;background:#3b82f6}
+.meta{font-size:11.5px;color:#6b7280;line-height:1.6}
+.auth{padding:30px 32px}
+.auth h2{margin:0 0 6px;font-size:19px;color:#f9fafb}
+.auth p{margin:0 0 18px;font-size:12.5px;color:#9ca3af}
+.fld{margin-bottom:13px}
+.fld label{display:block;font-size:12px;color:#d1d5db;margin-bottom:5px}
+.fld input{width:100%;height:38px;border:1px solid #4b5563;background:#111827;color:#f9fafb;border-radius:5px;padding:0 11px;font-size:13.5px;outline:none}
+.fld input:focus{border-color:#3b82f6}
+.cap{display:flex;gap:8px}
+.cap input{flex:1}
+.cap svg{width:96px;height:38px;border:1px solid #4b5563;border-radius:5px;flex:none}
+.btn{width:100%;height:40px;margin-top:6px;border:0;border-radius:5px;background:#2563eb;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+.btn:hover{background:#1d4ed8}
+@media(max-width:680px){.frame{grid-template-columns:1fr}.stats{display:none}}
 </style>
-<header>Network &nbsp; / &nbsp; Policy gateway</header>
-<main>
-<small>Policy gateway &nbsp; / &nbsp; Summary</small>
-<h1>Network operations</h1>
-<section><article>Sessions<b>24</b></article><article>Routes<b>5</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Policy gateway</p><p><span>Complete</span>Policy sync</p></details>
-<small>Last reporting interval · Read-only view</small>
-</main>
+</head>
+<body>
+<div class="frame">
+  <aside class="stats">
+    <div>
+      <div class="title">
+        <svg width="30" height="30" viewBox="0 0 30 30" fill="none">
+          <rect x="3" y="3" width="24" height="24" rx="5" stroke="#3b82f6" stroke-width="2" fill="#1d4ed8" fill-opacity=".2"/>
+          <path d="M9 15H13L15.5 9L18.5 21L21 15H24" stroke="#60a5fa" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div><h1>中科网威防火墙</h1><span>AnySec-FW 统一安全网关</span></div>
+      </div>
+      <div class="meter"><label><span>CPU 负载</span><span>14%</span></label><div class="bar"><i style="width:14%"></i></div></div>
+      <div class="meter"><label><span>内存占用</span><span>38%</span></label><div class="bar"><i style="width:38%"></i></div></div>
+      <div class="meter"><label><span>并发会话</span><span>12,904</span></label><div class="bar"><i style="width:52%;background:#10b981"></i></div></div>
+    </div>
+    <div class="meta">网关系统: AnySecOS 5.4<br>工作模式: 路由与透明混合模式</div>
+  </aside>
+  <section class="auth">
+    <h2>安全网关管理认证</h2>
+    <p>请输入管理员用户名、口令与动态验证码</p>
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="fld"><label for="u">用户名</label><input id="u" name="username" type="text" placeholder="admin" autocomplete="username" required></div>
+      <div class="fld"><label for="p">口令</label><input id="p" name="password" type="password" placeholder="请输入密码" autocomplete="current-password" required></div>
+      <div class="fld">
+        <label for="c">验证码</label>
+        <div class="cap">
+          <input id="c" name="captcha" type="text" placeholder="验证码" maxlength="6" autocomplete="off">
+          <svg viewBox="0 0 96 38">
+            <rect width="96" height="38" fill="#111827"/>
+            <path d="M5 27L91 11" stroke="#374151" stroke-width="1.3"/>
+            <text x="13" y="25" fill="#60a5fa" font-size="17" font-weight="700" font-family="monospace">2</text>
+            <text x="34" y="26" fill="#f9fafb" font-size="17" font-weight="700" font-family="monospace">C</text>
+            <text x="55" y="24" fill="#34d399" font-size="17" font-weight="700" font-family="monospace">7</text>
+            <text x="76" y="26" fill="#93c5fd" font-size="17" font-weight="700" font-family="monospace">J</text>
+          </svg>
+        </div>
+      </div>
+      <button class="btn" type="submit">登 录 管 理</button>
+    </form>
+  </section>
+</div>
+</body>
 </html>

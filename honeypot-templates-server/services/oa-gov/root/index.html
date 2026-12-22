@@ -1,23 +1,102 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Document register · Service desk</title>
+<title>电子政务内网综合办公平台</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#00786f;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#00786f}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#eef1f5;color:#1f2937;font:14px/1.6 "PingFang SC","SimSun","Microsoft YaHei",sans-serif;display:flex;flex-direction:column}
+.gov-strip{height:6px;background:linear-gradient(90deg,#991b1b 0%,#b91c1c 65%,#d97706 100%)}
+.gov-head{background:#122b49;color:#fff;padding:18px 28px;border-bottom:3px solid #991b1b}
+.gov-head-inner{max-width:960px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.emblem{display:flex;align-items:center;gap:14px}
+.emblem h1{margin:0;font-size:21px;font-weight:700;letter-spacing:1px}
+.emblem p{margin:2px 0 0;font-size:12px;color:#cbd5e1}
+.cls-tag{font-size:12px;padding:4px 12px;border:1px solid rgba(252,165,165,.55);color:#fecaca;border-radius:4px;background:rgba(153,27,27,.3)}
+.wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:30px 16px}
+.card{width:min(820px,100%);background:#fff;border:1px solid #cbd5e1;border-top:4px solid #122b49;box-shadow:0 12px 30px rgba(15,23,42,.08);display:grid;grid-template-columns:1fr 1.15fr}
+.notice-col{background:#f8fafc;border-right:1px solid #e2e8f0;padding:28px 26px;display:flex;flex-direction:column;justify-content:space-between}
+.notice-col h2{margin:0 0 12px;font-size:16px;color:#991b1b;border-bottom:1px solid #e2e8f0;padding-bottom:8px}
+.notice-list{margin:0;padding-left:18px;font-size:13px;color:#475569}
+.notice-list li{margin-bottom:10px}
+.level-box{margin-top:18px;padding:12px;background:#fff;border:1px solid #dbe2ea;font-size:12px;color:#334155}
+.level-box strong{display:block;color:#122b49;margin-bottom:4px}
+.form-col{padding:30px 32px}
+.form-col h2{margin:0 0 18px;font-size:18px;color:#122b49}
+.row{margin-bottom:14px}
+.row label{display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:5px}
+.row input,.row select{width:100%;padding:9px 11px;border:1px solid #94a3b8;border-radius:3px;font-size:14px;background:#fff}
+.row input:focus,.row select:focus{outline:none;border-color:#122b49;box-shadow:0 0 0 2px rgba(18,43,73,.14)}
+.btn{width:100%;margin-top:6px;padding:11px;border:0;border-radius:3px;background:#991b1b;color:#fff;font-size:15px;font-weight:600;letter-spacing:2px;cursor:pointer}
+.btn:hover{background:#7f1d1d}
+.foot{text-align:center;padding:14px;font-size:12px;color:#64748b;border-top:1px solid #d1d5db;background:#fff}
+@media(max-width:720px){.card{grid-template-columns:1fr}.notice-col{border-right:0;border-bottom:1px solid #e2e8f0}}
 </style>
-<header>Office &nbsp; / &nbsp; Document register</header>
-<main>
-<small>Document register &nbsp; / &nbsp; Summary</small>
-<h1>Service desk</h1>
-<section><article>Open items<b>161</b></article><article>Workspaces<b>4</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Document register</p><p><span>Complete</span>Directory sync</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<div class="gov-strip"></div>
+<header class="gov-head">
+  <div class="gov-head-inner">
+    <div class="emblem">
+      <svg viewBox="0 0 40 40" width="38" height="38" fill="none">
+        <circle cx="20" cy="20" r="17" stroke="#fbbf24" stroke-width="2" fill="#991b1b"/>
+        <polygon points="20,8 23,16 31,16 25,21 27,29 20,24 13,29 15,21 9,16 17,16" fill="#fde68a"/>
+      </svg>
+      <div>
+        <h1>电子政务内网综合办公平台</h1>
+        <p>政务专网统一身份认证与公文协同中心</p>
+      </div>
+    </div>
+    <span class="cls-tag">工作秘密 &middot; 专网访问</span>
+  </div>
+</header>
+<main class="wrap">
+  <section class="card">
+    <aside class="notice-col">
+      <div>
+        <h2>政务专网登录须知</h2>
+        <ol class="notice-list">
+          <li>本系统仅限政务专网授权终端接入，严禁非涉密或未登记终端桥接访问。</li>
+          <li>请使用实名制政务账号与硬件动态令牌进行双因素核验。</li>
+          <li>公文传阅、批示与归档操作全程留痕并同步至审计中心。</li>
+        </ol>
+      </div>
+      <div class="level-box">
+        <strong>认证安全基线</strong>
+        等保三级密码策略已启用 &middot; 会话超时自动锁定：15 分钟
+      </div>
+    </aside>
+    <div class="form-col">
+      <h2>工作人员身份认证</h2>
+      <form method="post" action="/login">
+        <!--HONEYNET_AUTH_NOTICE-->
+        <div class="row">
+          <label for="gov-dept">所属机关 / 处室</label>
+          <select id="gov-dept" name="department">
+            <option value="office">办公厅综合处</option>
+            <option value="policy">政策法规司</option>
+            <option value="infocenter">信息中心</option>
+            <option value="audit">审计监督局</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="gov-user">政务内网账号</label>
+          <input id="gov-user" name="username" type="text" autocomplete="username" placeholder="请输入实名制账号" required>
+        </div>
+        <div class="row">
+          <label for="gov-pass">安全口令</label>
+          <input id="gov-pass" name="password" type="password" autocomplete="current-password" placeholder="请输入登录口令" required>
+        </div>
+        <div class="row">
+          <label for="gov-otp">动态令牌口令 / UKey 校验码</label>
+          <input id="gov-otp" name="token" type="text" maxlength="8" placeholder="6 位动态数字（如未绑定可留空）">
+        </div>
+        <button class="btn" type="submit">进入内网办公平台</button>
+      </form>
+    </div>
+  </section>
 </main>
+<footer class="foot">电子政务信息中心技术保障 &middot; 统一认证网关 GOV-AUTH-02</footer>
+</body>
 </html>

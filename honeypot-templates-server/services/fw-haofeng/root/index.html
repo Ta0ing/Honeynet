@@ -1,23 +1,83 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Security gateway · Network operations</title>
+<title>皓峰边界安全防火墙 · Web 管理控制台</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#1657b2;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#1657b2}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#e2e8f0;color:#1e293b;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;display:flex;flex-direction:column}
+.hdr{background:#1e3a8a;color:#fff;padding:12px 26px;display:flex;justify-content:space-between;align-items:center}
+.hdr-l{display:flex;align-items:center;gap:10px;font-size:15.5px;font-weight:600}
+.hdr-r{font-size:12px;color:#bfdbfe}
+.stage{flex:1;display:flex;align-items:center;justify-content:center;padding:20px 14px}
+.box{width:min(760px,100%);background:#fff;border-radius:8px;box-shadow:0 10px 28px rgba(30,58,138,.12);display:grid;grid-template-columns:1fr 1.1fr;overflow:hidden;border:1px solid #cbd5e1}
+.ports{background:#f8fafc;padding:26px 24px;border-right:1px solid #e2e8f0;display:flex;flex-direction:column;justify-content:space-between}
+.ports h2{margin:0 0 12px;font-size:14.5px;color:#1e3a8a}
+.port-row{display:flex;justify-content:space-between;align-items:center;padding:9px 10px;background:#fff;border:1px solid #e2e8f0;border-radius:5px;margin-bottom:8px;font-size:12.5px}
+.led{display:inline-flex;align-items:center;gap:6px;color:#15803d;font-weight:600}
+.led i{width:8px;height:8px;border-radius:50%;background:#22c55e;display:inline-block}
+.sys{font-size:11.5px;color:#64748b;line-height:1.6}
+.form{padding:28px}
+.form h1{margin:0 0 16px;font-size:18px;color:#0f172a}
+.fld{margin-bottom:13px}
+.fld label{display:block;font-size:12px;color:#475569;margin-bottom:4px}
+.fld input{width:100%;height:36px;border:1px solid #cbd5e1;border-radius:4px;padding:0 10px;font-size:13.5px}
+.fld input:focus{outline:none;border-color:#1d4ed8}
+.cap{display:flex;gap:8px}
+.cap input{flex:1}
+.cap svg{width:92px;height:36px;border:1px solid #cbd5e1;border-radius:4px;flex:none}
+.btn{width:100%;height:38px;border:0;border-radius:4px;background:#1e3a8a;color:#fff;font-size:14px;font-weight:600;cursor:pointer;margin-top:4px}
+.btn:hover{background:#1e40af}
+@media(max-width:650px){.box{grid-template-columns:1fr}.ports{display:none}}
 </style>
-<header>Network &nbsp; / &nbsp; Security gateway</header>
-<main>
-<small>Security gateway &nbsp; / &nbsp; Summary</small>
-<h1>Network operations</h1>
-<section><article>Sessions<b>140</b></article><article>Routes<b>6</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Security gateway</p><p><span>Complete</span>Policy sync</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<header class="hdr">
+  <div class="hdr-l">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+      <rect x="3" y="4" width="18" height="16" rx="2.5" stroke="#93c5fd" stroke-width="1.8"/>
+      <path d="M7 9H17M7 13H13M7 16H11" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/>
+    </svg>
+    <span>皓峰安全边界防火墙 · HF-FW</span>
+  </div>
+  <span class="hdr-r">Firmware V6.2.4 · 硬件防篡改校验通过</span>
+</header>
+<main class="stage">
+  <div class="box">
+    <aside class="ports">
+      <div>
+        <h2>物理接口与集群状态</h2>
+        <div class="port-row"><span>GE0/0 (WAN 外网口)</span><span class="led"><i></i>UP 10G</span></div>
+        <div class="port-row"><span>GE0/1 (LAN 核心口)</span><span class="led"><i></i>UP 10G</span></div>
+        <div class="port-row"><span>HA0 (双机心跳)</span><span class="led"><i></i>SYNC</span></div>
+      </div>
+      <div class="sys">管理端口: HTTPS 443<br>会话审计: 已开启 · 仅限内网网段登录</div>
+    </aside>
+    <section class="form">
+      <h1>管理员登录</h1>
+      <form method="post" action="/login">
+        <!--HONEYNET_AUTH_NOTICE-->
+        <div class="fld"><label for="u">用户名</label><input id="u" name="username" type="text" placeholder="admin" autocomplete="username" required></div>
+        <div class="fld"><label for="p">口令</label><input id="p" name="password" type="password" placeholder="请输入管理员口令" autocomplete="current-password" required></div>
+        <div class="fld">
+          <label for="c">验证码</label>
+          <div class="cap">
+            <input id="c" name="captcha" type="text" placeholder="输入验证码" maxlength="6" autocomplete="off">
+            <svg viewBox="0 0 92 36">
+              <rect width="92" height="36" fill="#f8fafc"/>
+              <path d="M4 24Q30 8 58 22T88 14" stroke="#cbd5e1" fill="none" stroke-width="1.3"/>
+              <text x="12" y="24" fill="#1e3a8a" font-size="17" font-weight="700" font-family="monospace">5</text>
+              <text x="32" y="25" fill="#0f172a" font-size="17" font-weight="700" font-family="monospace">H</text>
+              <text x="52" y="23" fill="#2563eb" font-size="17" font-weight="700" font-family="monospace">8</text>
+              <text x="71" y="25" fill="#334155" font-size="17" font-weight="700" font-family="monospace">W</text>
+            </svg>
+          </div>
+        </div>
+        <button class="btn" type="submit">登 录</button>
+      </form>
+    </section>
+  </div>
 </main>
+</body>
 </html>

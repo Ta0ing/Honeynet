@@ -1,23 +1,80 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Print queue · Equipment overview</title>
+<title>Network Color Laser MFP · Embedded Web Server</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#7f5a28;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#7f5a28}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#eef2f6;color:#1e293b;font:14px/1.5 system-ui,-apple-system,sans-serif;display:flex;flex-direction:column}
+.hdr{background:#0f172a;color:#fff;padding:13px 28px;border-bottom:3px solid #0284c7;display:flex;justify-content:space-between;align-items:center}
+.hdr strong{font-size:16px}
+.hdr span{font-size:12px;color:#38bdf8;font-family:ui-monospace,monospace}
+.wrap{flex:1;max-width:860px;width:100%;margin:28px auto;padding:0 18px;display:grid;grid-template-columns:1.1fr .9fr;gap:22px;align-items:start}
+.panel{background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:22px;box-shadow:0 6px 18px rgba(15,23,42,.05)}
+.panel h2{margin:0 0 14px;font-size:16px;color:#0f172a;border-bottom:1px solid #e2e8f0;padding-bottom:8px}
+.toner-row{margin-bottom:12px}
+.toner-meta{display:flex;justify-content:space-between;font-size:12px;font-weight:600;margin-bottom:4px}
+.track{height:10px;background:#e2e8f0;border-radius:999px;overflow:hidden}
+.fill{height:100%;border-radius:999px}
+.cyan{width:78%;background:#06b6d4}
+.magenta{width:64%;background:#db2777}
+.yellow{width:82%;background:#eab308}
+.black{width:41%;background:#1e293b}
+.tray{margin-top:16px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:12px;color:#475569;display:flex;justify-content:space-between}
+.fg{margin-bottom:14px}
+.fg label{display:block;font-size:12px;font-weight:600;color:#334155;margin-bottom:5px}
+.fg input{width:100%;padding:9px 11px;border:1px solid #cbd5e1;border-radius:5px;font-size:14px}
+.fg input:focus{outline:none;border-color:#0284c7}
+.btn{width:100%;padding:10px;border:0;border-radius:5px;background:#0284c7;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+.btn:hover{background:#0369a1}
+@media(max-width:720px){.wrap{grid-template-columns:1fr}}
 </style>
-<header>Operations &nbsp; / &nbsp; Print queue</header>
-<main>
-<small>Print queue &nbsp; / &nbsp; Summary</small>
-<h1>Equipment overview</h1>
-<section><article>Readings<b>40</b></article><article>Alerts<b>0</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Print queue</p><p><span>Complete</span>Last sample</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<header class="hdr">
+  <strong>Color Laser MFP E586 &middot; Embedded Web Server</strong>
+  <span>STATUS: READY &middot; TRAY 1 A4</span>
+</header>
+<main class="wrap">
+  <section class="panel">
+    <h2>Supplies &amp; Toner Cartridge Status</h2>
+    <div class="toner-row">
+      <div class="toner-meta"><span>Cyan Cartridge</span><span>78%</span></div>
+      <div class="track"><div class="fill cyan"></div></div>
+    </div>
+    <div class="toner-row">
+      <div class="toner-meta"><span>Magenta Cartridge</span><span>64%</span></div>
+      <div class="track"><div class="fill magenta"></div></div>
+    </div>
+    <div class="toner-row">
+      <div class="toner-meta"><span>Yellow Cartridge</span><span>82%</span></div>
+      <div class="track"><div class="fill yellow"></div></div>
+    </div>
+    <div class="toner-row">
+      <div class="toner-meta"><span>Black Cartridge</span><span>41%</span></div>
+      <div class="track"><div class="fill black"></div></div>
+    </div>
+    <div class="tray">
+      <span>Paper Tray 1: A4 Plain</span>
+      <span>Drum Life: 91%</span>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>Administrator Authentication</h2>
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="fg">
+        <label for="pr-u">Admin ID</label>
+        <input id="pr-u" name="username" type="text" autocomplete="username" value="admin" required>
+      </div>
+      <div class="fg">
+        <label for="pr-p">PIN / Password</label>
+        <input id="pr-p" name="password" type="password" autocomplete="current-password" placeholder="Enter EWS admin password" required>
+      </div>
+      <button class="btn" type="submit">Unlock Admin Console</button>
+    </form>
+  </section>
 </main>
+</body>
 </html>

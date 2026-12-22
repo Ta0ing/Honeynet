@@ -1,23 +1,71 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Hypervisor · System activity</title>
+<title>VMware ESXi · Host Client</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#315780;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#315780}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#1b2228;color:#e5e7eb;font-family:"Metropolis","Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column}
+.hdr{background:#0079b8;color:#fff;padding:10px 22px;display:flex;align-items:center;justify-content:space-between;font-size:13.5px}
+.hdr strong{letter-spacing:.4px}
+.hdr span{font-size:12px;opacity:.9}
+.stage{flex:1;display:flex;align-items:center;justify-content:center;padding:22px 16px;background:radial-gradient(circle at 50% 30%,#27333d 0%,#181f25 70%)}
+.modal{width:min(388px,100%);background:#fff;color:#2c3e50;border-radius:4px;box-shadow:0 18px 44px rgba(0,0,0,.55);padding:28px 30px 24px}
+.logo{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.logo h1{margin:0;font-size:24px;font-weight:300;color:#0079b8;letter-spacing:.5px}
+.logo small{display:block;font-size:11.5px;color:#566573;margin-top:2px}
+.fld{margin-bottom:14px}
+.fld label{display:block;font-size:12.5px;font-weight:600;color:#475569;margin-bottom:5px}
+.fld input{width:100%;height:34px;border:0;border-bottom:1px solid #9aa5b1;padding:4px 2px;font-size:14px;color:#1f2933;outline:none;background:transparent}
+.fld input:focus{border-bottom:2px solid #0079b8}
+.actions{margin-top:20px;display:flex;justify-content:flex-end}
+.btn{background:#0079b8;color:#fff;border:0;border-radius:3px;height:36px;padding:0 24px;font-size:13px;font-weight:600;letter-spacing:.5px;text-transform:uppercase;cursor:pointer}
+.btn:hover{background:#006396}
+.meta{margin-top:18px;padding-top:12px;border-top:1px solid #e5e7eb;font-size:11.5px;color:#64748b;display:flex;justify-content:space-between}
+.foot{background:#11161b;color:#7d8a96;font-size:11.5px;padding:9px 22px;display:flex;justify-content:space-between;border-top:1px solid #2b3640}
 </style>
-<header>Infrastructure &nbsp; / &nbsp; Hypervisor</header>
-<main>
-<small>Hypervisor &nbsp; / &nbsp; Summary</small>
-<h1>System activity</h1>
-<section><article>Volumes<b>113</b></article><article>Jobs<b>3</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Hypervisor</p><p><span>Complete</span>Storage check</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<header class="hdr">
+  <strong>VMware ESXi</strong>
+  <span>esxi-node04.corp.internal</span>
+</header>
+<main class="stage">
+  <section class="modal">
+    <div class="logo">
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
+        <path d="M18 3L31 10.5V25.5L18 33L5 25.5V10.5L18 3Z" stroke="#0079b8" stroke-width="2.2" fill="#e6f4fa"/>
+        <path d="M5 10.5L18 18L31 10.5M18 18V33" stroke="#0079b8" stroke-width="2"/>
+      </svg>
+      <div>
+        <h1>ESXi Host Client</h1>
+        <small>Hypervisor Direct Management</small>
+      </div>
+    </div>
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="fld">
+        <label for="u">User name</label>
+        <input id="u" name="username" type="text" value="root" autocomplete="username" required>
+      </div>
+      <div class="fld">
+        <label for="p">Password</label>
+        <input id="p" name="password" type="password" placeholder="Enter password" autocomplete="current-password" required>
+      </div>
+      <div class="actions">
+        <button class="btn" type="submit">Log in</button>
+      </div>
+    </form>
+    <div class="meta">
+      <span>Lockdown: Normal</span>
+      <span>SSH: Disabled</span>
+    </div>
+  </section>
 </main>
+<footer class="foot">
+  <span>VMware ESXi 8.0 Update 2 (Build 22380479)</span>
+  <span>x86_64 · 128 GB RAM · 32 vCPU</span>
+</footer>
+</body>
 </html>

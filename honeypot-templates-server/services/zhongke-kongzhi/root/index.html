@@ -1,23 +1,78 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Process control · Equipment overview</title>
+<title>工业过程控制与数采网关平台</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#7f5a28;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#7f5a28}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#111827;color:#e5e7eb;font:14px/1.55 "PingFang SC","Microsoft YaHei",sans-serif;display:flex;flex-direction:column}
+.hazard{height:5px;background:repeating-linear-gradient(-45deg,#f59e0b 0,#f59e0b 12px,#1f2937 12px,#1f2937 24px)}
+.hdr{background:#1f2937;border-bottom:1px solid #374151;padding:14px 28px;display:flex;justify-content:space-between;align-items:center}
+.hdr-title{display:flex;align-items:center;gap:10px;font-size:16px;font-weight:700;color:#fff}
+.hdr-meta{font-size:12px;color:#10b981;font-family:ui-monospace,monospace}
+.wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:28px 16px}
+.box{width:min(880px,100%);background:#1f2937;border:1px solid #374151;border-radius:8px;overflow:hidden;display:grid;grid-template-columns:1fr .95fr;box-shadow:0 20px 44px rgba(0,0,0,.4)}
+.bus{padding:28px;background:#18202c;border-right:1px solid #374151}
+.bus h2{margin:0 0 8px;font-size:18px;color:#f9fafb}
+.bus p{margin:0 0 18px;font-size:13px;color:#9ca3af}
+.proto-list{display:grid;gap:10px}
+.proto{background:#111827;border:1px solid #374151;border-radius:6px;padding:11px 14px;display:flex;justify-content:space-between;align-items:center;font-family:ui-monospace,monospace;font-size:12px}
+.ok{color:#10b981;font-weight:700}
+.warn{color:#f59e0b;font-weight:700}
+.auth{padding:30px 28px}
+.auth h2{margin:0 0 18px;font-size:17px;color:#fff}
+.fg{margin-bottom:14px}
+.fg label{display:block;font-size:12px;color:#d1d5db;margin-bottom:5px}
+.fg input{width:100%;padding:10px 12px;border:1px solid #4b5563;border-radius:4px;background:#111827;color:#fff;font-size:14px}
+.fg input:focus{outline:none;border-color:#f59e0b}
+.btn{width:100%;padding:11px;border:0;border-radius:4px;background:#d97706;color:#fff;font-size:14px;font-weight:600;cursor:pointer;margin-top:6px}
+.btn:hover{background:#b45309}
+.foot{text-align:center;padding:12px;font-size:12px;color:#6b7280}
+@media(max-width:760px){.box{grid-template-columns:1fr}.bus{border-right:0;border-bottom:1px solid #374151}}
 </style>
-<header>Operations &nbsp; / &nbsp; Process control</header>
-<main>
-<small>Process control &nbsp; / &nbsp; Summary</small>
-<h1>Equipment overview</h1>
-<section><article>Readings<b>86</b></article><article>Alerts<b>0</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Process control</p><p><span>Complete</span>Last sample</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<div class="hazard"></div>
+<header class="hdr">
+  <div class="hdr-title">
+    <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
+      <rect x="3" y="3" width="22" height="22" rx="4" stroke="#f59e0b" stroke-width="2"/>
+      <circle cx="14" cy="14" r="5" stroke="#10b981" stroke-width="2"/>
+    </svg>
+    <span>工业过程控制与数采网关平台</span>
+  </div>
+  <span class="hdr-meta">RTU-GW-04 &middot; PLC BUS ACTIVE</span>
+</header>
+<main class="wrap">
+  <section class="box">
+    <aside class="bus">
+      <h2>现场总线与采集通道状态</h2>
+      <p>工控安全网关已隔离南北向控制流量，变更下装与寄存器读写需工程师授权登录。</p>
+      <div class="proto-list">
+        <div class="proto"><span>Modbus-TCP :502</span><span class="ok">RUN &middot; 200ms</span></div>
+        <div class="proto"><span>OPC-UA :4840</span><span class="ok">SECURE &middot; TLS</span></div>
+        <div class="proto"><span>IEC-60870-5-104</span><span class="ok">CONNECTED</span></div>
+        <div class="proto"><span>组态下装保护开关</span><span class="warn">READ-LOCKED</span></div>
+      </div>
+    </aside>
+    <div class="auth">
+      <h2>工程师授权接入</h2>
+      <form method="post" action="/login">
+        <!--HONEYNET_AUTH_NOTICE-->
+        <div class="fg">
+          <label for="zk-u">工程师账号</label>
+          <input id="zk-u" name="username" type="text" autocomplete="username" placeholder="请输入工程师账号" required>
+        </div>
+        <div class="fg">
+          <label for="zk-p">控制口令</label>
+          <input id="zk-p" name="password" type="password" autocomplete="current-password" placeholder="请输入控制口令" required>
+        </div>
+        <button class="btn" type="submit">授权接入控制台</button>
+      </form>
+    </div>
+  </section>
 </main>
+<footer class="foot">工业控制系统安全运维平台 &middot; OT/ICS 边界网关</footer>
+</body>
 </html>

@@ -1,23 +1,54 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Issue tracker · Service desk</title>
+<title>Log in · Jira Software</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#00786f;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#00786f}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:linear-gradient(180deg,#0747a6 0%,#0747a6 200px,#f4f5f7 200px,#f4f5f7 100%);color:#172b4d;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:22px 14px}
+.brand{display:flex;align-items:center;gap:10px;color:#fff;margin-bottom:20px;font-size:21px;font-weight:700}
+.card{width:min(400px,100%);background:#fff;border-radius:4px;box-shadow:0 10px 28px rgba(9,30,66,.16);padding:30px 32px 24px}
+.card h1{margin:0 0 6px;font-size:18px;color:#172b4d;text-align:center}
+.card p{margin:0 0 20px;font-size:12.5px;color:#5e6c84;text-align:center}
+.fld{margin-bottom:14px}
+.fld label{display:block;font-size:12px;font-weight:600;color:#42526e;margin-bottom:5px}
+.fld input{width:100%;height:38px;border:2px solid #dfe1e6;border-radius:4px;padding:0 10px;font-size:14px;background:#fafbfc;outline:none}
+.fld input:focus{border-color:#4c9aff;background:#fff}
+.chk{display:flex;align-items:center;gap:7px;font-size:12.5px;color:#42526e;margin:4px 0 16px}
+.btn{width:100%;height:40px;border:0;border-radius:4px;background:#0052cc;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+.btn:hover{background:#0747a6}
+.links{margin-top:16px;padding-top:14px;border-top:1px solid #ebecf0;text-align:center;font-size:12.5px}
+.links a{color:#0052cc;text-decoration:none}
+.foot{margin-top:16px;font-size:11.5px;color:#6b778c}
 </style>
-<header>Office &nbsp; / &nbsp; Issue tracker</header>
-<main>
-<small>Issue tracker &nbsp; / &nbsp; Summary</small>
-<h1>Service desk</h1>
-<section><article>Open items<b>69</b></article><article>Workspaces<b>9</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>Issue tracker</p><p><span>Complete</span>Directory sync</p></details>
-<small>Last reporting interval · Read-only view</small>
+</head>
+<body>
+<div class="brand">
+  <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+    <path d="M14 3L25 14L19 20L14 15L9 20L3 14L14 3Z" fill="#2684ff"/>
+    <path d="M14 15L19 20L14 25L9 20L14 15Z" fill="#b3d4ff"/>
+  </svg>
+  <span>Jira Data Center</span>
+</div>
+<main class="card">
+  <h1>Log in to your account</h1>
+  <p>Issue &amp; Project Tracking · Internal Engineering</p>
+  <form method="post" action="/login">
+    <!--HONEYNET_AUTH_NOTICE-->
+    <div class="fld">
+      <label for="u">Username</label>
+      <input id="u" name="username" type="text" autocomplete="username" required>
+    </div>
+    <div class="fld">
+      <label for="p">Password</label>
+      <input id="p" name="password" type="password" autocomplete="current-password" required>
+    </div>
+    <label class="chk"><input type="checkbox" name="remember" value="1"> Remember my login on this computer</label>
+    <button class="btn" type="submit">Log in</button>
+  </form>
+  <div class="links"><a href="#recover">Can't access your account?</a></div>
 </main>
+<div class="foot">Enterprise Issue Tracker v9.12.8 · Data Center Node 02</div>
+</body>
 </html>

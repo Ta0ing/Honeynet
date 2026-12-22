@@ -1,23 +1,55 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>System administration · System activity</title>
+<title>Login to Webmin</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#1e2c43;background:#f5f7fa;font:15px/1.55 system-ui,sans-serif}
-header{background:#315780;color:white;padding:16px max(6vw,calc(50vw - 340px));font-weight:600}
-main{width:min(680px,90%);margin:9vh auto}h1{font-size:28px;margin:8px 0 26px}small{color:#627085}
-section{display:flex;gap:16px}article,details{border:1px solid #dfe5ec;background:white;padding:20px;border-radius:8px;flex:1}
-b{display:block;font:600 28px/1.5 system-ui;color:#315780}details{margin:16px 0}summary{cursor:pointer}p{border-top:1px solid #edf0f4;padding-top:12px;margin-bottom:0}
-span{float:right;color:#007253}@media(max-width:420px){section{display:grid}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#1f2937;color:#f9fafb;font:14px/1.5 system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;padding:24px 16px}
+.card{width:min(390px,100%);background:#fff;color:#111827;border-radius:8px;overflow:hidden;box-shadow:0 22px 48px rgba(0,0,0,.45)}
+.hdr{background:#0f172a;color:#fff;padding:18px 22px;border-bottom:3px solid #10b981;display:flex;align-items:center;gap:12px}
+.hdr h1{margin:0;font-size:18px}
+.hdr small{display:block;font-size:11px;color:#94a3b8;font-family:ui-monospace,monospace}
+.body{padding:24px 24px 22px}
+.note{margin:0 0 16px;font-size:12px;color:#475569;background:#f8fafc;border:1px solid #e2e8f0;padding:8px 10px;border-radius:4px}
+.fg{margin-bottom:14px}
+.fg label{display:block;font-size:12px;font-weight:600;color:#374151;margin-bottom:5px}
+.fg input{width:100%;padding:9px 11px;border:1px solid #cbd5e1;border-radius:5px;font-size:14px}
+.fg input:focus{outline:none;border-color:#10b981}
+.rem{display:flex;align-items:center;gap:7px;font-size:12px;color:#4b5563;margin:2px 0 16px}
+.btn{width:100%;padding:10px;border:0;border-radius:5px;background:#059669;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+.btn:hover{background:#047857}
 </style>
-<header>Infrastructure &nbsp; / &nbsp; System administration</header>
-<main>
-<small>System administration &nbsp; / &nbsp; Summary</small>
-<h1>System activity</h1>
-<section><article>Volumes<b>66</b></article><article>Jobs<b>1</b></article></section>
-<details open><summary>Service health</summary>
-<p><span>Available</span>System administration</p><p><span>Complete</span>Storage check</p></details>
-<small>Last reporting interval · Read-only view</small>
-</main>
+</head>
+<body>
+<section class="card">
+  <div class="hdr">
+    <svg viewBox="0 0 32 32" width="28" height="28" fill="none">
+      <circle cx="16" cy="16" r="13" stroke="#10b981" stroke-width="2.2"/>
+      <path d="M9 12l3.5 9L16 14l3.5 7L23 12" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <div>
+      <h1>Webmin 2.111</h1>
+      <small>srv-prod-app02 (:10000) &middot; Ubuntu 24.04</small>
+    </div>
+  </div>
+  <div class="body">
+    <p class="note">You must enter a username and password to login to the server on <strong>srv-prod-app02</strong>.</p>
+    <form method="post" action="/login">
+      <!--HONEYNET_AUTH_NOTICE-->
+      <div class="fg">
+        <label for="wm-u">Username</label>
+        <input id="wm-u" name="user" type="text" autocomplete="username" placeholder="root" required>
+      </div>
+      <div class="fg">
+        <label for="wm-p">Password</label>
+        <input id="wm-p" name="pass" type="password" autocomplete="current-password" required>
+      </div>
+      <label class="rem"><input type="checkbox" name="save" value="1"> Remember login permanently?</label>
+      <button class="btn" type="submit">Sign in</button>
+    </form>
+  </div>
+</section>
+</body>
 </html>
