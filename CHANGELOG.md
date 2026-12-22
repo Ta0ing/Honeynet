@@ -1,5 +1,30 @@
 # 更新记录
 
+## [v0.31.1](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.1) · 2026-12-22
+
+本版将 `honeypot-templates-server/services/` 下全部 67 套内置 Web 服务全面恢复为生产级实采多资源资产树（2,987 个真实 HTML / CSS / JS / 图像 / 字体 / `favicon.ico` / `.res` 文件），彻底移除诱捕端口上的合成 CSP / `X-Content-Type-Options` 头指纹与合成登录后工作台，升级多协议（`Form` / `JSON` / `Multipart` / `Basic` / `Bearer`）凭据提取联动 Server 端染色因果溯源，新增基于 HMAC-SHA256 短期票据的控制台多资源 `<iframe sandbox="allow-scripts">` 服务沙箱预览工作台，并同步刷新三语首页与全部 27 幅 `2880×1800` Retina 控制台全景截图。
+
+### 67 套生产级实采多资源 Web 模板还原与资产安全卫检（P0）
+
+- 完整还原全部 **67 套内置可用生产级 Web 服务资产目录**（共 2,987 个文件，`config.json` 保留 68 项契约含 `router-cmcc` 预留项），100% 保留真实产品 DOM 结构、多级 CSS/JS/字体/背景图与图形验证码静态子资源路径、`mmh3` 网站图标哈希及 `.res` 原始服务端响应头（含 `electric` 与 `isport` 真实 `302` 登录跳转路由、`sangfor-vpn` / `confluence` / `esxi` / `gitlab` / `synology-nas` 等 318 项 `_query.ext` 与 `？query` 版本化查询资源、以及 `esxi` 4.85 MB `main.js` 等大型 SPA 资源）。
+- 实施零视觉改动安全净化：剔除全部 `.req` 原始抓取请求文件、`root/meta.json` 目标元数据及未公开的 `WEB-INF/`、`META-INF/` 目录；将 `sangfor-vpn/root/EasyConnectInstaller.exe` 替换为惰性 ASCII 填充字节（全库零 Win32 PE `MZ` 可执行文件）；清理第三方统计外联信标（`pv.sohu.com`、`zhugeio`、`rescdn.qqmail.com` 等）、硬编码目标私网/公网 IP 与 `saved from url=` 抓取注释。
+- 升级 `scripts/lib/public-assets.py` 资产门禁：严格校验 68 项 `config.json`、阻断符号链接、`WEB-INF`/`META-INF`、`meta.json`、`.req`、PE `MZ` 魔数、单文件 `>= 10 MiB`、非相对路径 `.res` `Location`、遗留占位符与外部统计信标。
+
+### 零合成头指纹还原、魔数 MIME 推断与多协议凭据捕获（P0）
+
+- 移除诱捕监听端口上的合成 `Content-Security-Policy`（`script-src 'none'`）、合成 `X-Content-Type-Options`、内联告警改写及合成 Canary 登录后 HTML 工作台（`web_portal_workspace.go`），`WebTemplateService` 严格仅输出真实 `.res` 响应头、精确 `Content-Type` 与 `Content-Length`，并对 `.req`、`.res`、`meta.json`、`/WEB-INF/`、`/META-INF/` 强制返回 `404`。
+- 升级二进制魔数优先的 `inferWebAssetContentType`（优先识别 PNG / JPEG / GIF / BMP / ICO / WebP 魔数，使 `fw-360/verify.html`、`ruoyi` 图像资源、`coremail/*.jsp` 与 `jumpserver` 验证码等非标准扩展名资源输出精确图像 MIME，同时覆盖 `.css.php`、`.js.php`、`js.jsp`、`js*.csp`、`.cgi`、`jsi18n` 与字体类型），将 HTTP `WriteTimeout` 提升至 `60s` 以稳定承载多 MB 级 SPA 静态包。
+- 升级多协议凭据提取与自然失败响应：新增有界 `multipart/form-data` 解析（如 `routos`）、容错 `{...}` JSON 请求体解析（如 `sangfor-fcg`、`router-ikuai`）、`X-Auth-Token` 头提取及 `os_username`/`os_password`、`changeUserName`/`changePwd`、`login_name`/`login_pwd` 等字段别名；未匹配静态路由的 XHR/JSON 认证请求自然返回 `200 OK` JSON 认证失败载荷，标准浏览器 `<form method="post">` 回退返回原始登录页，捕获凭据经 mTLS 上报后 100% 联动 Server 端 `attributeCanaryOnIngest` 染色失陷源（Patient Zero）因果溯源。
+
+### HMAC 票据隔离的多资源 `<iframe sandbox="allow-scripts">` 服务预览工作台（P1）
+
+- 新增 `GET`/`HEAD`/`POST` `/api/v1/pot-services/:code/preview-site/:ticket/*filepath`，采用 10 分钟有效期、绑定服务标识的常量时间 HMAC-SHA256 签名票据（篡改、过期或跨服务复用均返回 `403`），支持无 `Authorization` 头的不透明沙箱源安全加载完整多级 CSS/JS/图片/字体子资源。
+- 仅在控制台预览接口施加严格隔离头（`X-Frame-Options: SAMEORIGIN`、离线 `Content-Security-Policy` `connect-src 'self'`、剥离模板 `Set-Cookie`），自动将 HTML/CSS 根相对路径与 `.res` 跳转重写至票据前缀、中和 `window.top`/`parent.location` 防嵌套脚本并注入不透明源 `localStorage`/`history`/`fetch`/`XMLHttpRequest` 兼容垫片；同时为 `POST /api/v1/pot-services/:code/clone-template` 增加单文件 YAML 体积护栏（超限 SPA 返回 `400 TEMPLATE_TOO_LARGE_FOR_YAML`）。
+
+### 文档与公开发行
+
+- 同步更新简中（[README.md](README.md)）、繁中（[README.zh-TW.md](README.zh-TW.md)）与英文（[README.en.md](README.en.md)）旗舰首页及[操作手册](docs/guide.md)，重新采集全部 27 幅统一 `2880×1800`（`16:10 @2x`）Retina 控制台截图（含真实多资源渲染的 `service-preview.png`、`web-persona-portal.png` 与全套 `v0.31.1` 版本标识），并构建发布全部 14 个平台预编译发行包。
+
 ## [v0.31.0](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.0) · 2026-12-22
 
 本版将全部 67 套内置静态 Web 占位资源全面升级为高拟真、零外链的交互式离线诱捕门户，打通「普通口令爆破原位回显留证 + 染色凭据（Canary Breadcrumb）登录会话放行只读工作台」闭环，新增控制台 `<iframe sandbox="">` 服务沙箱预览、一键派生自定义模板与双栏实时 YAML 模板工作台，并同步刷新三语首页与 27 幅 `2880×1800` Retina 控制台全景截图。

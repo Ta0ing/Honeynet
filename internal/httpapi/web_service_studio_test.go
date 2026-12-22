@@ -264,8 +264,9 @@ func TestWebServiceStudioPreviewSiteSecuritySubAssetsRewritingAndSizeGuard(t *te
 		filepath.Join(ryRoot, "index.html.req"):                 []byte("GET / HTTP/1.1\r\n"),
 		filepath.Join(ryRoot, "meta.json"):                      []byte(`{"ip":"10.0.0.9"}`),
 		filepath.Join(ryRoot, "WEB-INF", "web.xml"):             []byte("<web-app/>"),
-		filepath.Join(ryRoot, "verify.html"):                    pngBytes,
-		filepath.Join(ryRoot, "static", "css", "login.min.css"): []byte(ryCSS),
+		filepath.Join(ryRoot, "verify.html"):                            pngBytes,
+		filepath.Join(ryRoot, "login_bg_rnd=00000000.png"):              pngBytes,
+		filepath.Join(ryRoot, "static", "css", "login.min.css"):         []byte(ryCSS),
 		filepath.Join(ryRoot, "static", "js", "login.js"):       []byte(ryJS),
 	} {
 		if err := os.WriteFile(path, data, 0644); err != nil {
@@ -326,8 +327,8 @@ func TestWebServiceStudioPreviewSiteSecuritySubAssetsRewritingAndSizeGuard(t *te
 	if err := json.Unmarshal(w.Body.Bytes(), &preview); err != nil {
 		t.Fatal(err)
 	}
-	if preview.Data.AssetCount != 4 {
-		t.Fatalf("asset_count = %d, want 4 (excluding .res, .req, meta.json, WEB-INF)", preview.Data.AssetCount)
+	if preview.Data.AssetCount != 5 {
+		t.Fatalf("asset_count = %d, want 5 (excluding .res, .req, meta.json, WEB-INF)", preview.Data.AssetCount)
 	}
 	if len(preview.Data.CaptureFields) != 2 || preview.Data.CaptureFields[0] != "svpn_name" || preview.Data.CaptureFields[1] != "svpn_password" {
 		t.Fatalf("capture_fields = %v, want [svpn_name svpn_password]", preview.Data.CaptureFields)
@@ -398,10 +399,14 @@ func TestWebServiceStudioPreviewSiteSecuritySubAssetsRewritingAndSizeGuard(t *te
 		t.Fatalf("JS frame-busters were not neutralized: %s", jsBody)
 	}
 
-	// 6. Binary PNG-in-HTML captcha served unmodified as image/png.
+	// 6. Binary PNG-in-HTML captcha and percent-encoded sub-delim path (%3D -> =) served unmodified as image/png.
 	w = doReq(http.MethodGet, prefix+"/verify.html", "", nil, nil)
 	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/png" || !bytes.Equal(w.Body.Bytes(), pngBytes) {
 		t.Fatalf("GET /verify.html = %d CT=%q bytesMatch=%v", w.Code, w.Header().Get("Content-Type"), bytes.Equal(w.Body.Bytes(), pngBytes))
+	}
+	w = doReq(http.MethodGet, prefix+"/login_bg_rnd%3D00000000.png", "", nil, nil)
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/png" || !bytes.Equal(w.Body.Bytes(), pngBytes) {
+		t.Fatalf("GET /login_bg_rnd%%3D00000000.png = %d CT=%q", w.Code, w.Header().Get("Content-Type"))
 	}
 
 	// 7. Blocked internal paths return 404 inside preview-site too.

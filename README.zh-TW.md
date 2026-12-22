@@ -4,7 +4,7 @@
 
 **Honeynet** 是面向 Linux、macOS (Darwin)、Windows 與容器環境的主動欺騙防禦與蜜網維運平台——透過多網路域隔離、L7/L3/L2 主動流量牽引與回執驅動的控制閉環，將分散的靜態誘捕升級為可證明、可回滾、零偽造歸因的企業級欺騙防線。
 
-[發行版下載 (v0.31.0)](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.0) · [架構本質](#架構本質與三維平面) · [全景導覽 (27 圖)](#全景主控台導覽) · [安全不變量](#核心工程與安全不變量) · [全平台矩陣](#元件與全平台支援矩陣) · [Linux 試用](#linux-單機試用) · [操作手冊](docs/guide.md) · [更新紀錄](CHANGELOG.md)
+[發行版下載 (v0.31.1)](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.1) · [架構本質](#架構本質與三維平面) · [全景導覽 (27 圖)](#全景主控台導覽) · [安全不變量](#核心工程與安全不變量) · [全平台矩陣](#元件與全平台支援矩陣) · [Linux 試用](#linux-單機試用) · [操作手冊](docs/guide.md) · [更新紀錄](CHANGELOG.md)
 
 > **合規與安全邊界**：僅限在自有或取得明確書面授權的網路中使用，並遵守 [PolyForm 非商業授權條款 1.0.0](LICENSE)。正式部署須嚴格隔離管理平面與誘捕平面；攻擊事件預設保留原始封包且不啟用顯示遮蔽，上線前請先檢視[存取權限與敏感資料遮蔽設定](docs/guide.md#规则与敏感数据)。
 
@@ -16,9 +16,9 @@
 
 Honeynet 從第一性原理出發，將欺騙防禦解耦為**三個正交平面**（詳見[多網路域與流量牽引控制契約](docs/reviews/2026-12-21-traffic-steering-and-domains.md)）：
 
-1. **拓撲與多平台執行平面（Topology & Multi-Platform Runtime）**：以 `(network_domain, ip)` 二元組作為全域尋址基石，徹底消除跨 `flat` / `vlan` / `vrf` / `vpc` / `dmz` / `ot` 重疊私網衝突；`100% Pure-Go`（`CGO_ENABLED=0`）Agent 涵蓋 **10 種作業系統/架構**與不可變容器，承載 **67 套高擬真零外連離線 Web 誘捕入口**（支援全產品原生表單欄位擷取、一般爆破內嵌警示回顯與**染色憑證命中唯讀模擬工作台放行**）及 36 項多協定原生蜜罐，原生支援 Linux `inotify`、macOS `kqueue` 與 Windows `ReadDirectoryChanges` 無鎖共用控制碼蜜餌監控、主機人格反指紋（`tls_profile` / `ssh_banner` / `stateful_sandbox` 有界 CoW 沙箱）、多網路卡域綁定、`HTTP/HTTPS/SOCKS5` 出口代理及零金鑰 L4 TCP / HTTP `CONNECT` TLS 1.3 mTLS 透傳中繼（`honeynet-agent relay`）。
+1. **拓撲與多平台執行平面（Topology & Multi-Platform Runtime）**：以 `(network_domain, ip)` 二元組作為全域尋址基石，徹底消除跨 `flat` / `vlan` / `vrf` / `vpc` / `dmz` / `ot` 重疊私網衝突；`100% Pure-Go`（`CGO_ENABLED=0`）Agent 涵蓋 **10 種作業系統/架構**與不可變容器，承載 **67 套生產級實採多資源 Web 誘捕服務樹**（近 3,000 個真實 HTML / CSS / JS / 字型 / 圖形驗證碼 / `favicon.ico` / `.res` 檔案，零合成 CSP 指紋污染，完整保留真實 DOM、子資源路徑、`mmh3` 圖示雜湊與 `.res` 原始回應標頭，支援 `Form` / `JSON` / `Multipart` / `Basic` / `Bearer` 多協定憑證擷取並無縫聯動 Server 端染色溯源）及 36 項多協定原生蜜罐，原生支援 Linux `inotify`、macOS `kqueue` 與 Windows `ReadDirectoryChanges` 無鎖共用控制碼蜜餌監控、主機人格反指紋（`tls_profile` / `ssh_banner` / `stateful_sandbox` 有界 CoW 沙箱）、多網路卡域綁定、`HTTP/HTTPS/SOCKS5` 出口代理及零金鑰 L4 TCP / HTTP `CONNECT` TLS 1.3 mTLS 透傳中繼（`honeynet-agent relay`）。
 2. **主動流量牽引平面（Unified Traffic Steering & BGP）**：統一 **L7 來源導向牽引**（聯動 OpenResty、Nginx、Envoy、雷池 SafeLine，憑藉「可信代理 CIDR + `X-Honeynet-Traction-Sig` HMAC-SHA256 時間窗驗簽」雙門禁達成零偽造來源溯源與一鍵緊急熔斷 Kill-Switch）與 **L3/L2 目的導向遷移及 BGP `/32` 動態宣告**（基於純離線清冊集合差集**零掃描**識別空閒 IP；內建 100% Pure-Go RFC 4271 BGP-4 `/32` 黑洞引流 Speaker 支援 `COMMUNITIES` 與秒級 `withdraw-all`；成對產生多廠牌 PBR 腳本並強制校驗 SHA-256 摘要回執；Agent 端透過純 Go Netlink `RT_TABLE_LOCAL`、`IP_FREEBIND`、可選 `darkip.catchall` 全連接埠兜底握手與 RFC 5227 `<50ms` 衝突禮讓終結流量）。
-3. **高保真鑑識與控制論維運平面（Forensics & Receipt-Driven Ops）**：模組化控制面搭配自動化前後端路由零漂移契約門禁（`TestFrontendAPIRoutesMatchRegisteredServerContract`），以單調遞增 `revision` 對齊實測回執；內建 **`<iframe sandbox="">` 零腳本服務預覽、一鍵派生與雙欄即時 YAML 範本工作台**，整合**染色憑證失陷源因果圖譜（Patient-Zero Causal Graph）**與靜態唯讀**二階段載荷樣本庫（Artifact Vault）**；系統**預設無需大型語言模型即可完整運作**，可依執行個體開啟本機 Web 探測限流、[動態業務互動](docs/reviews/2026-12-12-ai-interaction.md)、[中英文對話](docs/reviews/2026-12-12-chat.md)與唯讀 [SSH/Telnet 模擬終端機](docs/reviews/2026-12-12-simulated-terminal.md)，全鏈路還原 `直連命中`、`WAF 牽引`、`空閒 IP 遷移` 與 `染色憑證橫向移動` 證據軌跡。
+3. **高保真鑑識與控制論維運平面（Forensics & Receipt-Driven Ops）**：模組化控制面搭配自動化前後端路由零漂移契約門禁（`TestFrontendAPIRoutesMatchRegisteredServerContract`），以單調遞增 `revision` 對齊實測回執；內建 **HMAC 簽章票據隔離的多資源 `<iframe sandbox="allow-scripts">` 服務預覽工作台、一鍵派生與雙欄即時 YAML 範本工作台**，整合 **Server 端染色憑證失陷源因果圖譜（Canary Breadcrumb Patient-Zero Causal Graph）**與靜態唯讀**二階段載荷樣本庫（Artifact Vault）**；系統**預設無需大型語言模型即可完整運作**，可依執行個體開啟本機 Web 探測限流、[動態業務互動](docs/reviews/2026-12-12-ai-interaction.md)、[中英文對話](docs/reviews/2026-12-12-chat.md)與唯讀 [SSH/Telnet 模擬終端機](docs/reviews/2026-12-12-simulated-terminal.md)，全鏈路還原 `直連命中`、`WAF 牽引`、`空閒 IP 遷移` 與 `染色憑證橫向移動` 證據軌跡。
 
 ```mermaid
 flowchart LR
@@ -30,7 +30,7 @@ flowchart LR
 
   subgraph Runtime["2. 拓撲與多平台執行平面 (Domain-Scoped Pure-Go Runtime)"]
     Verify["HMAC 雙門禁 · Netlink RT_TABLE_LOCAL · 全連接埠兜底 · RFC 5227 禮讓"]
-    Pots["103 項蜜罐 · 67 套高擬真離線入口 · 染色會話放行 · CoW 沙箱"]
+    Pots["103 項蜜罐 · 67 套生產級實採 Web 資產樹 · 多協定憑證擷取 · CoW 沙箱"]
     Transport["直連 / HTTP(S) & SOCKS5 代理 / 零金鑰 TLS 1.3 mTLS 透傳中繼"]
   end
 
@@ -56,7 +56,7 @@ flowchart LR
 
 ## 全景主控台導覽
 
-以下 27 幅 `16:10 @2x` 介面截圖皆取自隔離實驗環境（僅使用 RFC 5737 / RFC 3849 文件保留位址與合成樣本），完整呈現從流量編排、高擬真離線 Web 誘捕入口與沙箱預覽工作台到染色因果溯源與值班交接的維運閉環。*（註：Web 主控台介面、操作手冊與安裝包內建文件統一使用簡體中文。）*
+以下 27 幅 `16:10 @2x` 介面截圖皆取自隔離實驗環境（僅使用 RFC 5737 / RFC 3849 文件保留位址與去識別化實驗資料），完整呈現從流量編排、67 套生產級多資源 Web 誘捕入口與沙箱預覽工作台到染色因果溯源與值班交接的維運閉環。*（註：Web 主控台介面、操作手冊與安裝包內建文件統一使用簡體中文。）*
 
 ![Honeynet 主控台總覽](docs/screenshots/overview.png)
 <sub>**全域維運總覽（`overview`）** — 一屏整合待確認高危警示、近 24 小時攻擊趨勢、多網路域牽引態勢、節點傳送健康與業務位址涵蓋範圍巡檢。</sub>
@@ -77,8 +77,8 @@ flowchart LR
 | ![跨平台節點接入精靈](docs/screenshots/node-onboarding.png)<br><sub>**跨平台節點一鍵接入** — 為 Linux、macOS (`launchd`)、Windows Service 與 Docker 容器產生一次性 mTLS 註冊指令，自動注入所屬域代理或中繼位址。</sub> | ![蜜罐服務能力矩陣](docs/screenshots/pots-matrix.png)<br><sub>**103 項蜜罐服務能力矩陣** — 涵蓋 Web、SSH/Telnet、資料庫、訊息佇列、郵件目錄及 Modbus/S7comm/BACnet 工控協定，即時對照節點回報能力。</sub> |
 | ![蜜罐執行個體精細設定](docs/screenshots/instances.png)<br><sub>**蜜罐執行個體綁定與反指紋設定** — 精細指定網路卡位址、TLS 擬真畫像、SSH Banner 與 CoW 狀態化沙箱，即時核對期望狀態與節點回執。</sub> | ![主機人格編排與一致性巡檢](docs/screenshots/host-personas.png)<br><sub>**5 套主機人格與跨 OS 一致性巡檢** — 一鍵編排 Windows 網域、Linux 應用、K8s Worker、邊界閘道或工控 PLC 人格，自動識別混用指紋矛盾。</sub> |
 | ![檔案與憑證蜜餌治理](docs/screenshots/decoys.png)<br><sub>**多平台檔案與結構化憑證蜜餌** — 原生跨平台無鎖監控 `env` / `ssh_config` / `kubeconfig` / `git_credentials` / `db_profile` / `rdp_profile`，停用時僅清理自有未修改檔案。</sub> | ![失陷源因果溯源圖譜](docs/screenshots/canary-causal-graph.png)<br><sub>**失陷源因果溯源圖譜（Patient Zero）** — 以唯一高熵染色憑證貫通 `失陷源節點 -> 蜜餌路徑 -> 攻擊跳板 IP -> 目標蜜罐` 完整橫向移動鏈條。</sub> |
-| ![內建 Web 服務沙箱預覽與一鍵派生](docs/screenshots/service-preview.png)<br><sub>**內建 Web 服務沙箱預覽與一鍵派生** — 於 780px 抽屜內透過 `<iframe sandbox="">` 零腳本預覽「預設登入入口 / 驗證失敗回顯」、核對原生擷取欄位並一鍵派生自訂範本。</sub> | ![雙欄 YAML 即時沙箱範本工作台](docs/screenshots/templates.png)<br><sub>**雙欄 YAML 即時沙箱範本工作台** — 支援多路由（`GET /` / `POST /login`）邊改 YAML 邊於離線隔離沙箱即時預覽，儲存後經 mTLS 自動熱重載至關聯執行個體。</sub> |
-| ![高擬真離線入口與染色會話放行工作台](docs/screenshots/web-persona-portal.png)<br><sub>**67 套高擬真離線入口與染色會話放行** — 全零外連 HTML5+CSS3+SVG 入口：一般爆破原位警示留證；命中染色信標 SHA-256 摘要則簽發唯讀模擬管理工作台。</sub> | ![被動連接埠掃描感知](docs/screenshots/scan-awareness.png)<br><sub>**AF_PACKET 被動掃描感知** — 零額外連接埠佔用、零防火牆改寫，被動聚合到達網路卡的 TCP SYN / UDP 掃描行為並識別橫向探測峰值。</sub> |
+| ![內建 Web 服務多資源沙箱預覽與一鍵派生](docs/screenshots/service-preview.png)<br><sub>**內建 Web 服務多資源沙箱預覽與一鍵派生** — 於 780px 抽屜內基於 HMAC 短期簽章票據與 `<iframe sandbox="allow-scripts">` 完整還原真實多資源入口樣式、腳本與路由，支援一鍵派生自訂 YAML 範本。</sub> | ![雙欄 YAML 即時沙箱範本工作台](docs/screenshots/templates.png)<br><sub>**雙欄 YAML 即時沙箱範本工作台** — 支援多路由（`GET /` / `POST /login`）邊改 YAML 邊於離線隔離沙箱即時預覽，儲存後經 mTLS 自動熱重載至關聯執行個體。</sub> |
+| ![生產級高擬真多資源 Web 蜜罐入口](docs/screenshots/web-persona-portal.png)<br><sub>**67 套生產級多資源 Web 蜜罐入口** — 完整保留近 3,000 項真實 HTML / CSS / JS / 字型 / 驗證碼 / `favicon.ico` 與 `.res` 原始回應標頭，多協定（Form / JSON / Multipart / Basic / Bearer）憑證擷取聯動 Server 端染色溯源。</sub> | ![被動連接埠掃描感知](docs/screenshots/scan-awareness.png)<br><sub>**AF_PACKET 被動掃描感知** — 零額外連接埠佔用、零防火牆改寫，被動聚合到達網路卡的 TCP SYN / UDP 掃描行為並識別橫向探測峰值。</sub> |
 
 ### 篇章三：警示歸併、二階段樣本庫與互動重播
 
@@ -106,7 +106,7 @@ Honeynet 將正式環境的安全邊界編碼為不可繞過的執行期不變�
 | **零未授權網段掃描與靜態載荷**<br>`Zero Scan & Static Artifacts` | 空閒 IP 候選推導與[業務位址涵蓋範圍核查](docs/reviews/2026-12-12-coverage.md)完全基於離線清冊集合差集；二階段載荷與外連 URL 全程純靜態解析提取，絕不在 Agent 或 Server 執行樣本或外連 URL。 |
 | **雙門禁零偽造來源歸因**<br>`Two-Gate Zero-Spoofing` | 僅當「連線對端 IP 命中 `trusted_proxies` CIDR」**且**「`X-Honeynet-Traction-Sig` HMAC-SHA256 時間窗驗簽通過」時才採信 `waf_traction` 攻擊來源，並在寫入前剝離簽章標頭；任一校驗失敗立即降級為 `direct` 直連鑑識。 |
 | **毫秒級衝突禮讓與崩潰自癒**<br>`<50ms Yield & Guard Heal` | L2 模式遵循 RFC 5227 被動監聽 ARP/NDP，偵測到真實主機位址宣告後 `<50ms` 內主動退讓並回報 `conflict_yielded`；`honeynet-agent-guard` 每次啟動前依 `RT_TABLE_LOCAL (255) + proto 190` 精確清掃異常斷電遺留的蜜洞路由，絕不觸碰核心系統路由。 |
-| **離線 CSP 沙箱與預設靜默 AI**<br>`Offline CSP & Optional AI` | 67 套內建 Web 入口強制離線 `Content-Security-Policy`（`script-src 'none'`）並於主控台透過 `<iframe sandbox="">` 零腳本預覽；無任何雲端服務或模型即可完整運作，`ai.enabled: false`、`send_raw_packet: false` 與全部互動開關預設關閉，[模擬終端機](docs/reviews/2026-12-12-simulated-terminal.md)與[本機專用模型](docs/reviews/2026-12-13-model.md)絕不執行宿主機指令。 |
+| **零合成指紋監聽與票據沙箱預覽**<br>`Authentic Headers & Sandboxed Preview` | 誘捕連接埠嚴禁注入任何合成 CSP 或安全標頭，僅還原真實 `.res` 回應標頭與二進位魔數 MIME 並阻斷 `.req`/`.res`/`meta.json`/`WEB-INF`（`404`）；主控台預覽則透過服務級 HMAC-SHA256 短期票據、離線 CSP 與 `<iframe sandbox="allow-scripts">` 不透明來源隔離渲染。無任何雲端服務或模型即可完整運作，`ai.enabled: false`、`send_raw_packet: false` 預設關閉，[模擬終端機](docs/reviews/2026-12-12-simulated-terminal.md)與[本機專用模型](docs/reviews/2026-12-13-model.md)絕不執行宿主機指令。 |
 | **雙連接埠 mTLS 1.3 與雙儲存**<br>`SPIFFE mTLS & Dual-Store` | 主控台（`:8080`）與節點閘道（`:8443`）實體分離；節點通訊強制 TLS 1.3 雙向驗證並校驗 `spiffe://honeynet/node/<id>` 憑證身分。MySQL 8 承載強一致控制交易與回執，選用 [ClickHouse](docs/guide.md#配置-clickhouse) 承載高吞吐事件分析。 |
 
 ---
@@ -115,13 +115,13 @@ Honeynet 將正式環境的安全邊界編碼為不可繞過的執行期不變�
 
 | 元件 | 適用場景與核心職責 | 支援作業系統與架構 |
 | --- | --- | --- |
-| **`honeynet-server`**<br>（完整套件 / `server-only` 套件） | 提供 Web 主控台、管理 API（`:8080`）、mTLS 1.3 節點閘道（`:8443`）、規則複核、流量牽引控制面、警示與 Pi 簡報。相依於 [MySQL 8](docs/guide.md#准备数据库)，選用 [ClickHouse](docs/guide.md#配置-clickhouse)。完整套件內含同機 Agent、唯讀合成 Web 資源與 10 平台節點分發檔。 | **Linux**：`amd64`、`arm64`（`.tar.gz`）<br>**Windows**：`amd64`、`386`（`.zip`） |
+| **`honeynet-server`**<br>（完整套件 / `server-only` 套件） | 提供 Web 主控台、管理 API（`:8080`）、mTLS 1.3 節點閘道（`:8443`）、規則複核、流量牽引控制面、警示與 Pi 簡報。相依於 [MySQL 8](docs/guide.md#准备数据库)，選用 [ClickHouse](docs/guide.md#配置-clickhouse)。完整套件內含同機 Agent、67 套生產級 Web 範本資源樹與 10 平台節點分發檔。 | **Linux**：`amd64`、`arm64`（`.tar.gz`）<br>**Windows**：`amd64`、`386`（`.zip`） |
 | **`honeynet-agent`**<br>（100% Pure-Go `CGO_ENABLED=0`） | 無需本機資料庫或 Docker。承載 103 項蜜罐服務、[蜜餌監控](docs/guide.md#蜜饵与被动感知)、AF_PACKET 掃描感知、WAF 雙門禁驗簽、Netlink / RFC 5227 空閒 IP 終結與斷點續傳事件佇列；Linux / macOS 搭配 `honeynet-agent-guard` 守護回滾與路由自癒。 | **Linux**：`amd64`、`arm64`、`386`、`arm` (ARMv7)、`loong64`（`systemd`）<br>**macOS (Darwin)**：`amd64`、`arm64`（`launchd`）<br>**Windows**：`amd64`、`arm64`、`386`（Windows Service）<br>**Docker**：不可變容器（[`deploy/docker/Dockerfile.agent`](deploy/docker/Dockerfile.agent)） |
 | **`honeynet-agent relay`**<br>（零金鑰 mTLS 透傳中繼） | 由同一 `honeynet-agent` 執行檔直接提供。以無狀態 L4 TCP 或 HTTP `CONNECT` 透傳 TLS 1.3 mTLS 位元組流，**不持有任何私鑰或憑證、不卸載 TLS**，安全打通隔離 DMZ / VLAN / OT 網段至 Server `:8443` 閘道。 | 與 `honeynet-agent` 相同（涵蓋全部 **10 種原生 OS/架構**及 Docker 容器） |
 
-> **預編譯發行版與原始碼建置說明（[`v0.31.0`](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.0)）**：
-> - **官方預編譯發行包（GitHub Releases [`v0.31.0`](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.0)）**：涵蓋全部 **4 個 Server 完整套件**（Linux `amd64`/`arm64` `.tar.gz`、Windows `amd64`/`386` `.zip`）與全部 **10 個獨立 Pure-Go Agent 套件**（Linux `386`/`amd64`/`arm`/`arm64`/`loong64`、macOS Darwin `amd64`/`arm64`、Windows `386`/`amd64`/`arm64`），隨附同名 `.sha256` 摘要檔與彙總 `SHA256SUMS`。
-> - **從原始碼建置**：亦可依下方[開發與驗證](#開發與驗證)透過 `make release-server VERSION=0.31.0 ...` 與 `make release-agents VERSION=0.31.0` 一鍵建置全套發行包；不可變容器節點可直接建置 [`deploy/docker/Dockerfile.agent`](deploy/docker/Dockerfile.agent)。
+> **預編譯發行版與原始碼建置說明（[`v0.31.1`](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.1)）**：
+> - **官方預編譯發行包（GitHub Releases [`v0.31.1`](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.1)）**：涵蓋全部 **4 個 Server 完整套件**（Linux `amd64`/`arm64` `.tar.gz`、Windows `amd64`/`386` `.zip`）與全部 **10 個獨立 Pure-Go Agent 套件**（Linux `386`/`amd64`/`arm`/`arm64`/`loong64`、macOS Darwin `amd64`/`arm64`、Windows `386`/`amd64`/`arm64`），隨附同名 `.sha256` 摘要檔與彙總 `SHA256SUMS`。
+> - **從原始碼建置**：亦可依下方[開發與驗證](#開發與驗證)透過 `make release-server VERSION=0.31.1 ...` 與 `make release-agents VERSION=0.31.1` 一鍵建置全套發行包；不可變容器節點可直接建置 [`deploy/docker/Dockerfile.agent`](deploy/docker/Dockerfile.agent)。
 
 ---
 
@@ -135,7 +135,7 @@ Honeynet 將正式環境的安全邊界編碼為不可繞過的執行期不變�
 
 - 確認主機具備 `systemd`、`sudo`、`bash`、`tar`、`sha256sum`、`curl` 與 `python3`（建議 3.11+，且 `curl` 與 Python 皆支援 TLS 1.3）。
 - 在 MySQL 8 中[建立專用的空白資料庫](docs/guide.md#准备数据库)，授予應用程式帳號建立資料表與結構遷移權限。
-- 從 [`v0.31.0` 發行頁](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.0)下載完整安裝包 `honeynet-server-0.31.0-linux-amd64.tar.gz` 及同名 `.sha256` 校驗檔至同一空目錄（亦可使用原始碼建置的同版本安裝包；勿使用 GitHub 自動產生的原始碼壓縮檔）。
+- 從 [`v0.31.1` 發行頁](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.1)下載完整安裝包 `honeynet-server-0.31.1-linux-amd64.tar.gz` 及同名 `.sha256` 校驗檔至同一空目錄（亦可使用原始碼建置的同版本安裝包；勿使用 GitHub 自動產生的原始碼壓縮檔）。
 
 以下範例略過 ClickHouse（無需 Docker），並將主控台、節點閘道及 5 個初始蜜罐全部限制在 `127.0.0.1` 迴路位址。跨主機分散式部署前請先閱讀[規劃網路](docs/guide.md#规划网络)。
 
@@ -144,7 +144,7 @@ Honeynet 將正式環境的安全邊界編碼為不可繞過的執行期不變�
 ```bash
 (
   set -eu
-  archive=honeynet-server-0.31.0-linux-amd64.tar.gz
+  archive=honeynet-server-0.31.1-linux-amd64.tar.gz
   sha256sum --check "$archive.sha256"
   tar -xzf "$archive"
   cd "${archive%.tar.gz}"
@@ -157,7 +157,7 @@ Honeynet 將正式環境的安全邊界編碼為不可繞過的執行期不變�
       --console-tls --listen 127.0.0.1:8080 --public-url https://127.0.0.1:8080 \
       --agent-listen 127.0.0.1:8443 --agent-public-url https://127.0.0.1:8443
   '
-  sudo python3 scripts/check-first-boot.py --version 0.31.0 --console-port 8080
+  sudo python3 scripts/check-first-boot.py --version 0.31.1 --console-port 8080
 )
 ```
 
@@ -185,7 +185,7 @@ honeynet-agent --config /etc/honeynet/agent.json \
 
 ### Windows 安裝
 
-在支援 TLS 1.3 的全新 Windows 主機上準備 MySQL 8，以系統管理員身分啟動 PowerShell。下載 `honeynet-server-0.31.0-windows-amd64.zip`（或原始碼建置套件）與對應的 `.zip.sha256`，先使用 `Get-FileHash -Algorithm SHA256` 驗證摘要無誤後再解壓縮。參照 [Windows 安裝手冊](docs/guide.md#windows-安装)核對安裝參數，單機試用保留迴路位址、`-ConsoleTLS` 與 `-LocalBuiltin` 參數執行 `.\scripts\install-server.ps1`。
+在支援 TLS 1.3 的全新 Windows 主機上準備 MySQL 8，以系統管理員身分啟動 PowerShell。下載 `honeynet-server-0.31.1-windows-amd64.zip`（或原始碼建置套件）與對應的 `.zip.sha256`，先使用 `Get-FileHash -Algorithm SHA256` 驗證摘要無誤後再解壓縮。參照 [Windows 安裝手冊](docs/guide.md#windows-安装)核對安裝參數，單機試用保留迴路位址、`-ConsoleTLS` 與 `-LocalBuiltin` 參數執行 `.\scripts\install-server.ps1`。
 
 ### 升級與復原
 
@@ -200,8 +200,8 @@ honeynet-agent --config /etc/honeynet/agent.json \
 ```bash
 npm --prefix web ci --ignore-scripts
 make test
-make release-server VERSION=0.31.0 TARGET_OS=linux TARGET_ARCH=amd64
-make release-agents VERSION=0.31.0
+make release-server VERSION=0.31.1 TARGET_OS=linux TARGET_ARCH=amd64
+make release-agents VERSION=0.31.1
 ```
 
 建置產物與 `.sha256` 校驗檔輸出至 `dist/`。更多全鏈路回歸、交叉編譯與封裝驗證（如 `make test-agent-cross`、`make test-release`）請參閱[開發與驗證手冊](docs/guide.md#开发与验证)與[貢獻指南](CONTRIBUTING.md)。

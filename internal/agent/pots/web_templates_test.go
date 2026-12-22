@@ -45,7 +45,7 @@ func webTemplateHTTPClient() *http.Client {
 	return &http.Client{
 		Transport:     &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, // #nosec G402 -- generated local honeypot certificate
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Timeout:       3 * time.Second,
+		Timeout:       10 * time.Second,
 	}
 }
 
@@ -632,6 +632,25 @@ func TestWebTemplateAuthenticHeadersBlockedMetadataAndXHRVersusFormPOST(t *testi
 	}
 }
 
+func assertNoSyntheticWebSecurityHeaders(t *testing.T, code, assetPath string, hdr http.Header) {
+	t.Helper()
+	res := readWebTemplateResponse(assetPath + ".res")
+	hasResHeader := func(want string) bool {
+		for k := range res.Headers {
+			if strings.EqualFold(k, want) {
+				return true
+			}
+		}
+		return false
+	}
+	if gotCSP := hdr.Get("Content-Security-Policy"); gotCSP != "" && !hasResHeader("Content-Security-Policy") {
+		t.Fatalf("%s (%s): emitted synthetic Content-Security-Policy header %q", code, filepath.Base(assetPath), gotCSP)
+	}
+	if gotNosniff := hdr.Get("X-Content-Type-Options"); gotNosniff != "" && !hasResHeader("X-Content-Type-Options") {
+		t.Fatalf("%s (%s): emitted synthetic X-Content-Type-Options header %q", code, filepath.Base(assetPath), gotNosniff)
+	}
+}
+
 func TestAll67WebPersonasServeAuthenticEntryWithoutRetiredMarkers(t *testing.T) {
 	provider := newWebTemplateTestProvider(t)
 	client := webTemplateHTTPClient()
@@ -682,11 +701,20 @@ func TestAll67WebPersonasServeAuthenticEntryWithoutRetiredMarkers(t *testing.T) 
 
 			base := scheme + "://127.0.0.1:" + strconv.Itoa(port)
 			entryURI := "/"
+			indexAssetPath := filepath.Join(resolved.Root, filepath.FromSlash(resolved.Index))
 			resp, err := client.Get(base + entryURI)
 			if err != nil {
 				t.Fatalf("%s: GET / failed: %v", code, err)
 			}
-			if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			assertNoSyntheticWebSecurityHeaders(t, code, indexAssetPath, resp.Header)
+
+			expectRedirect := code == "electric" || code == "isport"
+			if expectRedirect {
+				if resp.StatusCode != http.StatusFound {
+					_, _ = io.Copy(io.Discard, resp.Body)
+					_ = resp.Body.Close()
+					t.Fatalf("%s: GET / returned HTTP %d, want 302 redirect", code, resp.StatusCode)
+				}
 				loc := resp.Header.Get("Location")
 				_, _ = io.Copy(io.Discard, resp.Body)
 				_ = resp.Body.Close()
@@ -694,18 +722,29 @@ func TestAll67WebPersonasServeAuthenticEntryWithoutRetiredMarkers(t *testing.T) 
 					t.Fatalf("%s: unsafe redirect Location %q", code, loc)
 				}
 				entryURI = loc
+				redirectReq, reqErr := http.NewRequest(http.MethodGet, base+entryURI, nil)
+				if reqErr != nil {
+					t.Fatalf("%s: build redirect request %s: %v", code, entryURI, reqErr)
+				}
+				redirectAsset, _, resolveErr := service.(*WebTemplateService).resolveRequestAsset(redirectReq)
+				if resolveErr != nil {
+					t.Fatalf("%s: resolve redirect target %s: %v", code, entryURI, resolveErr)
+				}
 				resp, err = client.Get(base + entryURI)
 				if err != nil {
 					t.Fatalf("%s: GET redirected %s failed: %v", code, entryURI, err)
 				}
+				assertNoSyntheticWebSecurityHeaders(t, code, redirectAsset, resp.Header)
 			}
+
 			entryBytes, _ := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
 			if resp.StatusCode != http.StatusOK || len(entryBytes) == 0 {
-				t.Fatalf("%s: entry %s returned HTTP %d (%d bytes)", code, entryURI, resp.StatusCode, len(entryBytes))
+				t.Fatalf("%s: entry %s returned HTTP %d (%d bytes), want 200 OK", code, entryURI, resp.StatusCode, len(entryBytes))
 			}
-			if gotCSP := resp.Header.Get("Content-Security-Policy"); strings.Contains(gotCSP, "script-src 'none'") {
-				t.Fatalf("%s: emitted synthetic CSP %q", code, gotCSP)
+			gotCT := strings.ToLower(resp.Header.Get("Content-Type"))
+			if !strings.HasPrefix(gotCT, "text/html") {
+				t.Fatalf("%s: entry %s Content-Type = %q, want text/html", code, entryURI, resp.Header.Get("Content-Type"))
 			}
 			entryHTML := string(entryBytes)
 			for _, marker := range retiredMarkers {
@@ -715,4 +754,245 @@ func TestAll67WebPersonasServeAuthenticEntryWithoutRetiredMarkers(t *testing.T) 
 			}
 		})
 	}
+}
+
+func TestProductionWebTemplatesSubAssetsBlockedMetadataAndMultiProtocolCapture(t *testing.T) {
+	provider := newWebTemplateTestProvider(t)
+	client := webTemplateHTTPClient()
+
+	startRealTemplate := func(t *testing.T, code string) (string, chan protocol.Event) {
+		t.Helper()
+		resolved, err := resolveWebTemplate(webTemplateTestRoot(), code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scheme := "https"
+		if !resolved.Secure {
+			scheme = "http"
+		}
+		svc, err := New(code, provider)
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := freePort(t)
+		events := make(chan protocol.Event, 32)
+		target := protocol.PotTarget{
+			ID:            "pot-prod-" + code,
+			Service:       code,
+			Port:          port,
+			DesiredStatus: "running",
+			Config:        map[string]any{"bind": "127.0.0.1"},
+		}
+		if err := svc.Start(context.Background(), target, func(ev protocol.Event) { events <- ev }); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = svc.Stop() })
+		return scheme + "://127.0.0.1:" + strconv.Itoa(port), events
+	}
+
+	assertSubAsset := func(t *testing.T, base, uri, diskRelPath, wantCTPrefix string, minBytes int) {
+		t.Helper()
+		resp, err := client.Get(base + uri)
+		if err != nil {
+			t.Fatalf("GET %s failed: %v", uri, err)
+		}
+		got, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if readErr != nil {
+			t.Fatalf("read %s body: %v", uri, readErr)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s = HTTP %d, want 200", uri, resp.StatusCode)
+		}
+		ct := strings.ToLower(resp.Header.Get("Content-Type"))
+		if !strings.HasPrefix(ct, wantCTPrefix) {
+			t.Fatalf("GET %s Content-Type = %q, want prefix %q", uri, resp.Header.Get("Content-Type"), wantCTPrefix)
+		}
+		if len(got) < minBytes {
+			t.Fatalf("GET %s length = %d, want >= %d", uri, len(got), minBytes)
+		}
+		diskPath := filepath.Join(webTemplateTestRoot(), filepath.FromSlash(diskRelPath))
+		want, err := os.ReadFile(diskPath)
+		if err != nil {
+			t.Fatalf("read expected disk asset %s: %v", diskPath, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("GET %s bytes (%d) != disk %s (%d)", uri, len(got), diskRelPath, len(want))
+		}
+		assertNoSyntheticWebSecurityHeaders(t, diskRelPath, diskPath, resp.Header)
+	}
+
+	assert404 := func(t *testing.T, base string, paths ...string) {
+		t.Helper()
+		for _, p := range paths {
+			resp, err := client.Get(base + p)
+			if err != nil {
+				t.Fatalf("GET %s failed: %v", p, err)
+			}
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusNotFound {
+				t.Fatalf("GET %s = HTTP %d, want 404", p, resp.StatusCode)
+			}
+		}
+	}
+
+	waitCredential := func(t *testing.T, events chan protocol.Event, wantUser, wantPass string) {
+		t.Helper()
+		deadline := time.After(2 * time.Second)
+		for {
+			select {
+			case ev := <-events:
+				if ev.EventType == "web.credential" {
+					if ev.Payload["username"] != wantUser || ev.Payload["password"] != wantPass {
+						t.Fatalf("web.credential payload = %#v, want (%q, %q)", ev.Payload, wantUser, wantPass)
+					}
+					return
+				}
+			case <-deadline:
+				t.Fatalf("timed out waiting for web.credential (%q, %q)", wantUser, wantPass)
+			}
+		}
+	}
+
+	drain := func(events chan protocol.Event) {
+		for {
+			select {
+			case <-events:
+			default:
+				return
+			}
+		}
+	}
+
+	t.Run("ruoyi-subassets-xhr-and-form-login", func(t *testing.T) {
+		base, events := startRealTemplate(t, "ruoyi")
+		assertSubAsset(t, base, "/static/css/ry-ui.css", "ruoyi/root/static/css/ry-ui.css", "text/css", 1000)
+		// Note: RuoYi's login-background.jpg is PNG data and favicon.ico is BMP data on disk; magic-byte detection serves exact binary MIME types.
+		assertSubAsset(t, base, "/static/image/login-background.jpg", "ruoyi/root/static/image/login-background.jpg", "image/png", 10000)
+		assertSubAsset(t, base, "/static/picture/captchaImage.jpg", "ruoyi/root/static/picture/captchaImage.jpg", "image/jpeg", 1000)
+		assertSubAsset(t, base, "/static/js/login.js", "ruoyi/root/static/js/login.js", "application/javascript", 500)
+		assertSubAsset(t, base, "/favicon.ico", "ruoyi/root/favicon.ico", "image/bmp", 100)
+		assert404(t, base, "/index.html.req", "/index.html.res", "/meta.json", "/WEB-INF/", "/WEB-INF/web.xml", "/META-INF/MANIFEST.MF")
+
+		// Production RuoYi XHR POST /login -> 200 OK JSON failure payload + web.credential
+		drain(events)
+		xhrData := url.Values{"username": {"admin"}, "password": {"admin123"}, "validateCode": {"ABCD"}, "rememberMe": {"false"}}
+		xhrReq, _ := http.NewRequest(http.MethodPost, base+"/login", strings.NewReader(xhrData.Encode()))
+		xhrReq.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+		xhrReq.Header.Set("X-Requested-With", "XMLHttpRequest")
+		xhrReq.Header.Set("Accept", "*/*")
+		resp, err := client.Do(xhrReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		xhrBody, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "application/json") {
+			t.Fatalf("ruoyi XHR POST /login = %d CT=%q body=%s", resp.StatusCode, resp.Header.Get("Content-Type"), string(xhrBody))
+		}
+		var xhrJSON map[string]any
+		if err := json.Unmarshal(xhrBody, &xhrJSON); err != nil || xhrJSON["code"] != float64(500) || xhrJSON["msg"] != "用户名或密码错误" {
+			t.Fatalf("unexpected ruoyi XHR JSON: %s", string(xhrBody))
+		}
+		waitCredential(t, events, "admin", "admin123")
+
+		// Standard browser <form method="post"> -> 200 OK authentic login page + web.credential
+		drain(events)
+		formData := url.Values{"username": {"ruoyi_operator"}, "password": {"RuoYi#2026"}}
+		formReq, _ := http.NewRequest(http.MethodPost, base+"/login", strings.NewReader(formData.Encode()))
+		formReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		formReq.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+		resp, err = client.Do(formReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		formBody, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		wantIndex, err := os.ReadFile(filepath.Join(webTemplateTestRoot(), "ruoyi", "root", "index.html"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusOK || !bytes.Equal(formBody, wantIndex) {
+			t.Fatalf("standard form POST /login = %d (%d bytes), want authentic ruoyi index (%d bytes)", resp.StatusCode, len(formBody), len(wantIndex))
+		}
+		waitCredential(t, events, "ruoyi_operator", "RuoYi#2026")
+	})
+
+	t.Run("sangfor-vpn-query-subassets-and-blocked-metadata", func(t *testing.T) {
+		base, _ := startRealTemplate(t, "sangfor-vpn")
+		assertSubAsset(t, base, "/index.css?v=582537319", "sangfor-vpn/root/index_v=582537319.css", "text/css", 1000)
+		assertSubAsset(t, base, "/jssdk/index.js?v=582537319", "sangfor-vpn/root/jssdk/index_v=582537319.js", "application/javascript", 100)
+		assert404(t, base, "/index.html.req", "/index.html.res", "/meta.json", "/WEB-INF/web.xml")
+	})
+
+	t.Run("esxi-large-main-js-subasset", func(t *testing.T) {
+		base, _ := startRealTemplate(t, "esxi")
+		assertSubAsset(t, base, "/scripts/main.js", "esxi/root/scripts/main.js", "application/javascript", 4_800_000)
+		assert404(t, base, "/index.html.req", "/index.html.res", "/meta.json", "/WEB-INF/")
+	})
+
+	t.Run("fw-360-png-magic-verify-html", func(t *testing.T) {
+		base, _ := startRealTemplate(t, "fw-360")
+		assertSubAsset(t, base, "/verify.html", "fw-360/root/verify.html", "image/png", 100)
+		assertSubAsset(t, base, "/web/resources/favicon.ico", "fw-360/root/web/resources/favicon.ico", "image/x-icon", 100)
+		assert404(t, base, "/verify.html.res", "/verify.html.req", "/meta.json", "/WEB-INF/")
+	})
+
+	t.Run("jspspy-index-jsp-html-mime", func(t *testing.T) {
+		base, _ := startRealTemplate(t, "jspspy")
+		assertSubAsset(t, base, "/index.jsp", "jspspy/root/index.jsp", "text/html", 1000)
+		assert404(t, base, "/index.jsp.res", "/index.jsp.req", "/meta.json", "/WEB-INF/web.xml")
+	})
+
+	t.Run("routos-multipart-form-data-login", func(t *testing.T) {
+		base, events := startRealTemplate(t, "routos")
+		assert404(t, base, "/index.html.res", "/index.html.req", "/meta.json", "/WEB-INF/")
+		drain(events)
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		_ = mw.WriteField("username", "admin")
+		_ = mw.WriteField("password", "MikroTik#RouterOS9")
+		_ = mw.Close()
+		req, _ := http.NewRequest(http.MethodPost, base+"/login", bytes.NewReader(buf.Bytes()))
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("routos multipart POST /login = HTTP %d, want 200", resp.StatusCode)
+		}
+		waitCredential(t, events, "admin", "MikroTik#RouterOS9")
+	})
+
+	t.Run("sangfor-fcg-and-router-ikuai-json-login", func(t *testing.T) {
+		for _, tc := range []struct {
+			code    string
+			payload string
+			user    string
+			pass    string
+		}{
+			{"sangfor-fcg", `{"opr":"login","username":"fcg_secops","password":"Sangfor#Fcg2026"}`, "fcg_secops", "Sangfor#Fcg2026"},
+			{"router-ikuai", `{"username":"ikuai_admin","passwd":"iKuai#Pass88","remember_password":"false"}`, "ikuai_admin", "iKuai#Pass88"},
+		} {
+			base, events := startRealTemplate(t, tc.code)
+			drain(events)
+			req, _ := http.NewRequest(http.MethodPost, base+"/login", strings.NewReader(tc.payload))
+			req.Header.Set("Content-Type", "application/json;charset=UTF-8")
+			req.Header.Set("Accept", "application/json, text/plain, */*")
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("%s POST /login failed: %v", tc.code, err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK || !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "application/json") {
+				t.Fatalf("%s JSON POST /login = HTTP %d CT=%q body=%s", tc.code, resp.StatusCode, resp.Header.Get("Content-Type"), string(body))
+			}
+			waitCredential(t, events, tc.user, tc.pass)
+		}
+	})
 }

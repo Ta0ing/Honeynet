@@ -192,6 +192,9 @@ def link_sources(stage, version):
     require(not (stage / "docs/reviews" / EXCLUDED_REVIEW).exists(), "excluded review in package")
     ref = "v" + version if re.fullmatch(r"\d+\.\d+\.\d+", version) else "master"
     for page in stage.rglob("*.md"):
+        if not page.is_file() or page.relative_to(stage).parts[:3] == ("templates", "web", "services"):
+            continue
+
         def resolve(match):
             target = (page.parent / match[1]).resolve()
             relative = target.relative_to(stage)

@@ -433,16 +433,23 @@ func studioResolveRedirectTarget(rootDir, location string) (string, string, bool
 		return "", "", false
 	}
 	var candidates []string
-	if queryPart != "" && !studioIsBlockedPath(cleaned+"？"+queryPart) {
-		candidates = append(candidates, cleaned+"？"+queryPart)
+	if queryPart != "" {
+		for _, qCand := range studioQueryAssetCandidates(cleaned, path.Dir(cleaned), path.Base(cleaned), queryPart) {
+			if !studioIsBlockedPath(qCand) {
+				candidates = append(candidates, qCand)
+			}
+		}
 	}
-	candidates = append(candidates, cleaned, path.Join(cleaned, "index.html"))
+	candidates = append(candidates, cleaned)
 	routePath := "/" + cleaned
 	if queryPart != "" {
 		routePath += "?" + queryPart
 	}
 	for _, rel := range candidates {
 		if targetFile, found := studioResolveContainedAsset(rootDir, rel); found {
+			return targetFile, routePath, true
+		}
+		if targetFile, found := studioResolveContainedAsset(rootDir, path.Join(rel, "index.html")); found {
 			return targetFile, routePath, true
 		}
 	}
@@ -858,7 +865,11 @@ func (a *API) servePotServicePreviewSite(c *gin.Context) {
 		return
 	}
 
-	requestPath := strings.ReplaceAll(c.Param("filepath"), "\\", "/")
+	requestPath := c.Param("filepath")
+	if unescaped, unescapeErr := url.PathUnescape(requestPath); unescapeErr == nil {
+		requestPath = unescaped
+	}
+	requestPath = strings.ReplaceAll(requestPath, "\\", "/")
 	if studioIsBlockedPath(requestPath) {
 		c.Status(http.StatusNotFound)
 		return

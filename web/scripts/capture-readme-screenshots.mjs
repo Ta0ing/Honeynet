@@ -29,6 +29,8 @@ function inferLocalPersonaMime(filePath, buf) {
   if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
   if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
   if (buf.length >= 6 && (buf.subarray(0, 6).toString('ascii') === 'GIF87a' || buf.subarray(0, 6).toString('ascii') === 'GIF89a')) return 'image/gif';
+  if (buf.length >= 4 && buf[0] === 0x00 && buf[1] === 0x00 && buf[2] === 0x01 && buf[3] === 0x00) return 'image/x-icon';
+  if (buf.length >= 10 && buf[0] === 0x42 && buf[1] === 0x4d && buf[6] === 0 && buf[7] === 0 && buf[8] === 0 && buf[9] === 0) return 'image/bmp';
   const clean = filePath.split('？')[0].split('?')[0].toLowerCase();
   if (clean.endsWith('.css.php') || clean.endsWith('.css')) return 'text/css; charset=utf-8';
   if (clean.endsWith('.js.php') || clean.endsWith('js.jsp') || clean.endsWith('.js') || clean.endsWith('.mjs') || clean.endsWith('.csp')) return 'application/javascript; charset=utf-8';
@@ -91,7 +93,12 @@ function transformPreviewHTML(src, prefix) {
 
 async function serveLocalPersonaAsset(route, url, code, prefix) {
   const rootDir = resolve(repoRoot, 'honeypot-templates-server/services', code, 'root');
-  const rawRel = url.pathname.slice(prefix.length) || '/index.html';
+  let rawRel = url.pathname.slice(prefix.length) || '/index.html';
+  try {
+    rawRel = decodeURIComponent(rawRel);
+  } catch {
+    // keep raw path if malformed percent sequence
+  }
   const cleaned = posix.normalize('/' + rawRel).replace(/^\/+/, '') || 'index.html';
   const rawQuery = url.search ? url.search.slice(1) : '';
   const dirPart = posix.dirname(cleaned);
@@ -99,13 +106,17 @@ async function serveLocalPersonaAsset(route, url, code, prefix) {
   const extPart = posix.extname(basePart);
   const stemPart = extPart ? basePart.slice(0, -extPart.length) : basePart;
 
-  const candidates = [];
+  const baseCandidates = [];
   if (rawQuery) {
-    candidates.push(`${cleaned}？${rawQuery}`);
-    if (extPart) candidates.push(posix.join(dirPart, `${stemPart}_${rawQuery}${extPart}`));
-    candidates.push(`${cleaned}_${rawQuery}`);
+    baseCandidates.push(`${cleaned}？${rawQuery}`);
+    if (extPart) baseCandidates.push(posix.join(dirPart, `${stemPart}_${rawQuery}${extPart}`));
+    baseCandidates.push(`${cleaned}_${rawQuery}`, posix.join(cleaned, `${rawQuery}.html`));
   }
-  candidates.push(cleaned, posix.join(cleaned, 'index.html'));
+  baseCandidates.push(cleaned);
+  const candidates = [];
+  for (const cand of baseCandidates) {
+    candidates.push(cand, posix.join(cand, 'index.html'));
+  }
 
   const headers = {
     'X-Frame-Options': 'SAMEORIGIN',
@@ -204,7 +215,7 @@ body{margin:0;width:1440px;height:900px;overflow:hidden;background:linear-gradie
   <div class="chips">
     <span class="chip green">.res 原始响应头 &amp; 魔数 MIME 推断</span>
     <span class="chip purple">Form / JSON / Multipart / Basic / Bearer 捕获</span>
-    <span class="chip">v0.31.0</span>
+    <span class="chip">v0.31.1</span>
   </div>
 </header>
 <main class="grid">
@@ -404,7 +415,7 @@ const nodes = [
     status: 'online',
     os: 'linux',
     arch: 'amd64',
-    version: '0.31.0',
+    version: '0.31.1',
     transport_mode: 'relay',
     primary_domain_id: DMZ_DOMAIN_ID,
     primary_domain_name: '互联网边界 DMZ',
@@ -443,7 +454,7 @@ const nodes = [
     status: 'online',
     os: 'darwin',
     arch: 'arm64',
-    version: '0.31.0',
+    version: '0.31.1',
     transport_mode: 'http_proxy',
     primary_domain_id: PROD_DOMAIN_ID,
     primary_domain_name: '生产核心 VLAN 120',
@@ -480,7 +491,7 @@ const nodes = [
     status: 'online',
     os: 'windows',
     arch: 'amd64',
-    version: '0.31.0',
+    version: '0.31.1',
     transport_mode: 'direct',
     primary_domain_id: PROD_DOMAIN_ID,
     primary_domain_name: '生产核心 VLAN 120',
@@ -516,7 +527,7 @@ const nodes = [
     status: 'online',
     os: 'linux',
     arch: 'arm64',
-    version: '0.31.0',
+    version: '0.31.1',
     transport_mode: 'socks5',
     primary_domain_id: OT_DOMAIN_ID,
     primary_domain_name: '工控隔离区 OT',
@@ -1813,7 +1824,7 @@ try {
     const reply = (data, status = 200) => route.fulfill({ status, json: status < 400 ? { data } : data });
 
     if (path === '/platform/branding') {
-      return reply({ system_name: 'Honeynet', system_version: '0.31.0' });
+      return reply({ system_name: 'Honeynet', system_version: '0.31.1' });
     }
     if (path === '/ai/status') {
       return reply({ enabled: true, configured: true, pi_enabled: true, pi_configured: true, pi_local_only: true });
@@ -1822,7 +1833,7 @@ try {
       return reply({
         nodes: 4, online_nodes: 4, pots: 18, running_pots: 18, unsettled_pots: 0,
         events_24h: 1842, new_alerts: 4, urgent_alerts: 2, aging_alerts: 1,
-        observed_at: new Date(NOW).toISOString(), server_healthy: true, version: '0.31.0',
+        observed_at: new Date(NOW).toISOString(), server_healthy: true, version: '0.31.1',
       });
     }
     if (path === '/dashboard/trends') {
@@ -1998,7 +2009,7 @@ try {
           linux: `curl -fsSL https://console.example.invalid/download/install-agent.sh -o install.sh && sudo sh install.sh ${args}`,
           darwin: `curl -fsSL https://console.example.invalid/download/install-agent-darwin.sh -o install-darwin.sh && sudo sh install-darwin.sh ${args}`,
           windows: `Install-HoneynetAgent -Server 'https://console.example.invalid' -AgentURL 'https://relay-dmz.example.invalid:8443' -NodeID '${node.id}' -Token 'tok_demo_ephemeral_30m' -Domain 'dmz-edge-vlan10' -Proxy 'http://proxy-dmz.example.invalid:3128'`,
-          docker: `docker run -d --name honeynet-agent --restart unless-stopped -e HONEYPOT_IMMUTABLE_RUNTIME=1 -e HTTPS_PROXY='http://proxy-dmz.example.invalid:3128' -v honeynet-agent-state:/var/lib/honeynet-agent honeynet/agent:v0.31.0 ${args} --disable-self-update`,
+          docker: `docker run -d --name honeynet-agent --restart unless-stopped -e HONEYPOT_IMMUTABLE_RUNTIME=1 -e HTTPS_PROXY='http://proxy-dmz.example.invalid:3128' -v honeynet-agent-state:/var/lib/honeynet-agent honeynet/agent:v0.31.1 ${args} --disable-self-update`,
           local_enrollment: false,
         },
       });
@@ -2280,9 +2291,12 @@ try {
     return reply({ items: [], total: 0 });
   });
 
+  let inThirdPartyPersonaShowcase = false;
   const page = await context.newPage();
   page.setDefaultTimeout(12_000);
-  page.on('pageerror', (e) => errors.push(`Page error: ${e.message}`));
+  page.on('pageerror', (e) => {
+    if (!inThirdPartyPersonaShowcase) errors.push(`Page error: ${e.message}`);
+  });
 
   const settle = async () => {
     await page.waitForLoadState('networkidle').catch(() => {});
@@ -2504,7 +2518,10 @@ try {
   await page.waitForTimeout(500);
   await snap('service-preview');
 
+  assert.deepEqual(errors, []);
+
   // 27. web-persona-portal (Authentic Production Web Honeypot Portals: RuoYi & Sangfor SSL VPN side-by-side)
+  inThirdPartyPersonaShowcase = true;
   await page.goto(`${base}/__web_persona_portal`);
   await page.getByText('67 套生产级高拟真 Web 蜜罐门户 · 原始响应头与静态资源零失真还原').waitFor();
   await page.waitForTimeout(650);
