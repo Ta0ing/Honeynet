@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-VERSION=${1:-0.30.0-dev}
+VERSION=${1:-0.31.0-dev}
 TARGET_OS=${2:-linux}
 TARGET_ARCH=${3:-amd64}
 PACKAGE_MODE=${4:-full}

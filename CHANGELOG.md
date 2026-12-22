@@ -1,5 +1,29 @@
 # 更新记录
 
+## [v0.31.0](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.0) · 2026-12-22
+
+本版将全部 67 套内置静态 Web 占位资源全面升级为高拟真、零外链的交互式离线诱捕门户，打通「普通口令爆破原位回显留证 + 染色凭据（Canary Breadcrumb）登录会话放行只读工作台」闭环，新增控制台 `<iframe sandbox="">` 服务沙箱预览、一键派生自定义模板与双栏实时 YAML 模板工作台，并同步刷新三语首页与 27 幅 `2880×1800` Retina 控制台全景截图。
+
+### 67 套高拟真离线 Web 诱捕门户与零外链资产卫检（P0）
+
+- 重构 `honeypot-templates-server/services/` 下全部 67 套内置可用 Web 诱捕门户，覆盖政企协同与业务后台（`oa`、`oa-gov`、`oa-tongda`、`oa-yy`、`ruoyi`、`thinkphp`、`isport`）、安全设备与 SSL VPN（`sangfor-vpn`、`sangfor-fcg`、`ac-sangfor`、`edr-sangfor`、`fw-*`、`cisco-vpn`、`qzsec`、`uniaccess-lr`）、路由器与网络网管（`router-h3c`、`router-ruijie`、`router-ikuai`、`router-openwrt`、`router-tplink`、`router-aruba`、`routos`）以及中间件、容器运维、邮件、NAS、CMS 与物联网设备（`gitlab`、`jenkins`、`jira`、`confluence`、`jumpserver`、`kibana`、`phpadmin`、`portainer`、`tomcat`、`weblogic`、`websphere`、`webmin`、`synology-nas`、`nas-qnap`、`coremail`、`exchange`、`mailu`、`poste`、`zimbra`、`wordpress`、`zabbix`、`printer-dell`、`iot-hikcam`、`zhongke-kongzhi` 等）。
+- 所有门户采用自包含 UTF-8 HTML5 + CSS3 + 内联 `<svg>` 矢量图形与本地化表单结构（保留 `isport` 302 跳转与查询路由、`phpadmin` 查询参数静态资源、`jumpserver` 深层登录路径、`intel-am` / `jspspy` 扩展名及 `router-cmcc` 预留目录契约），升级 `scripts/lib/public-assets.py` 构建卫检门禁，强制阻断一切外部 URL/协议、`//`、`<script>`、`<iframe>`、内联事件属性、外部 CSS `@import`/`url(...)` 及旧版占位文案。
+
+### 染色凭据会话放行工作台与全产品表单字段提取（P0）
+
+- `WebTemplateService` 默认注入严格离线 `Content-Security-Policy`（`default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'none'; form-action 'self'; frame-ancestors 'self'`）与 `X-Content-Type-Options: nosniff`，消除攻击载荷在管理或访问浏览器中触发反射型脚本执行的风险。
+- 扩展 `extractHTTPAuth` 与 `TemplateHTTPService` 通用表单凭据字段提取器，100% 覆盖全部 67 套门户的产品原生字段名（如 `j_username`/`j_password`、`svpn_name`/`svpn_password`、`pma_username`/`pma_password`、`luci_username`/`luci_password`、`log`/`pwd`、`user`/`pass`、`name`/`password`、`email`、`operator` 等），并确保显式口令字段始终优先于双因素动态码 `token`。
+- 打通 Web 诱捕认证双分支闭环：提交普通错误凭据时记录 `web.credential` 并原位渲染中/英文认证失败告警；当提交口令或令牌命中由 Server 经 mTLS 通道同步的 `canary_secret_hashes`（仅传 SHA-256 摘要，零明文落盘或传输）时，签发有界 `HttpOnly` 会话 Cookie（`hn_portal_sid`，上限 256 会话、15 分钟空闲过期，支持 `/logout` 吊销），渲染与门户品牌色、标题及语种一致的只读仿真管理工作台，并在事件中标记 `canary_portal_session: true` 联动失陷源因果图谱。
+
+### 控制台服务沙箱预览、一键派生与双栏实时模板工作台（P1）
+
+- 清理内置 Web 服务目录描述（自动迁移旧库遗留的目录名描述）并统一升级为 `中交互`；新增 `GET /api/v1/pot-services/:code/preview`（`viewer+`，自动跟随内部重定向并提取真实表单捕获字段）与 `POST /api/v1/pot-services/:code/clone-template`（`admin|operator`，一键派生保留原生捕获字段的多路由自定义 YAML 模板）。
+- 升级控制台「服务管理」780px 详情抽屉（`<iframe sandbox="">` 零脚本隔离预览、「默认登录门户 / 认证失败回显」切换、捕获字段与暴露路由展示、一键派生跳转 `/templates?edit=<id>`）以及「自定义 Web 蜜罐」1040px 双栏 YAML 编辑器 + 实时沙箱路由预览工作台，并新增 Playwright 亮/暗双主题端到端冒烟门禁（`scripts/smoke-web-studio.mjs`）。
+
+### 文档与公开发行
+
+- 同步更新简中（[README.md](README.md)）、繁中（[README.zh-TW.md](README.zh-TW.md)）与英文（[README.en.md](README.en.md)）旗舰首页及[操作手册](docs/guide.md)，将统一 `2880×1800`（`16:10 @2x`）Retina 全景导览画廊扩展至 27 幅（新增内置 Web 服务沙箱预览抽屉、离线门户与染色会话放行工作台实景图，刷新双栏 YAML 实时沙箱模板工作台及全套 `v0.31.0` 版本角标），并发布全部 14 个平台预编译发行包。
+
 ## [v0.30.0](https://github.com/Ta0ing/Honeynet/releases/tag/v0.30.0) · 2026-12-21
 
 本版围绕控制面模块化与契约防漂移、染色蜜饵失陷源因果溯源、主机人格反指纹与有界写时复制（CoW）状态沙箱、纯 Go RFC 4271 BGP-4 `/32` 黑洞引流对等体及全端口兜底探针展开演进，并升级三语旗舰首页与 25 幅 `2880×1800` Retina 全景截图画廊。
