@@ -1,72 +1,199 @@
-<!doctype html>
+
+
+
+<!DOCTYPE html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Servlet Container · Manager Administration</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#faf7f0;color:#292524;font:14px/1.55 system-ui,-apple-system,sans-serif}
-.banner{background:linear-gradient(90deg,#b45309 0%,#d97706 60%,#f59e0b 100%);color:#fff;padding:22px 32px;border-bottom:4px solid #78350f}
-.banner-inner{max-width:960px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
-.banner h1{margin:0;font-size:23px;font-weight:700}
-.banner span{font-size:12px;background:rgba(0,0,0,.22);padding:4px 10px;border-radius:4px;font-family:ui-monospace,monospace}
-.meta-bar{background:#fff;border-bottom:1px solid #e7e5e4;padding:10px 32px;font-size:12px;color:#57534e}
-.meta-bar div{max-width:960px;margin:0 auto;display:flex;gap:24px;flex-wrap:wrap;font-family:ui-monospace,monospace}
-.wrap{max-width:960px;margin:28px auto;padding:0 18px;display:grid;grid-template-columns:1.1fr .9fr;gap:24px}
-.panel{background:#fff;border:1px solid #d6d3d1;border-radius:6px;padding:22px 24px;box-shadow:0 4px 12px rgba(0,0,0,.04)}
-.panel h2{margin:0 0 12px;font-size:17px;color:#78350f;border-bottom:2px solid #fef3c7;padding-bottom:8px}
-.srv-list{margin:0;padding:0;list-style:none;font-size:13px}
-.srv-list li{padding:8px 0;border-bottom:1px solid #f5f5f4;display:flex;justify-content:space-between}
-.srv-list b{color:#15803d;font-family:ui-monospace,monospace}
-.fg{margin-bottom:14px}
-.fg label{display:block;font-size:12px;font-weight:600;color:#44403c;margin-bottom:5px}
-.fg input{width:100%;padding:9px 11px;border:1px solid #d6d3d1;border-radius:4px;font-size:14px}
-.fg input:focus{outline:none;border-color:#d97706}
-.btn{width:100%;padding:10px;border:0;border-radius:4px;background:#b45309;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
-.btn:hover{background:#92400e}
-@media(max-width:740px){.wrap{grid-template-columns:1fr}}
-</style>
-</head>
-<body>
-<header class="banner">
-  <div class="banner-inner">
-    <h1>Servlet Container / 9.0.89</h1>
-    <span>CATALINA_HOME: /opt/servlet-runtime</span>
-  </div>
-</header>
-<div class="meta-bar">
-  <div>
-    <span>JVM: 17.0.11+9-LTS</span>
-    <span>OS: Linux 6.8.0-amd64</span>
-    <span>HTTP Connector: :8080 / :8443</span>
-  </div>
-</div>
-<main class="wrap">
-  <section class="panel">
-    <h2>Deployed Contexts &amp; Runtime Status</h2>
-    <ul class="srv-list">
-      <li><span>/ (ROOT Welcome Context)</span><b>RUNNING</b></li>
-      <li><span>/manager/html (Web Application Manager)</span><b>PROTECTED</b></li>
-      <li><span>/host-manager/html (Virtual Host Admin)</span><b>PROTECTED</b></li>
-      <li><span>/docs (Servlet Reference Manual)</span><b>AVAILABLE</b></li>
-    </ul>
-  </section>
-  <section class="panel">
-    <h2>Manager App &amp; Host Manager Sign-In</h2>
-    <form method="post" action="/login">
-      <!--HONEYNET_AUTH_NOTICE-->
-      <div class="fg">
-        <label for="tc-u">Manager Username</label>
-        <input id="tc-u" name="username" type="text" autocomplete="username" placeholder="manager-gui user" required>
-      </div>
-      <div class="fg">
-        <label for="tc-p">Manager Password</label>
-        <input id="tc-p" name="password" type="password" autocomplete="current-password" placeholder="Password" required>
-      </div>
-      <button class="btn" type="submit">Sign in to Manager</button>
-    </form>
-  </section>
-</main>
-</body>
+    <head>
+        <meta charset="UTF-8" />
+        <title>Apache Tomcat/8.5.15</title>
+        <link href="favicon.ico" rel="icon" type="image/x-icon" />
+        <link href="tomcat.css" rel="stylesheet" type="text/css" />
+        <link href="favicon.ico" rel="icon" type="image/x-icon" class="tomcat"/>
+    </head>
+
+    <body>
+        <div id="wrapper">
+            <div id="navigation" class="curved container">
+                <span id="nav-home"><a href="https://tomcat.apache.org/">Home</a></span>
+                <span id="nav-hosts"><a href="/docs/">Documentation</a></span>
+                <span id="nav-config"><a href="/docs/config/">Configuration</a></span>
+                <span id="nav-examples"><a href="/examples">Examples</a></span>
+                <span id="nav-wiki"><a href="https://wiki.apache.org/tomcat/FrontPage">Wiki</a></span>
+                <span id="nav-lists"><a href="https://tomcat.apache.org/lists.html">Mailing Lists</a></span>
+                <span id="nav-help"><a href="https://tomcat.apache.org/findhelp.html">Find Help</a></span>
+                <br class="separator" />
+            </div>
+            <div id="asf-box">
+                <h1>Apache Tomcat/8.5.15</h1>
+            </div>
+            <div id="upper" class="curved container">
+                <div id="congrats" class="curved container">
+                    <h2>If you're seeing this, you've successfully installed Tomcat. Congratulations!</h2>
+                </div>
+                <div id="notice">
+                    <img id="tomcat-logo" src="tomcat.svg" alt="[tomcat logo]" />
+                    <div id="tasks">
+                        <h3>Recommended Reading:</h3>
+                        <h4><a href="/docs/security-howto.html">Security Considerations How-To</a></h4>
+                        <h4><a href="/docs/manager-howto.html">Manager Application How-To</a></h4>
+                        <h4><a href="/docs/cluster-howto.html">Clustering/Session Replication How-To</a></h4>
+                    </div>
+                </div>
+                <div id="actions">
+                    <div class="button">
+                        <a class="container shadow" href="/manager/status"><span>Server Status</span></a>
+                    </div>
+                    <div class="button">
+                        <a class="container shadow" href="/manager/html"><span>Manager App</span></a>
+                    </div>
+                    <div class="button">
+                        <a class="container shadow" href="/host-manager/html"><span>Host Manager</span></a>
+                    </div>
+                </div>
+                <br class="separator" />
+            </div>
+            <div id="middle" class="curved container">
+                <h3>Developer Quick Start</h3>
+                <div class="col25">
+                    <div class="container">
+                        <p><a href="/docs/setup.html">Tomcat Setup</a></p>
+                        <p><a href="/docs/appdev/">First Web Application</a></p>
+                    </div>
+                </div>
+                <div class="col25">
+                    <div class="container">
+                        <p><a href="/docs/realm-howto.html">Realms &amp; AAA</a></p>
+                        <p><a href="/docs/jndi-datasource-examples-howto.html">JDBC DataSources</a></p>
+                    </div>
+                </div>
+                <div class="col25">
+                    <div class="container">
+                        <p><a href="/examples">Examples</a></p>
+                    </div>
+                </div>
+                <div class="col25">
+                    <div class="container">
+                        <p><a href="https://wiki.apache.org/tomcat/Specifications">Servlet Specifications</a></p>
+                        <p><a href="https://wiki.apache.org/tomcat/TomcatVersions">Tomcat Versions</a></p>
+                    </div>
+                </div>
+                <br class="separator" />
+            </div>
+            <div id="lower">
+                <div id="low-manage" class="">
+                    <div class="curved container">
+                        <h3>Managing Tomcat</h3>
+                        <p>For security, access to the <a href="/manager/html">manager webapp</a> is restricted.
+                        Users are defined in:</p>
+                        <pre>$CATALINA_HOME/conf/tomcat-users.xml</pre>
+                        <p>In Tomcat 8.5 access to the manager application is split between
+                           different users. &nbsp; <a href="/manager-howto.html">Read more...</a></p>
+                        <br />
+                        <h4><a href="/docs/RELEASE-NOTES.txt">Release Notes</a></h4>
+                        <h4><a href="/docs/changelog.html">Changelog</a></h4>
+                        <h4><a href="https://tomcat.apache.org/migration.html">Migration Guide</a></h4>
+                        <h4><a href="https://tomcat.apache.org/security.html">Security Notices</a></h4>
+                    </div>
+                </div>
+                <div id="low-docs" class="">
+                    <div class="curved container">
+                        <h3>Documentation</h3>
+                        <h4><a href="/docs/">Tomcat 8.5 Documentation</a></h4>
+                        <h4><a href="/docs/config/">Tomcat 8.5 Configuration</a></h4>
+                        <h4><a href="https://wiki.apache.org/tomcat/FrontPage">Tomcat Wiki</a></h4>
+                        <p>Find additional important configuration information in:</p>
+                        <pre>$CATALINA_HOME/RUNNING.txt</pre>
+                        <p>Developers may be interested in:</p>
+                        <ul>
+                            <li><a href="https://tomcat.apache.org/bugreport.html">Tomcat 8.5 Bug Database</a></li>
+                            <li><a href="/docs/api/index.html">Tomcat 8.5 JavaDocs</a></li>
+                            <li><a href="https://github.com/apache/tomcat/tree/8.5.x">Tomcat 8.5 Git Repository at GitHub</a></li>
+                        </ul>
+                    </div>
+                </div>
+                <div id="low-help" class="">
+                    <div class="curved container">
+                        <h3>Getting Help</h3>
+                        <h4><a href="https://tomcat.apache.org/faq/">FAQ</a> and <a href="https://tomcat.apache.org/lists.html">Mailing Lists</a></h4>
+                        <p>The following mailing lists are available:</p>
+                        <ul>
+                            <li id="list-announce"><strong><a href="https://tomcat.apache.org/lists.html#tomcat-announce">tomcat-announce</a><br />
+                                Important announcements, releases, security vulnerability notifications. (Low volume).</strong>
+                            </li>
+                            <li><a href="https://tomcat.apache.org/lists.html#tomcat-users">tomcat-users</a><br />
+                                User support and discussion
+                            </li>
+                            <li><a href="https://tomcat.apache.org/lists.html#taglibs-user">taglibs-user</a><br />
+                                User support and discussion for <a href="https://tomcat.apache.org/taglibs/">Apache Taglibs</a>
+                            </li>
+                            <li><a href="https://tomcat.apache.org/lists.html#tomcat-dev">tomcat-dev</a><br />
+                                Development mailing list, including commit messages
+                            </li>
+                        </ul>
+                    </div>
+                </div>
+                <br class="separator" />
+            </div>
+            <div id="footer" class="curved container">
+                <div class="col20">
+                    <div class="container">
+                        <h4>Other Downloads</h4>
+                        <ul>
+                            <li><a href="https://tomcat.apache.org/download-connectors.cgi">Tomcat Connectors</a></li>
+                            <li><a href="https://tomcat.apache.org/download-native.cgi">Tomcat Native</a></li>
+                            <li><a href="https://tomcat.apache.org/taglibs/">Taglibs</a></li>
+                            <li><a href="/docs/deployer-howto.html">Deployer</a></li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="col20">
+                    <div class="container">
+                        <h4>Other Documentation</h4>
+                        <ul>
+                            <li><a href="https://tomcat.apache.org/connectors-doc/">Tomcat Connectors</a></li>
+                            <li><a href="https://tomcat.apache.org/connectors-doc/">mod_jk Documentation</a></li>
+                            <li><a href="https://tomcat.apache.org/native-doc/">Tomcat Native</a></li>
+                            <li><a href="/docs/deployer-howto.html">Deployer</a></li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="col20">
+                    <div class="container">
+                        <h4>Get Involved</h4>
+                        <ul>
+                            <li><a href="https://tomcat.apache.org/getinvolved.html">Overview</a></li>
+                            <li><a href="https://tomcat.apache.org/source.html">Source Repositories</a></li>
+                            <li><a href="https://tomcat.apache.org/lists.html">Mailing Lists</a></li>
+                            <li><a href="https://wiki.apache.org/tomcat/FrontPage">Wiki</a></li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="col20">
+                    <div class="container">
+                        <h4>Miscellaneous</h4>
+                        <ul>
+                            <li><a href="https://tomcat.apache.org/contact.html">Contact</a></li>
+                            <li><a href="https://tomcat.apache.org/legal.html">Legal</a></li>
+                            <li><a href="https://www.apache.org/foundation/sponsorship.html">Sponsorship</a></li>
+                            <li><a href="https://www.apache.org/foundation/thanks.html">Thanks</a></li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="col20">
+                    <div class="container">
+                        <h4>Apache Software Foundation</h4>
+                        <ul>
+                            <li><a href="https://tomcat.apache.org/whoweare.html">Who We Are</a></li>
+                            <li><a href="https://tomcat.apache.org/heritage.html">Heritage</a></li>
+                            <li><a href="https://www.apache.org">Apache Home</a></li>
+                            <li><a href="https://tomcat.apache.org/resources.html">Resources</a></li>
+                        </ul>
+                    </div>
+                </div>
+                <br class="separator" />
+            </div>
+            <p class="copyright">Copyright ©1999-2021 Apache Software Foundation.  All Rights Reserved</p>
+        </div>
+    </body>
+
 </html>

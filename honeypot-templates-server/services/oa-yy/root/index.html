@@ -1,103 +1,95 @@
-<!doctype html>
-<html lang="zh-CN">
+<!DOCTYPE html>
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>企业集团 ERP 与财务协同门户</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#f4f5f7;color:#1f2937;font:14px/1.55 "PingFang SC","Microsoft YaHei",sans-serif;display:flex;flex-direction:column}
-.header{background:#fff;border-bottom:2px solid #dc2626;padding:14px 32px;display:flex;align-items:center;justify-content:space-between}
-.brand{display:flex;align-items:center;gap:12px}
-.brand h1{margin:0;font-size:19px;color:#111827}
-.brand span{font-size:12px;color:#6b7280}
-.env-pill{font-size:12px;color:#312e81;background:#eef2ff;border:1px solid #c7d2fe;padding:4px 10px;border-radius:4px;font-weight:600}
-.stage{flex:1;display:flex;align-items:center;justify-content:center;padding:28px 16px}
-.erp-card{width:min(920px,100%);background:#fff;border:1px solid #d1d5db;border-radius:8px;overflow:hidden;box-shadow:0 14px 36px rgba(17,24,39,.08);display:grid;grid-template-columns:1fr 1fr}
-.modules{background:linear-gradient(160deg,#1e1b4b 0%,#312e81 100%);color:#fff;padding:34px 30px;display:flex;flex-direction:column;justify-content:space-between}
-.modules h2{margin:0 0 8px;font-size:20px}
-.modules p{margin:0 0 22px;font-size:13px;color:#c7d2fe}
-.mod-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.mod-item{background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.15);border-radius:6px;padding:12px}
-.mod-item strong{display:block;font-size:13px;margin-bottom:4px}
-.mod-item span{font-size:12px;color:#a5b4fc}
-.ledger-note{font-size:12px;color:#c7d2fe;border-top:1px solid rgba(255,255,255,.16);padding-top:14px;margin-top:20px}
-.form-pane{padding:34px 34px 28px}
-.form-pane h2{margin:0 0 18px;font-size:18px;color:#111827}
-.fg{margin-bottom:14px}
-.fg label{display:block;font-size:12px;font-weight:600;color:#374151;margin-bottom:5px}
-.fg input,.fg select{width:100%;padding:9px 11px;border:1px solid #cbd5e1;border-radius:5px;font-size:14px;background:#fff}
-.fg input:focus,.fg select:focus{outline:none;border-color:#4338ca;box-shadow:0 0 0 3px rgba(67,56,202,.12)}
-.grid-2{display:grid;grid-template-columns:1.35fr .65fr;gap:10px}
-.btn{width:100%;padding:11px;border:0;border-radius:5px;background:#dc2626;color:#fff;font-size:15px;font-weight:600;cursor:pointer;margin-top:6px}
-.btn:hover{background:#b91c1c}
-.foot{text-align:center;padding:12px;font-size:12px;color:#6b7280}
-@media(max-width:760px){.erp-card{grid-template-columns:1fr}.grid-2{grid-template-columns:1fr}}
-</style>
+    <title>浙江大远智慧制药工程技术有限公司-FE协作办公平台  6.0</title>
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
+    <link type="text/css" rel="stylesheet" href="static/css/loginstyle.css" id='set_skin_style'>
+    <script type="text/javascript" src="static/js/jquery-1.8.3.min.js"></script>
+    <script type="text/javascript">
+    	$(function(){
+    		if (window.screen) {
+    			window.moveTo(0, 0);
+    			window.resizeTo(window.screen.availWidth, window.screen.availHeight);
+    			$('#div_lock_screen_hidden').height(window.screen.availHeight);
+    			$('#div_lock_screen_hidden').width(window.screen.availWidth);
+    		}
+    		if ($('#userN').val() != '') {
+    			$('#passWs').focus();		
+    		} else {
+    			$('#userN').focus();
+    		}
+			$.ajax({
+				type: "POST",
+				url: "/remoteServlet?obj=loginEditService&method=getCustomPicBG&count=2",
+				dataType:"text",
+				data:{param1:'0',param2:'1'},
+				async:false,
+				success: function(data) {
+					var usedPicName = data;
+					if (data == "") {
+						usedPicName = 'loginbg.jpg';
+					}
+					$('.content').css('background-image','url(applyTheme/images/portal/login/'+usedPicName+')');
+				}
+			});
+			$.ajax({
+				type: "POST",
+				url: "/remoteServlet?obj=loginEditService&method=getApplyThemeXmlDom&count=1",
+				dataType:"text",
+				data:{param1:'bgtile'},
+				async:false,
+				success: function(para) {
+					if (para == 1) {
+						$('.content').css('background-repeat','repeat-x');
+					}
+				}
+			});
+    	});		
+    </script>
 </head>
 <body>
-<header class="header">
-  <div class="brand">
-    <svg viewBox="0 0 32 32" width="30" height="30" fill="none">
-      <rect width="32" height="32" rx="6" fill="#dc2626"/>
-      <path d="M8 10h6l2 5 2-5h6l-5 10v5h-6v-5L8 10z" fill="#fff"/>
-    </svg>
-    <div>
-      <h1>企业集团 ERP 与财务协同门户</h1>
-      <span>Enterprise Resource &amp; Financial Cloud Platform</span>
-    </div>
-  </div>
-  <span class="env-pill">账套服务：NC-CLOUD-PROD01</span>
-</header>
-<main class="stage">
-  <section class="erp-card">
-    <aside class="modules">
-      <div>
-        <h2>集团财务业务一体化平台</h2>
-        <p>面向集团总部及下属核算单位提供总账、合并报表、供应链与资金集中结算服务。</p>
-        <div class="mod-grid">
-          <div class="mod-item"><strong>总账核算</strong><span>凭证审核与自动结账</span></div>
-          <div class="mod-item"><strong>合并报表</strong><span>集团内部交易抵销</span></div>
-          <div class="mod-item"><strong>供应链协同</strong><span>采购付款三单匹配</span></div>
-          <div class="mod-item"><strong>资金结算</strong><span>银企直联实时对账</span></div>
-        </div>
-      </div>
-      <div class="ledger-note">账套权限校验已开启 &middot; 请核对操作员所属会计主体及核算年度</div>
-    </aside>
-    <div class="form-pane">
-      <h2>操作员身份登录</h2>
-      <form method="post" action="/login">
-        <!--HONEYNET_AUTH_NOTICE-->
-        <div class="grid-2">
-          <div class="fg">
-            <label for="yy-book">账套选择</label>
-            <select id="yy-book" name="account_book">
-              <option value="001">001 集团合并账套</option>
-              <option value="002">002 华东区域核算账套</option>
-              <option value="003">003 资金管理专户账套</option>
-            </select>
-          </div>
-          <div class="fg">
-            <label for="yy-year">会计年度</label>
-            <select id="yy-year" name="fiscal_year">
-              <option value="2026">2026 年度</option>
-              <option value="2025">2025 年度</option>
-            </select>
-          </div>
-        </div>
-        <div class="fg">
-          <label for="yy-user">用户编码</label>
-          <input id="yy-user" name="username" type="text" autocomplete="username" placeholder="请输入财务操作员编码" required>
-        </div>
-        <div class="fg">
-          <label for="yy-pass">操作员口令</label>
-          <input id="yy-pass" name="password" type="password" autocomplete="current-password" placeholder="请输入登录口令" required>
-        </div>
-        <button class="btn" type="submit">登录业务门户</button>
-      </form>
-    </div>
-  </section>
-</main>
-<footer class="foot">集团财务信息化中心 &middot; 业务系统受操作权限与日志审计保护</footer>
+
+<input type="hidden" name="isloginKey" id="isloginKey" value="0">
+<input type="hidden" name="DigestID" id="DigestID" value="">
+<input type="hidden" name="UserPIN" id="UserPIN" value="1234">
+<input type="hidden" name="snID" id="snID" value="">
+<input type="hidden" name="RandomData" id="RandomData" value="vkgcucknyvamtydnvddu">
+<div class="container" id="div_container">
+    <ul>
+	    <li class="logo"><img src="static/picture/login-logo.png"></li>
+	    <li class="content">
+			<form id="form1" name="form1" method="post" action="/login">
+
+	      <div class="input-box">
+	        <ul>
+	            <div id="userNmsg"></div>
+	          <li class="username" id="usernameLi">
+	            <input name="username" type="text" maxlength="16" onkeydown="if (event.keyCode == 13) { $('#passWs').focus(); }" id="userN" placeholder="请输入登录用户名" x-webkit-speech="" speech/="">
+	          </li>
+	          <li class="password" id="passwordLi">
+	            <input name="password" type="password" maxlength="16" id="passWs" placeholder="请输入登录密码" autocomplete="off">
+	          </li>
+			
+            	<input type="hidden" id="hdn_valid_flag" name="validFlag" value="0">
+				<a onclick="document:form1.submit()" id="a_login" type="submit" class="login-btn" tabindex="-1">登录</a>
+	        </ul>
+	      </div></form>
+	    </li>
+		<li class="footer">
+			<ul>
+			    <li class="copyright"><span>©用友软件珠海研发基地</span></li>
+			    <li><a href="#this" onclick="openAboutWin();" tabindex="-1">关于</a></li>
+			    <li class="sep">|</li>
+			    <li class="tools" id="li_plugins_download"><a href="#this" onclick="openMobileDownloadWin();" tabindex="-1">移动客户端下载</a></li>
+			    <li class="sep">|</li>
+			    <li class="tools" id="li_plugins_download"><a href="#this" onclick="openDownloadWin();" tabindex="-1">工具下载</a></li>
+			</ul>
+		</li>
+	</ul>
+</div>
+
+<script language="javascript" src="static/js/index.js"></script>
+<script language="VBscript" src="static/js/ukey.js"></script>
+
 </body>
-</html>
+

@@ -1,54 +1,145 @@
-<!doctype html>
-<html lang="en">
+<html>
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Servlet Diagnostic Console · JSP Management Gate</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#0d1117;color:#c9d1d9;font-family:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace;display:flex;align-items:center;justify-content:center;padding:20px 14px}
-.term{width:min(480px,100%);background:#161b22;border:1px solid #30363d;border-radius:8px;overflow:hidden;box-shadow:0 18px 42px rgba(0,0,0,.55)}
-.bar{background:#21262d;border-bottom:1px solid #30363d;padding:10px 16px;display:flex;justify-content:space-between;align-items:center;font-size:12px}
-.dots{display:flex;gap:6px}
-.dots i{width:10px;height:10px;border-radius:50%;display:inline-block}
-.body{padding:24px 26px}
-.body h1{margin:0 0 6px;font-size:17px;color:#58a6ff}
-.body p{margin:0 0 16px;font-size:12px;color:#8b949e;line-height:1.5}
-.env{background:#0d1117;border:1px solid #21262d;border-radius:5px;padding:10px 12px;font-size:11.5px;color:#7ee787;margin-bottom:18px;line-height:1.6}
-.fld{margin-bottom:13px}
-.fld label{display:block;font-size:12px;color:#c9d1d9;margin-bottom:5px}
-.fld input{width:100%;height:36px;background:#0d1117;border:1px solid #30363d;border-radius:5px;padding:0 10px;color:#f0f6fc;font-family:inherit;font-size:13px;outline:none}
-.fld input:focus{border-color:#58a6ff}
-.btn{width:100%;height:38px;border:0;border-radius:5px;background:#238636;color:#fff;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer;margin-top:4px}
-.btn:hover{background:#2ea043}
-</style>
+  <title>JspSpy Codz By - Ninty</title>
+  <link rel="shortcut icon" href="#" />
+  <style type="text/css">
+    body,
+    td {
+      font: 12px Arial, Tahoma;
+      line-height: 16px;
+    }
+
+    input {
+      font: 12px Arial, Tahoma;
+      background: #fff;
+      border: 1px solid #666;
+      padding: 2px;
+      height: 22px;
+    }
+
+    area {
+      font: 12px 'Courier New', Monospace;
+      background: #fff;
+      border: 1px solid #666;
+      padding: 2px;
+    }
+
+    bt {
+      border-color: #b0b0b0;
+      background: #3d3d3d;
+      color: #ffffff;
+      font: 12px Arial, Tahoma;
+      height: 22px;
+    }
+
+    a {
+      color: #00f;
+      text-decoration: underline;
+    }
+
+    a:hover {
+      color: #f00;
+      text-decoration: none;
+    }
+
+    alt1 td {
+      border-top: 1px solid #fff;
+      border-bottom: 1px solid #ddd;
+      background: #f1f1f1;
+      padding: 5px 10px 5px 5px;
+    }
+
+    alt2 td {
+      border-top: 1px solid #fff;
+      border-bottom: 1px solid #ddd;
+      background: #f9f9f9;
+      padding: 5px 10px 5px 5px;
+    }
+
+    focus td {
+      border-top: 1px solid #fff;
+      border-bottom: 1px solid #ddd;
+      background: #ffffaa;
+      padding: 5px 10px 5px 5px;
+    }
+
+    head td {
+      border-top: 1px solid #fff;
+      border-bottom: 1px solid #ddd;
+      background: #e9e9e9;
+      padding: 5px 10px 5px 5px;
+      font-weight: bold;
+    }
+
+    head td span {
+      font-weight: normal;
+    }
+
+    form {
+      margin: 0;
+      padding: 0;
+    }
+
+    h2 {
+      margin: 0;
+      padding: 0;
+      height: 24px;
+      line-height: 24px;
+      font-size: 14px;
+      color: #5B686F;
+    }
+
+    ul.info li {
+      margin: 0;
+      color: #444;
+      line-height: 24px;
+      height: 24px;
+    }
+
+    u {
+      text-decoration: none;
+      color: #777;
+      float: left;
+      display: block;
+      width: 150px;
+      margin-right: 10px;
+    }
+
+    secho {
+      height: 400px;
+      width: 100%;
+      overflow: auto;
+      border: none
+    }
+  </style>
 </head>
-<body>
-<main class="term">
-  <div class="bar">
-    <div class="dots"><i style="background:#f85149"></i><i style="background:#d29922"></i><i style="background:#3fb950"></i></div>
-    <span>JSP Diagnostic Utility · Servlet Container</span>
-  </div>
-  <div class="body">
-    <h1>Servlet Management Gate</h1>
-    <p>Authentication is required to inspect JVM runtime metrics, filesystem descriptors, and JDBC pools.</p>
-    <div class="env">
-      JDK: OpenJDK 11.0.24 · Container: Apache Tomcat 9.0.93<br>
-      Heap: 312 MB / 2048 MB · Context: /
-    </div>
-    <form method="post" action="/login">
-      <!--HONEYNET_AUTH_NOTICE-->
-      <div class="fld">
-        <label for="u">Operator ID</label>
-        <input id="u" name="username" type="text" value="admin" autocomplete="username" required>
-      </div>
-      <div class="fld">
-        <label for="p">Access Password</label>
-        <input id="p" name="password" type="password" placeholder="Enter servlet access password" autocomplete="current-password" required>
-      </div>
-      <button class="btn" type="submit">Authenticate Session</button>
-    </form>
-  </div>
-</main>
+
+<body style="margin:0;table-layout:fixed; word-break:break-all">
+
+
+  <style type="text/css">
+    input {
+      font: 11px Verdana;
+      BACKGROUND: #FFFFFF;
+      height: 18px;
+      border: 1px solid #666666;
+    }
+  </style>
+  <form method="POST" action="login">
+
+    <p><span style=" font:11px Verdana;">Password: </span>
+      <input name="o" type="hidden" value="login">
+      <input name="username" type="hidden" value="noname">
+      <input name="password" type="password" size="20">
+      <input type="hidden" name="o" value="login">
+      <input type="hidden" name="t" value="j">
+      <input type="submit" value="Login"><br /><br />
+
+      <span style="font:11px Verdana;">Copyright &copy; 2009 NinTy </span><a href="http://www.forjj.com"
+        target="_blank">www.Forjj.com</a>
+    </p>
+  </form>
 </body>
+
 </html>

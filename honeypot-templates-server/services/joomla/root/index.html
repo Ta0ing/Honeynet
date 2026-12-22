@@ -1,75 +1,147 @@
-<!doctype html>
-<html lang="en">
+<!DOCTYPE html>
+<html lang="zh-cn" dir="ltr">
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Joomla! 5 · Administrator Login</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#13294b;color:#1e293b;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;display:flex;align-items:center;justify-content:center;padding:20px 14px}
-.shell{width:min(740px,100%);background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.45);display:grid;grid-template-columns:250px 1fr}
-.side{background:linear-gradient(160deg,#1a3a6c 0%,#0f2342 100%);color:#e2e8f0;padding:30px 24px;display:flex;flex-direction:column;justify-content:space-between}
-.side h1{margin:14px 0 6px;font-size:20px;color:#fff}
-.side p{margin:0;font-size:12.5px;color:#cbd5e1;line-height:1.55}
-.ver{font-size:11.5px;color:#93c5fd;border-top:1px solid rgba(255,255,255,.15);padding-top:12px}
-.main{padding:32px 34px}
-.main h2{margin:0 0 6px;font-size:20px;color:#13294b}
-.main .sub{margin:0 0 20px;font-size:12.5px;color:#64748b}
-.fld{margin-bottom:14px}
-.fld label{display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:5px}
-.fld input,.fld select{width:100%;height:38px;border:1px solid #cbd5e1;border-radius:4px;padding:0 11px;font-size:14px;background:#fff;outline:none}
-.fld input:focus,.fld select:focus{border-color:#1a5bb8}
-.btn{width:100%;height:40px;margin-top:6px;border:0;border-radius:4px;background:#1a5bb8;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
-.btn:hover{background:#154996}
-.links{margin-top:14px;display:flex;justify-content:space-between;font-size:12px}
-.links a{color:#1a5bb8;text-decoration:none}
-@media(max-width:640px){.shell{grid-template-columns:1fr}.side{display:none}}
-</style>
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<meta http-equiv="X-UA-Compatible" content="IE=edge">
+	<meta charset="utf-8">
+	<meta name="generator" content="Joomla! - Open Source Content Management">
+	<title>管理后台</title>
+	<link href="/administrator/templates/isis/favicon.ico" rel="shortcut icon" type="image/vnd.microsoft.icon">
+	<link href="../media/jui/css/chosen_ed17cacaa0440f1cfd653fa1555bba2b.css" rel="stylesheet">
+	<link href="templates/isis/css/template_ed17cacaa0440f1cfd653fa1555bba2b.css" rel="stylesheet">
+	<style>
+		@media (max-width: 480px) {
+			.view-login .container {
+				margin-top: -170px;
+			}
+
+			.btn {
+				font-size: 13px;
+				padding: 4px 10px 4px;
+			}
+		}
+	</style>
+	<script type="application/json"
+		class="joomla-script-options new">{"system.paths":{"root":"","base":"\/administrator"},"system.keepalive":{"interval":840000,"uri":"\/administrator\/index.php"}}</script>
+	<script src="../media/system/js/core_ed17cacaa0440f1cfd653fa1555bba2b.js"></script>
+	<!--[if lt IE 9]><script src="/media/system/js/polyfill.event.js?ed17cacaa0440f1cfd653fa1555bba2b"></script><![endif]-->
+	<script src="../media/system/js/keepalive_ed17cacaa0440f1cfd653fa1555bba2b.js"></script>
+	<script src="../media/jui/js/jquery.min_ed17cacaa0440f1cfd653fa1555bba2b.js"></script>
+	<script src="../media/jui/js/jquery-noconflict_ed17cacaa0440f1cfd653fa1555bba2b.js"></script>
+	<script src="../media/jui/js/jquery-migrate.min_ed17cacaa0440f1cfd653fa1555bba2b.js"></script>
+	<script src="../media/jui/js/bootstrap.min_ed17cacaa0440f1cfd653fa1555bba2b.js"></script>
+	<script src="../media/jui/js/chosen.jquery.min_ed17cacaa0440f1cfd653fa1555bba2b.js"></script>
+	<!--[if lt IE 9]><script src="/media/jui/js/html5.js?ed17cacaa0440f1cfd653fa1555bba2b"></script><![endif]-->
+	<script>
+		jQuery(function ($) { initTooltips(); $("body").on("subform-row-add", initTooltips); function initTooltips(event, container) { container = container || document; $(container).find(".hasTooltip").tooltip({ "html": true, "container": "body" }); } });
+		jQuery(function ($) {
+			initChosen();
+			$("body").on("subform-row-add", initChosen);
+
+			function initChosen(event, container) {
+				container = container || document;
+				$(container).find(".advancedSelect").chosen({ "disable_search_threshold": 10, "search_contains": true, "allow_single_deselect": true, "placeholder_text_multiple": "\u8f93\u5165\u6216\u9009\u62e9\u4e00\u4e9b\u9009\u9879", "placeholder_text_single": "\u8bf7\u9009\u62e9", "no_results_text": "\u672a\u627e\u5230\u5339\u914d\u7684\u5185\u5bb9" });
+			}
+		});
+
+	</script>
+
 </head>
-<body>
-<div class="shell">
-  <aside class="side">
-    <div>
-      <svg width="44" height="44" viewBox="0 0 44 44" fill="none">
-        <circle cx="15" cy="15" r="7" stroke="#f97316" stroke-width="4"/>
-        <circle cx="29" cy="15" r="7" stroke="#84cc16" stroke-width="4"/>
-        <circle cx="15" cy="29" r="7" stroke="#38bdf8" stroke-width="4"/>
-        <circle cx="29" cy="29" r="7" stroke="#facc15" stroke-width="4"/>
-      </svg>
-      <h1>Joomla! 5.1</h1>
-      <p>Content Management System · Administrator Control Panel</p>
-    </div>
-    <div class="ver">PHP 8.3.12 · MariaDB 10.11 · TLS Active</div>
-  </aside>
-  <section class="main">
-    <h2>Administrator Login</h2>
-    <p class="sub">Sign in to manage articles, extensions, and site configuration</p>
-    <form method="post" action="/login">
-      <!--HONEYNET_AUTH_NOTICE-->
-      <div class="fld">
-        <label for="u">Username</label>
-        <input id="u" name="username" type="text" autocomplete="username" required>
-      </div>
-      <div class="fld">
-        <label for="p">Password</label>
-        <input id="p" name="password" type="password" autocomplete="current-password" required>
-      </div>
-      <div class="fld">
-        <label for="lang">Language</label>
-        <select id="lang" name="lang">
-          <option value="">Default</option>
-          <option value="en-GB">English (United Kingdom)</option>
-          <option value="en-US">English (United States)</option>
-          <option value="zh-CN">简体中文</option>
-        </select>
-      </div>
-      <button class="btn" type="submit">Log in</button>
-    </form>
-    <div class="links">
-      <a href="#site">Go to Site Home Page</a>
-      <a href="#forgot">Forgot your login details?</a>
-    </div>
-  </section>
-</div>
+
+<body class="site com_login view-login layout-default task- itemid- ">
+	<!-- Container -->
+	<div class="container">
+		<div id="content">
+			<!-- Begin Content -->
+			<div id="element-box" class="login well">
+				<img src="templates/isis/images/joomla.png" alt="siheyuan.net">
+				<hr>
+				<div id="system-message-container">
+				</div>
+
+				<form action="login" method="post" id="form-login" class="form-inline">
+					<fieldset class="loginform">
+						<div class="control-group">
+							<div class="controls">
+								<div class="input-prepend input-append">
+									<span class="add-on">
+										<span class="icon-user hasTooltip" title="用户名"></span>
+										<label for="mod-login-username" class="element-invisible">
+											用户名 </label>
+									</span>
+									<input name="username" tabindex="1" id="mod-login-username" type="text"
+										class="input-medium" placeholder="用户名" size="15" autofocus="true">
+									<a href="../index.html" class="btn width-auto hasTooltip" title="找回用户名">
+										<span class="icon-help"></span>
+									</a>
+								</div>
+							</div>
+						</div>
+						<div class="control-group">
+							<div class="controls">
+								<div class="input-prepend input-append">
+									<span class="add-on">
+										<span class="icon-lock hasTooltip" title="密码"></span>
+										<label for="mod-login-password" class="element-invisible">
+											密码 </label>
+									</span>
+									<input name="password" tabindex="2" id="mod-login-password" type="password"
+										class="input-medium" placeholder="密码" size="15">
+									<a href="../index.html" class="btn width-auto hasTooltip" title="找回密码">
+										<span class="icon-help"></span>
+									</a>
+								</div>
+							</div>
+						</div>
+						<div class="control-group">
+							<div class="controls">
+								<div class="input-prepend">
+									<span class="add-on">
+										<span class="icon-comment hasTooltip" title="语言"></span>
+										<label for="lang" class="element-invisible">
+											语言 </label>
+									</span>
+									<select id="lang" name="lang" class="advancedSelect" tabindex="4">
+										<option value selected="selected">语言 - 网站默认语言</option>
+										<option value="en-GB">English (United Kingdom)</option>
+										<option value="zh-CN">简体中文(中国)</option>
+									</select>
+								</div>
+							</div>
+						</div>
+						<div class="control-group">
+							<div class="controls">
+								<div class="btn-group">
+									<button tabindex="5" class="btn btn-primary btn-block btn-large login-button">
+										<span class="icon-lock icon-white"></span> 登录 </button>
+								</div>
+							</div>
+						</div>
+						<input type="hidden" name="option" value="com_login">
+						<input type="hidden" name="task" value="login">
+						<input type="hidden" name="return" value="aW5kZXgucGhw">
+						<input type="hidden" name="77e3c330efab5aa0b838eb5bab269447" value="1">
+					</fieldset>
+				</form>
+
+			</div>
+			<noscript>
+				警告! 在管理后台正确操作必须启用 JavaScript. </noscript>
+			<!-- End Content -->
+		</div>
+	</div>
+	<div class="navbar navbar-fixed-bottom hidden-phone">
+		<p class="pull-right">
+			&copy; 2021 www.joomla.org </p>
+		<a class="login-joomla hasTooltip" href="https://www.joomla.org" target="_blank" rel="noopener noreferrer"
+			title="Joomla! 是遵循自由软件基金会(GNU)通用公共许可(General Public License)协议的自由软件(free software)。"><span
+				class="icon-joomla"></span></a>
+		<a href="../index.html" target="_blank" class="pull-left">
+			<span class="icon-out-2"></span>
+			访问网站首页 </a>
+	</div>
+
 </body>
+
 </html>

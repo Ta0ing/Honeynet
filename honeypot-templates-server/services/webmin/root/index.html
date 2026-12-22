@@ -1,55 +1,108 @@
-<!doctype html>
-<html lang="en">
+<!DOCTYPE HTML>
+<html data-bgs="gainsboro" class="session_login">
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Login to Webmin</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#1f2937;color:#f9fafb;font:14px/1.5 system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;padding:24px 16px}
-.card{width:min(390px,100%);background:#fff;color:#111827;border-radius:8px;overflow:hidden;box-shadow:0 22px 48px rgba(0,0,0,.45)}
-.hdr{background:#0f172a;color:#fff;padding:18px 22px;border-bottom:3px solid #10b981;display:flex;align-items:center;gap:12px}
-.hdr h1{margin:0;font-size:18px}
-.hdr small{display:block;font-size:11px;color:#94a3b8;font-family:ui-monospace,monospace}
-.body{padding:24px 24px 22px}
-.note{margin:0 0 16px;font-size:12px;color:#475569;background:#f8fafc;border:1px solid #e2e8f0;padding:8px 10px;border-radius:4px}
-.fg{margin-bottom:14px}
-.fg label{display:block;font-size:12px;font-weight:600;color:#374151;margin-bottom:5px}
-.fg input{width:100%;padding:9px 11px;border:1px solid #cbd5e1;border-radius:5px;font-size:14px}
-.fg input:focus{outline:none;border-color:#10b981}
-.rem{display:flex;align-items:center;gap:7px;font-size:12px;color:#4b5563;margin:2px 0 16px}
-.btn{width:100%;padding:10px;border:0;border-radius:5px;background:#059669;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
-.btn:hover{background:#047857}
-</style>
+   <noscript>
+      <style>
+         html[data-bgs="gainsboro"] {
+            background-color: #d6d6d6;
+         }
+
+         html[data-bgs="nightRider"] {
+            background-color: #1a1c20;
+         }
+
+         html[data-bgs="nightRider"] div[data-noscript] {
+            color: #979ba080;
+         }
+
+         html[data-slider-fixed='1'] {
+            margin-right: 0 !important;
+         }
+
+         body>div[data-noscript]~* {
+            display: none !important;
+         }
+
+         div[data-noscript] {
+            visibility: hidden;
+            animation: 2s noscript-fadein;
+            animation-delay: 1s;
+            text-align: center;
+            animation-fill-mode: forwards;
+         }
+
+         @keyframes noscript-fadein {
+            0% {
+               opacity: 0;
+            }
+
+            100% {
+               visibility: visible;
+               opacity: 1;
+            }
+         }
+      </style>
+      <div data-noscript>
+         <div class="fa fa-3x fa-exclamation-triangle margined-top-20 text-danger"></div>
+         <h2>JavaScript is disabled</h2>
+         <p>Please enable javascript and refresh the page</p>
+      </div>
+   </noscript>
+   <meta charset="utf-8">
+   <link data-link-ref rel="apple-touch-icon" sizes="180x180" href="/images/favicons/webmin/apple-touch-icon.png">
+   <link data-link-ref rel="icon" type="image/png" sizes="32x32" href="/images/favicons/webmin/favicon-32x32.png">
+   <link data-link-ref rel="icon" type="image/png" sizes="192x192"
+      href="/images/favicons/webmin/android-chrome-192x192.png">
+   <link data-link-ref rel="icon" type="image/png" sizes="16x16" href="/images/favicons/webmin/favicon-16x16.png">
+   <link data-link-ref crossorigin="use-credentials" rel="manifest" href="/images/favicons/webmin/manifest.json">
+   <link data-link-ref rel="mask-icon" href="/images/favicons/webmin/safari-pinned-tab.svg" color="#2d5d9d">
+   <meta name="msapplication-TileColor" content="#2d5d9d">
+   <meta data-link-ref name="msapplication-TileImage" content="/images/favicons/webmin/mstile-144x144.png">
+   <meta name="theme-color" content="#2d5d9d">
+   <title>Login to Webmin</title>
+   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+   <link href="unauthenticated/css/bundle.min_19739999999999901.css" rel="stylesheet">
+   <script>document.addEventListener("DOMContentLoaded", function (event) {
+         var a = document.querySelectorAll('input[type="password"]'); i = 0;
+         for (length = a.length; i < length; i++) {
+            var b = document.createElement("span"), d = 30 < a[i].offsetHeight ? 1 : 0; b.classList.add("input_warning_caps"); b.setAttribute("title", "Caps Lock"); d && b.classList.add("large"); a[i].classList.add("use_input_warning_caps"); a[i].parentNode.insertBefore(b, a[i].nextSibling); a[i].addEventListener("blur", function () { this.nextSibling.classList.remove("visible") }); a[i].addEventListener("keydown", function (c) {
+               "function" === typeof c.getModifierState && ((state = 20 === c.keyCode ? !c.getModifierState("CapsLock") :
+                  c.getModifierState("CapsLock")) ? this.nextSibling.classList.add("visible") : this.nextSibling.classList.remove("visible"))
+            })
+         };
+      }); function spinner() { var x = document.querySelector('button i.fa-sign-in:not(.invisible)') || document.querySelector('button i.fa-qrcode:not(.invisible)'), s = '<span class="cspinner_container"><span class="cspinner"><span class="cspinner-icon white small"></span></span></span>'; if (x) { x.classList.add("invisible"); x.insertAdjacentHTML('afterend', s); x.parentNode.classList.add("disabled"); x.parentNode.disabled = true } } setTimeout(function () { if (navigator && navigator.oscpu) { var t = navigator.oscpu, i = document.querySelector("html"), e = "data-platform"; t.indexOf("Linux") > -1 ? i.setAttribute(e, "linux") : t.indexOf("Windows") > -1 && i.setAttribute(e, "windows") } });</script>
+   <link href="unauthenticated/css/fonts-roboto.min_19739999999999901.css" rel="stylesheet">
 </head>
-<body>
-<section class="card">
-  <div class="hdr">
-    <svg viewBox="0 0 32 32" width="28" height="28" fill="none">
-      <circle cx="16" cy="16" r="13" stroke="#10b981" stroke-width="2.2"/>
-      <path d="M9 12l3.5 9L16 14l3.5 7L23 12" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    </svg>
-    <div>
-      <h1>Webmin 2.111</h1>
-      <small>srv-prod-app02 (:10000) &middot; Ubuntu 24.04</small>
-    </div>
-  </div>
-  <div class="body">
-    <p class="note">You must enter a username and password to login to the server on <strong>srv-prod-app02</strong>.</p>
-    <form method="post" action="/login">
-      <!--HONEYNET_AUTH_NOTICE-->
-      <div class="fg">
-        <label for="wm-u">Username</label>
-        <input id="wm-u" name="user" type="text" autocomplete="username" placeholder="root" required>
-      </div>
-      <div class="fg">
-        <label for="wm-p">Password</label>
-        <input id="wm-p" name="pass" type="password" autocomplete="current-password" required>
-      </div>
-      <label class="rem"><input type="checkbox" name="save" value="1"> Remember login permanently?</label>
-      <button class="btn" type="submit">Sign in</button>
-    </form>
-  </div>
-</section>
+
+<body class="session_login">
+   <div class="container session_login" data-dcontainer="1">
+
+      <form class="form-signin session_login clearfix" action="login" method="post" role="form"
+         onsubmit="spinner()">
+         <i class="wbm-webmin"></i>
+         <h2 class="form-signin-heading"><span> Webmin</span></h2>
+         <p class="form-signin-paragraph">You must enter a username and password to login to the server on<strong>
+               localhost.cloud </strong></p>
+         <div class="input-group form-group">
+            <span class="input-group-addon"><i class="fa fa-fw fa-user"></i></span>
+            <input type="text" name="username" class="form-control session_login" autocomplete="off" autocorrect="off"
+               autofocus=" autofocus" placeholder="Username" autocapitalize="none">
+         </div>
+         <div class="input-group form-group">
+            <span class="input-group-addon"><i class="fa fa-fw fa-lock"></i></span>
+            <input type="password" class="form-control session_login" name="password" autocomplete="off"
+               autocorrect="off" placeholder="Password">
+         </div>
+         <div class="input-group form-group">
+            <span class="awcheckbox awobject"><input class="iawobject" name="save" value="1" id="save" type="checkbox">
+               <label class="lawobject" for="save">Remember me</label></span>
+         </div>
+         <div class="form-group form-signin-group"><button class="btn btn-primary" type="submit"><i
+                  class="fa fa-sign-in"></i>&nbsp;&nbsp;Sign in</button>
+         </div>
+      </form>
+   </div>
 </body>
+
 </html>

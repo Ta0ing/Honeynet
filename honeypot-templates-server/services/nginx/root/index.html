@@ -1,78 +1,30 @@
-<!doctype html>
-<html lang="en">
+<!DOCTYPE html>
+<html>
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Welcome to nginx! · Ingress Gateway</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#f8fafc;color:#1f2937;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column}
-.stripe{height:4px;background:#009639}
-.wrap{width:min(760px,94%);margin:28px auto;flex:1}
-.hero{background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:22px 26px;margin-bottom:18px;display:flex;align-items:center;justify-content:space-between;gap:16px}
-.hero-l{display:flex;align-items:center;gap:14px}
-.hero h1{margin:0 0 4px;font-size:22px;color:#0f172a}
-.hero p{margin:0;font-size:13px;color:#475569}
-.badge{background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;padding:4px 10px;border-radius:99px;font-size:12px;font-weight:600;white-space:nowrap}
-.cols{display:grid;grid-template-columns:1fr 1fr;gap:18px}
-.box{background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:20px 22px}
-.box h2{margin:0 0 10px;font-size:15px;color:#0f172a;border-bottom:1px solid #f1f5f9;padding-bottom:8px}
-.kv{margin:0;padding:0;list-style:none;font-size:12.5px;line-height:2}
-.kv li{display:flex;justify-content:space-between;border-bottom:1px dashed #f1f5f9}
-.kv code{font-family:ui-monospace,monospace;color:#047857}
-.fld{margin-bottom:11px}
-.fld label{display:block;font-size:12px;font-weight:600;color:#334155;margin-bottom:4px}
-.fld input{width:100%;height:35px;border:1px solid #cbd5e1;border-radius:5px;padding:0 10px;font-size:13.5px}
-.fld input:focus{outline:none;border-color:#009639}
-.btn{width:100%;height:36px;border:0;border-radius:5px;background:#009639;color:#fff;font-size:13.5px;font-weight:600;cursor:pointer}
-.btn:hover{background:#007a2e}
-.foot{text-align:center;padding:12px;font-size:11.5px;color:#64748b}
-@media(max-width:650px){.cols{grid-template-columns:1fr}.hero{flex-direction:column;align-items:flex-start}}
-</style>
+    <title>Welcome to nginx!</title>
+    <style>
+        body {
+            width: 35em;
+            margin: 0 auto;
+            font-family: Tahoma, Verdana, Arial, sans-serif;
+        }
+    </style>
+    <link rel="icon" href="data:;base64,=">
 </head>
+
 <body>
-<div class="stripe"></div>
-<main class="wrap">
-  <section class="hero">
-    <div class="hero-l">
-      <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
-        <polygon points="18,2 32,10 32,26 18,34 4,26 4,10" fill="#009639"/>
-        <path d="M12 24V12L24 24V12" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-      <div>
-        <h1>Welcome to nginx!</h1>
-        <p>Reverse Proxy &amp; TLS Termination Edge Node · nginx/1.26.2</p>
-      </div>
-    </div>
-    <span class="badge">Upstream Pool Healthy</span>
-  </section>
-  <div class="cols">
-    <section class="box">
-      <h2>Gateway Status</h2>
-      <ul class="kv">
-        <li><span>Worker Processes</span><code>4 active</code></li>
-        <li><span>Upstream Pool</span><code>backend_pool (4/4 up)</code></li>
-        <li><span>TLS Termination</span><code>TLSv1.3 / HTTP2</code></li>
-        <li><span>Stub Status</span><code>/nginx_status (protected)</code></li>
-      </ul>
-    </section>
-    <section class="box">
-      <h2>Gateway Control Sign-In</h2>
-      <form method="post" action="/login">
-        <!--HONEYNET_AUTH_NOTICE-->
-        <div class="fld">
-          <label for="u">Operator Username</label>
-          <input id="u" name="username" type="text" placeholder="ops-admin" autocomplete="username" required>
-        </div>
-        <div class="fld">
-          <label for="p">Password</label>
-          <input id="p" name="password" type="password" placeholder="Enter gateway password" autocomplete="current-password" required>
-        </div>
-        <button class="btn" type="submit">Sign in to Control Plane</button>
-      </form>
-    </section>
-  </div>
-</main>
-<footer class="foot">Thank you for using nginx. · Edge Ingress Controller</footer>
+    <h1>Welcome to nginx!</h1>
+    <p>If you see this page, the nginx web server is successfully installed and
+        working. Further configuration is required.</p>
+
+    <p>For online documentation and support please refer to
+        <a href="http://nginx.org/">nginx.org</a>.<br />
+        Commercial support is available at
+        <a href="http://nginx.com/">nginx.com</a>.
+    </p>
+
+    <p><em>Thank you for using nginx.</em></p>
 </body>
+
 </html>

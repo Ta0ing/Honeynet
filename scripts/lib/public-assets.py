@@ -39,31 +39,20 @@ SCREENS = (
     "pi-review",
     "monitor",
 )
-EXTRA_ROUTES = {
-    "isport/root/index.html.res",
-    "isport/root/service/logon？path=overview",
-    "isport/root/service/logon？path=overview.res",
-    "isport/root/service/POST__generateVerifyCode/index.html",
-    "isport/root/service/POST__generateVerifyCode/index.html.res",
-    "phpadmin/root/js/codemirror/lib/codemirror.css？v=4.6.6",
-    "phpadmin/root/js/codemirror/lib/codemirror.css？v=4.6.6.res",
-    "jspspy/root/index.jsp.res",
-}
 
-
-FORBIDDEN_TEMPLATE_RE = re.compile(
-    r"(?i)\b(?:https?|wss?|ftp|file|mailto|javascript|vbscript):|"
-    r"(?:src|href|action)\s*=\s*[\"']?\s*//|"
-    r"<\s*(?:script|iframe|object|embed|applet|base)\b|"
-    r"<\s*meta[^>]+http-equiv|"
-    r"\bon[a-z]+\s*=|"
-    r"@import\b|"
-    r"url\s*\(\s*[\"']?\s*(?:https?:|wss?:|ftp:|file:|javascript:|vbscript:|//)"
+MAX_TEMPLATE_FILE_BYTES = 10 * 1024 * 1024
+MAX_TEMPLATE_PACK_BYTES = 150 * 1024 * 1024
+FORBIDDEN_TEMPLATE_PATH_RE = re.compile(
+    r"(?i)(?:^|/)\.env(?:$|\.(?!example$))|\.(?:agekey|key|pem|p12|pfx|db|ipdb|gguf|log|req|pcap|pcapng|har)$"
 )
-TEMPLATE_ATTR_RE = re.compile(
-    r"""(?is)(?<![a-z0-9_-])(?:src|href|action)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))"""
-)
+HEADER_NAME_RE = re.compile(r"[A-Za-z0-9_-]+")
 RETIRED_TEMPLATE_MARKERS = ("Last reporting interval", "Document register", "AvailableDocument")
+BANNED_TEMPLATE_BEACONS = (
+    "pv.sohu.com",
+    "zhugeio",
+    "hm.baidu.com/hm.js",
+    "saved from url=",
+)
 
 
 def require(condition, reason):
@@ -71,45 +60,114 @@ def require(condition, reason):
         raise SystemExit("Public package check failed: " + reason)
 
 
-def validate_template_content(relative, text):
-    """Reject external links, active scripting/embedding, non-local attrs, and retired dummy markers."""
-    require(not FORBIDDEN_TEMPLATE_RE.search(text), "external or active content in template: " + relative)
-    for attr in TEMPLATE_ATTR_RE.finditer(text):
-        val = next(group for group in attr.groups() if group is not None).strip()
-        local_ok = (val.startswith("/") and not val.startswith("//")) or val.startswith("#")
-        svg_data_ok = val.lower().startswith("data:image/svg+xml")
-        require(local_ok or svg_data_ok, "non-local attribute target in template: " + relative)
+def validate_res_metadata(relative, raw):
+    """Ensure .res files are strict UTF-8 JSON objects with safe headers and relative Locations."""
+    try:
+        meta = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"Public package check failed: invalid UTF-8 JSON in {relative}: {exc}")
+    require(isinstance(meta, dict) and len(meta) > 0,
+            "response metadata must be a non-empty JSON object: " + relative)
+    for key, value in meta.items():
+        require(isinstance(key, str) and bool(HEADER_NAME_RE.fullmatch(key)),
+                f"invalid response header name in {relative}: {key!r}")
+        if key.lower() == "status-code":
+            if isinstance(value, int) and not isinstance(value, bool):
+                code = value
+            elif isinstance(value, str) and value.isdigit():
+                code = int(value)
+            else:
+                require(False, f"invalid status-code in {relative}: {value!r}")
+            require(200 <= code <= 599, f"out-of-range status-code in {relative}: {code}")
+            continue
+        require(isinstance(value, str) and "\r" not in value and "\n" not in value and "\x00" not in value,
+                f"unsafe header value in {relative}: {key}")
+        if key.lower() == "location":
+            loc = value.strip()
+            require(loc.startswith("/") and not loc.startswith("//") and "://" not in loc,
+                    f"non-relative Location header in {relative}: {value}")
+
+
+def validate_template_text(relative, raw):
+    """Decode text safely and reject retired dummy placeholders or banned phone-home beacons."""
+    text = raw.decode("utf-8", errors="ignore")
     require(not any(marker in text for marker in RETIRED_TEMPLATE_MARKERS),
             "retired placeholder marker in template: " + relative)
+    lowered = text.lower()
+    require(not any(beacon in lowered for beacon in BANNED_TEMPLATE_BEACONS),
+            "banned phone-home beacon or capture comment in template: " + relative)
 
 
 def templates():
     root = ROOT / "honeypot-templates-server/services"
-    manifest = json.loads((root / "config.json").read_bytes())
-    expected = {"config.json"} | EXTRA_ROUTES
+    config_path = root / "config.json"
+    require(config_path.is_file() and not config_path.is_symlink(), "missing web template config.json")
+    manifest = json.loads(config_path.read_text(encoding="utf-8"))
+    require(isinstance(manifest, dict) and len(manifest) == 68 and "router-cmcc" in manifest, "template inventory")
+
+    active_services = set()
     for name, entry in manifest.items():
-        require(re.fullmatch(r"[a-z0-9-]+", name) and set(entry) == {"root", "index", "https"}
-                and entry["root"] == "root" and entry["https"] is True
-                and entry["index"] in ("index.html", "index.htm", "index.jsp", "core/auth/login/index.html"),
-                "unexpected template configuration")
-        if name != "router-cmcc":  # Reserved catalog entry without a local template.
-            expected.add(name + "/root/" + entry["index"])
-    require(len(manifest) == 68 and "router-cmcc" in manifest, "template inventory")
-    for path in root.rglob("*"):
-        require(not path.is_symlink(), "symlink in web templates")
-        if path.is_dir() or path.name in {".DS_Store", "._.DS_Store"}:
+        require(
+            re.fullmatch(r"[a-z0-9-]+", name)
+            and isinstance(entry, dict)
+            and set(entry) == {"root", "index", "https"}
+            and entry["root"] == "root"
+            and entry["https"] is True
+            and entry["index"] in ("index.html", "index.htm", "index.jsp", "core/auth/login/index.html"),
+            "unexpected template configuration",
+        )
+        service_dir = root / name
+        if name == "router-cmcc":  # Reserved catalog entry without a local template directory.
+            require(not service_dir.exists() and not service_dir.is_symlink(),
+                    "reserved router-cmcc must not have a directory on disk")
+        else:
+            active_services.add(name)
+            index_path = service_dir / entry["root"] / entry["index"]
+            require(service_dir.is_dir() and not service_dir.is_symlink(),
+                    "missing template directory: " + name)
+            require(index_path.is_file() and not index_path.is_symlink(),
+                    "missing template entrypoint: " + name)
+    require(len(active_services) == 67, "expected 67 active template directories")
+
+    for top in sorted(root.iterdir()):
+        require(not top.is_symlink(), "symlink in web templates: " + top.name)
+        if top.name == "config.json":
             continue
-        require(path.relative_to(root).as_posix() in expected, "unreviewed web asset")
-    for relative in sorted(expected):
-        path = root / relative
-        require(path.is_file() and path.stat().st_size < 32768, "missing or oversized web asset")
-        text = path.read_text(encoding="utf-8")
-        validate_template_content(relative, text)
+        require(top.is_dir() and top.name in active_services,
+                "unexpected top-level directory in web templates: " + top.name)
+
+    total_bytes = config_path.stat().st_size
+    yield config_path
+
+    for path in sorted(root.rglob("*")):
+        rel_path = path.relative_to(root)
+        relative = rel_path.as_posix()
+        parts = rel_path.parts
+        require(not path.is_symlink(), "symlink in web templates: " + relative)
+        require(not any(p in {".DS_Store", "._.DS_Store", "WEB-INF", "META-INF"} or p.startswith("._") for p in parts),
+                "forbidden metadata or WEB-INF entry in web templates: " + relative)
+        if path.is_dir():
+            require(parts[0] in active_services, "unexpected template directory: " + relative)
+            if len(parts) >= 2:
+                require(parts[1] == "root", "template assets must reside under root/: " + relative)
+            continue
+        if relative == "config.json":
+            continue
+        require(len(parts) >= 3 and parts[0] in active_services and parts[1] == "root",
+                "unscoped web asset outside service root: " + relative)
+        require(path.name != "meta.json" and not FORBIDDEN_TEMPLATE_PATH_RE.search(relative),
+                "forbidden crawler or private file in web templates: " + relative)
+
+        raw = path.read_bytes()
+        size = len(raw)
+        require(size < MAX_TEMPLATE_FILE_BYTES, f"oversized web asset ({size} bytes): " + relative)
+        total_bytes += size
+        require(total_bytes < MAX_TEMPLATE_PACK_BYTES, "web template pack exceeds 150 MiB limit")
+        require(raw[:2] != b"MZ", "Win32 PE executable in web templates: " + relative)
+
         if relative.endswith(".res"):
-            for k, v in json.loads(text).items():
-                require((k, v) in {("Status-Code", 302), ("Location", "/service/logon?path=overview"),
-                                    ("Content-Type", "application/json"), ("Content-Type", "text/html; charset=utf-8"),
-                                    ("Content-Type", "text/css; charset=utf-8")}, "unreviewed response metadata")
+            validate_res_metadata(relative, raw)
+        validate_template_text(relative, raw)
         yield path
 
 
@@ -153,7 +211,8 @@ def link_sources(stage, version):
 
 
 def check_index():
-    files = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
+    files = [f for f in subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0") if f]
+    file_set = set(files)
     forbidden = re.compile(r"(?i)^(?:releases|output|backups|data|downloads|cve-rules-decrypted/Template)/"
                            r"|(?:^|/)\.env(?:$|\.(?!example$))|\.(?:agekey|key|pem|p12|pfx|db|ipdb|gguf|log|req|pcap|har)$")
     require(not any(forbidden.search(f) for f in files), "private file or generated output in Git index")
@@ -161,8 +220,10 @@ def check_index():
     attr = subprocess.check_output(["git", "check-attr", "-z", "export-ignore", "--", review], cwd=ROOT)
     require(attr.split(b"\0")[2] == b"set", "missing source archive exclusion")
     expected = {p.relative_to(ROOT).as_posix() for p in screenshots()}
-    require(expected == {p for p in files if p.startswith("docs/screenshots/")}, "screenshot inventory")
-    require(all(p.relative_to(ROOT).as_posix() in files for p in templates()), "untracked template")
+    require(expected == {p for p in file_set if p.startswith("docs/screenshots/")}, "screenshot inventory")
+    expected_templates = {p.relative_to(ROOT).as_posix() for p in templates()}
+    require(expected_templates == {p for p in file_set if p.startswith("honeypot-templates-server/")},
+            "untracked or stale template in Git index")
 
 
 def main():

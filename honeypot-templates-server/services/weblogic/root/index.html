@@ -1,69 +1,96 @@
-<!doctype html>
-<html lang="en">
+<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01//EN" "http://www.w3.org/TR/html4/strict.dtd">
+<html>
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WebLogic Server 12c Administration Console</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#e5e7eb;color:#1f2937;font:13px/1.5 "Segoe UI",Arial,sans-serif;display:flex;flex-direction:column}
-.hdr{background:#1e3a5f;color:#fff;padding:12px 26px;border-bottom:4px solid #b91c1c;display:flex;justify-content:space-between;align-items:center}
-.hdr h1{margin:0;font-size:17px;font-weight:600}
-.hdr span{font-size:12px;color:#cbd5e1;font-family:ui-monospace,monospace}
-.wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:24px 16px}
-.box{width:min(740px,100%);background:#fff;border:1px solid #9ca3af;box-shadow:0 8px 22px rgba(0,0,0,.1);display:grid;grid-template-columns:.85fr 1.15fr}
-.domain{background:#f8fafc;border-right:1px solid #cbd5e1;padding:24px}
-.domain h2{margin:0 0 10px;font-size:15px;color:#1e3a5f}
-.domain ul{margin:0;padding:0;list-style:none;font-size:12px;color:#475569}
-.domain li{padding:7px 0;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between}
-.domain b{color:#15803d}
-.login{padding:26px 30px}
-.login h2{margin:0 0 6px;font-size:18px;color:#1e3a5f}
-.login p{margin:0 0 18px;font-size:12px;color:#64748b}
-.fg{margin-bottom:13px}
-.fg label{display:block;font-size:12px;font-weight:700;color:#374151;margin-bottom:4px}
-.fg input{width:100%;padding:8px 10px;border:1px solid #9ca3af;font-size:13px}
-.fg input:focus{outline:none;border-color:#1e3a5f}
-.btn{padding:8px 20px;border:1px solid #1e3a5f;background:#1e3a5f;color:#fff;font-size:13px;font-weight:600;cursor:pointer;margin-top:4px}
-.btn:hover{background:#162d4b}
-.foot{text-align:center;padding:12px;font-size:11px;color:#4b5563}
-@media(max-width:660px){.box{grid-template-columns:1fr}.domain{border-right:0;border-bottom:1px solid #cbd5e1}}
-</style>
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+
+  <title>Oracle WebLogic Server 管理控制台</title>
+  <link rel="stylesheet" type="text/css" href="./general.css">
+  <link rel="stylesheet" type="text/css" href="./window.css">
+  <link rel="stylesheet" type="text/css" href="./login.css">
+
+  <script type="text/javascript">
+    // Disable frame hijacking  
+    if (top != self) top.location.href = location.href;
+  </script>
+
+  <style type="text/css">
+    html {
+      background-color: #185E87;
+    }
+  </style>
 </head>
-<body>
-<header class="hdr">
-  <h1>Application Server Administration Console 12c</h1>
-  <span>Domain: base_domain &middot; Production Mode</span>
-</header>
-<main class="wrap">
-  <section class="box">
-    <aside class="domain">
-      <h2>Domain Health</h2>
-      <ul>
-        <li><span>AdminServer (:7001)</span><b>RUNNING</b></li>
-        <li><span>ManagedServer_1</span><b>RUNNING</b></li>
-        <li><span>JMS &amp; JDBC Pool</span><b>ACTIVE</b></li>
-        <li><span>Console Version</span><b>12.2.1.4.0</b></li>
-      </ul>
-    </aside>
-    <div class="login">
-      <h2>Welcome</h2>
-      <p>Enter your username and password to access the Administration Console.</p>
-      <form method="post" action="/login">
-        <!--HONEYNET_AUTH_NOTICE-->
-        <div class="fg">
-          <label for="wl-u">Username:</label>
-          <input id="wl-u" name="j_username" type="text" autocomplete="username" required>
-        </div>
-        <div class="fg">
-          <label for="wl-p">Password:</label>
-          <input id="wl-p" name="j_password" type="password" autocomplete="current-password" required>
-        </div>
-        <button class="btn" type="submit">Log In</button>
-      </form>
+
+<body onload="document.loginData.j_username.focus();">
+  <div id="top">
+    <div id="login-header">
+      <div id="logo">
+
+        <img src="./Branding_Login_WeblogicConsole.gif" alt="Oracle WebLogic Server 管理控制台 ">
+      </div>
     </div>
-  </section>
-</main>
-<footer class="foot">Enterprise Java EE Application Server Console &middot; Restricted Administrative Access</footer>
+    <div id="content">
+      <div id="sidebar">
+        <img src="./Login_11gLogo1.gif" alt="">
+      </div>
+      <div id="login">
+        <div id="title">
+          欢迎使用
+        </div>
+        <div id="login-form">
+
+          <form id="loginData" name="loginData" method="post" action="login">
+            <div class="message-row">
+              <noscript>
+                <p class="loginFailed">需要 JavaScript。启用 JavaScript 以便使用 WebLogic 管理控制台。</p>
+              </noscript>
+
+
+
+              <p>登录以使用 WebLogic Server 域</p>
+
+
+            </div>
+            <div class="input-row">
+              <label for="j_username">
+                用户名:</label>
+              <span class="ctrl">
+                <input class="textinput" type="text" autocomplete="on" name="username" id="j_username">
+              </span>
+            </div>
+            <div class="input-row">
+              <label for="j_password">
+                口令:</label>
+              <span class="ctrl">
+                <input class="textinput" type="password" autocomplete="on" name="password" id="j_password">
+              </span>
+            </div>
+            <div class="button-row">
+              <span class="ctrl">
+                <input class="formButton" type="submit"
+                  onclick="form.submit();this.disabled=true;document.body.style.cursor = &#39;wait&#39;; this.className=&#39;formButton-disabled&#39;;"
+                  value="登录">
+              </span>
+              <input type="hidden" name="j_character_encoding" value="UTF-8">
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+    <div id="info">
+    </div>
+  </div>
+
+  <div class="login-footer">
+    <div class="info">
+
+      <p id="footerVersion">WebLogic Server 版本: 10.3.6.0</p>
+      <p id="copyright">版权所有 © 1996, 2011, Oracle 和/或其子公司。保留所有权利。</p>
+      <p id="trademark">Oracle 是 Oracle Corporation 和/或其子公司的注册商标。其它名称可能是各自所有者的商标。</p>
+    </div>
+  </div>
+
+
 </body>
+
 </html>

@@ -1,69 +1,116 @@
-<!doctype html>
-<html lang="zh-CN">
+<!DOCTYPE html>
+<html>
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>绿盟下一代防火墙系统 · NSFOCUS NF</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:linear-gradient(170deg,#064e3b 0%,#065f46 36%,#ecfdf5 36.2%,#f8fafc 100%);font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:#1e293b;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px 14px}
-.card{width:min(420px,100%);background:#fff;border-radius:10px;box-shadow:0 16px 38px rgba(6,78,59,.18);border-left:5px solid #059669;padding:28px 30px 24px}
-.brand{display:flex;align-items:center;gap:12px;margin-bottom:18px}
-.brand h1{margin:0;font-size:19px;color:#064e3b}
-.brand span{display:block;font-size:12px;color:#059669;margin-top:2px}
-.fld{margin-bottom:13px}
-.fld label{display:block;font-size:12.5px;color:#334155;margin-bottom:5px;font-weight:500}
-.fld input{width:100%;height:38px;border:1px solid #cbd5e1;border-radius:5px;padding:0 11px;font-size:13.5px;outline:none}
-.fld input:focus{border-color:#059669;box-shadow:0 0 0 2px rgba(5,150,105,.12)}
-.cap{display:flex;gap:8px}
-.cap input{flex:1}
-.cap svg{width:98px;height:38px;border:1px solid #cbd5e1;border-radius:5px;flex:none}
-.btn{width:100%;height:40px;margin-top:6px;border:0;border-radius:5px;background:#059669;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
-.btn:hover{background:#047857}
-.policy{margin-top:14px;padding:9px 11px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:5px;font-size:11.5px;color:#166534;line-height:1.5}
-.foot{margin-top:14px;font-size:11.5px;color:#64748b;text-align:center}
-</style>
+  <meta charset="utf-8" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>用户认证 - NSFOCUS NF</title>
+  <link rel="shortcut icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/css/bootstrap.min.css" media="screen">
+  <link rel="stylesheet" href="/css/style-all.css">
+  <!-- Fix IE6 -->
+  <!--[if lte IE 8]>
+  <link rel="stylesheet" type="text/css" href="/css/bootstrap-ie6.css">
+  <link rel="stylesheet" type="text/css" href="/css/ie.css">
+<![endif]-->
+  <script src="/js/jquery-1.10.2.js"></script>
+  <script src="/js/jquery.cookie.js"></script>
+  <script src="/js/bootstrap.min.js"></script>
+  <script src="/js/nsf.js"></script>
+  <!-- HTML5 shim and Respond.js IE8 support of HTML5 elements and media queries -->
+  <!--[if lt IE 9]>
+  <script src="/js/html5shiv.min.js"></script>
+  <script src="/js/respond.min.js"></script>
+<![endif]-->
+
 </head>
+
 <body>
-<main class="card">
-  <div class="brand">
-    <svg width="38" height="38" viewBox="0 0 38 38" fill="none">
-      <path d="M19 3L33 10V20C33 27.8 26.8 33.8 19 36C11.2 33.8 5 27.8 5 20V10L19 3Z" fill="#059669" fill-opacity=".14" stroke="#059669" stroke-width="2"/>
-      <path d="M13 24C13 17 18 12 25 12C25 19 20 24 13 24Z" fill="#059669"/>
-    </svg>
-    <div>
-      <h1>下一代防火墙系统</h1>
-      <span>网络边界安全防御平台 · NF V6.0</span>
+  <div class="container max-width">
+    <div class="masthead">
+      <h3 class="muted"><img class="nsfocus" title="绿盟科技认证系统" src="/img/login_logo_auth_zh_CN.jpg" /></h3>
     </div>
-  </div>
-  <form method="post" action="/login">
-    <!--HONEYNET_AUTH_NOTICE-->
-    <div class="fld">
-      <label for="u">用户名</label>
-      <input id="u" name="username" type="text" placeholder="请输入管理员账号" autocomplete="username" required>
-    </div>
-    <div class="fld">
-      <label for="p">口令</label>
-      <input id="p" name="password" type="password" placeholder="请输入登录口令" autocomplete="current-password" required>
-    </div>
-    <div class="fld">
-      <label for="c">校验码</label>
-      <div class="cap">
-        <input id="c" name="captcha" type="text" placeholder="校验码" maxlength="6" autocomplete="off">
-        <svg viewBox="0 0 98 38">
-          <rect width="98" height="38" fill="#f8fafc"/>
-          <path d="M8 29L90 10" stroke="#a7f3d0" stroke-width="1.5"/>
-          <text x="12" y="26" fill="#065f46" font-size="18" font-weight="700" font-family="monospace">M</text>
-          <text x="35" y="25" fill="#059669" font-size="18" font-weight="700" font-family="monospace">6</text>
-          <text x="56" y="26" fill="#0f172a" font-size="18" font-weight="700" font-family="monospace">T</text>
-          <text x="77" y="25" fill="#047857" font-size="18" font-weight="700" font-family="monospace">2</text>
-        </svg>
+    <hr>
+    <div class="jumbotron">
+      <p>当前IP地址是 <strong><span id="ip"></span></strong><br />如果需要认证，请点击下面按钮</p>
+      <div class="btn-group div-deafult">
+        <div class="btn-group" id="domain_span" data-toggle="tooltip" title="点击这里可选择其他域进行认证">
+          <button class="btn btn-success btn-large btn-auth-domain" id="auth"
+            onclick="show_login($('#auth').attr('domain_id'))" domain_id="0"><i
+              class="icon-user icon-white"></i>&nbsp;&nbsp;从 <span>Default</span> 认证</button>
+          <button id="choose_domains" class="btn btn-success btn-large dropdown-toggle" data-toggle="dropdown"
+            onclick="get_auth_domains()">
+            <span class="caret"></span>
+          </button>
+          <ul class="dropdown-menu" id="select_domains"></ul>
+        </div>
       </div>
     </div>
-    <button class="btn" type="submit">登 录</button>
-  </form>
-  <div class="policy">安全提示：建议定期更换高强度口令，连续 5 次认证失败将自动锁定管理会话 15 分钟。</div>
-</main>
-<div class="foot">威胁特征库: 2026-12-20 · 设备状态: 正常运行</div>
+
+
+    <h4>当前认证状态 <small class="muted">认证状态每10秒自动更新；访问当前页面 <a id="location" href="/"></a> 可随时查看。</a></small></h4>
+    <div class="table-responsive">
+      <table class="table table-bordered table-hover">
+        <thead>
+          <tr>
+            <th style="width:50px">状态</th>
+            <th style="width:220px">用户（账号@域）</th>
+            <th style="width:220px">最后一次认证时间</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="nodata" class="hide">
+          <tr>
+            <td colspan="4" style="text-align:center;">
+              <div><img src="/img/tip_big.gif" /> 当前没有认证状态，请先认证。</div>
+            </td>
+          </tr>
+        </tbody>
+        <tbody id="data">
+          <tr>
+            <td colspan="4" style="text-align:center;"><img src="/img/loading.gif" /> 载入中...</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div id="redirect_alert" class="alert alert-success fade in hide">
+      <a class="close" href="#" aria-hide="true" data-dismiss="alert">&times;</a>
+      <h4>跳转提示</h4>
+      <p><span></span> 秒后将访问：<a href="javascript:void(0)" onclick="do_redirect()" class="alert-link"></a></p>
+      <p>在新窗口打开页面可能会被浏览器阻止，如果跳转不成功，请点击上面的链接或点击“直接访问”。</p>
+      <p>
+        <button class="btn btn-primary" onclick="do_redirect();this.blur();">直接访问</button>
+        <button class="btn btn-default" onclick="cancel_redirect(this);this.blur();">取消跳转</button>
+      </p>
+    </div>
+    <div id="heartbeat_alert" class="alert alert-info fade in hide">
+      <a class="close" data-dismiss="alert" href="#" aria-hide="true">&times;</a>
+      <img src="/img/heartbeat.png" /> 当前有用户增正在维持连接状态，请不要关闭本页面。
+    </div>
+
+    <div class="footer">
+      <p><a title="绿盟科技" target="_blank" href="http://www.nsfocus.com"><img class="nsfocus" alt="绿盟科技"
+            src="/img/nsfocus.png"></a></p>
+      <p>版权所有 © 2013 绿盟科技 <a onclick="show_about()" href="#">用户许可协议</a></p>
+    </div>
+  </div>
+  <div class="modal hide fade" id="myModal">
+    <div class="modal-header">
+      <a type="button" href="#" class="close" data-dismiss="modal" aria-hidden="true">&times;</a>
+      <h4 id="myModalTitle">Title</h4>
+    </div>
+    <div class="modal-body">
+      <div id="myModalContent" class="dialogContent"></div>
+    </div>
+    <div id="myModalFooter" class="modal-footer">
+      <a href="#" id="myModalCancel" class="btn" data-dismiss="modal">取消</a>
+      <a href="#" id="myModalOk" class="btn btn-primary" data-dismiss="modal">确定</a>
+    </div>
+  </div>
 </body>
+
 </html>
+<!--[if lte IE 6]>
+<script type="text/javascript" src="js/bootstrap-ie.js"></script>
+<![endif]-->

@@ -1,70 +1,124 @@
-<!doctype html>
-<html lang="en">
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Intel® Active Management Technology</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#e5e7eb;color:#1f2937;font-family:Arial,Helvetica,sans-serif;font-size:13px;display:flex;flex-direction:column}
-.hdr{background:#0068b5;color:#fff;padding:10px 20px;display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #003c71}
-.hdr h1{margin:0;font-size:16px;font-weight:700;letter-spacing:.2px}
-.hdr span{font-size:11.5px;color:#dbeafe}
-.shell{width:min(820px,96%);margin:18px auto;background:#fff;border:1px solid #9ca3af;display:grid;grid-template-columns:190px 1fr;flex:1;max-height:460px}
-.nav{background:#f3f4f6;border-right:1px solid #d1d5db;padding:12px 0}
-.nav a{display:block;padding:9px 16px;color:#374151;text-decoration:none;border-left:3px solid transparent;font-size:12.5px}
-.nav a.on{background:#fff;border-left-color:#0068b5;color:#0068b5;font-weight:700}
-.content{padding:18px 22px}
-.content h2{margin:0 0 10px;font-size:15px;color:#003c71;border-bottom:1px solid #d1d5db;padding-bottom:6px}
-.tbl{width:100%;border-collapse:collapse;margin-bottom:16px;font-size:12px}
-.tbl td{padding:5px 8px;border:1px solid #e5e7eb}
-.tbl td:first-child{background:#f9fafb;color:#4b5563;width:38%;font-weight:700}
-.logon{background:#f8fafc;border:1px solid #cbd5e1;padding:14px 16px;border-radius:3px}
-.logon h3{margin:0 0 10px;font-size:13.5px;color:#111827}
-.row{display:grid;grid-template-columns:100px 1fr;gap:8px;align-items:center;margin-bottom:9px}
-.row label{font-size:12px;color:#374151;font-weight:700}
-.row input{height:28px;border:1px solid #9ca3af;padding:0 8px;font-size:12.5px;background:#fff}
-.btn{background:#0068b5;color:#fff;border:1px solid #004f8a;padding:6px 16px;font-size:12.5px;font-weight:700;cursor:pointer;margin-left:108px}
-@media(max-width:600px){.shell{grid-template-columns:1fr}.nav{display:none}}
-</style>
+        <link rel="stylesheet" href="styles.css">
+        <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+        <title>Intel&reg; Active Management Technology</title>
 </head>
+
 <body>
-<header class="hdr">
-  <h1>Intel® Active Management Technology · Out-of-Band Console</h1>
-  <span>MEBx WebUI v16.1</span>
-</header>
-<div class="shell">
-  <nav class="nav">
-    <a class="on" href="#status">System Status</a>
-    <a href="#hw">Hardware Information</a>
-    <a href="#power">Remote Power Control</a>
-    <a href="#net">Network Settings</a>
-    <a href="#log">Event Log</a>
-  </nav>
-  <main class="content">
-    <h2>Platform &amp; Firmware Summary</h2>
-    <table class="tbl">
-      <tr><td>System Power State</td><td>S0 (Working)</td></tr>
-      <tr><td>Intel® ME Firmware</td><td>16.1.27.2141 (Corporate)</td></tr>
-      <tr><td>Provisioning Mode</td><td>Admin Control Mode (ACM)</td></tr>
-      <tr><td>SOL / IDE-R / KVM</td><td>Enabled (TLS Port 16993)</td></tr>
-    </table>
-    <div class="logon">
-      <h3>Log On to Unlock Remote Control &amp; KVM</h3>
-      <form method="post" action="/login">
-        <!--HONEYNET_AUTH_NOTICE-->
-        <div class="row">
-          <label for="u">User Name</label>
-          <input id="u" name="username" type="text" value="admin" autocomplete="username" required>
-        </div>
-        <div class="row">
-          <label for="p">Password</label>
-          <input id="p" name="password" type="password" placeholder="MEBx / Digest password" autocomplete="current-password" required>
-        </div>
-        <button class="btn" type="submit">Log On</button>
-      </form>
-    </div>
-  </main>
-</div>
+        <table class="header">
+                <tr>
+                        <td valign="top" nowrap="nowrap">
+                                <p class="top1">Intel<font class="r"><sup>&reg;</sup></font> Active Management
+                                        Technology</p>
+                                <p class="top2"><b>Computer:</b> BK014089</p>
+                        </td>
+                        <td valign="top"><img src="logo.gif" align="right" alt="Intel">
+                        </td>
+                </tr>
+        </table>
+
+        <table class="spread" cellspacing="0">
+                <tr>
+                        <td class="navbar">
+                                <br>
+                                <p class="nav1"><a href="index.htm">System Status</a></p>
+
+                                <p class="nav1">Hardware Information</p>
+                                <p class="nav2">
+                                        <a href="hw-sys.htm">System</a>
+                                        <br><a href="hw-proc.htm">Processor</a>
+                                        <br><a href="hw-mem.htm">Memory</a>
+                                        <br><a href="hw-disk.htm">Disk</a>
+                                </p>
+                                <p class="nav1"><a href="events.htm">Event Log</a></p>
+                                <p class="nav1"><a href="remote.htm">Remote Control</a></p>
+                                <p class="nav1"><a href="power.htm">Power Policies</a></p>
+                                <p class="nav1"><a href="ip.htm">Network Settings</a></p>
+                        </td>
+                        <td class="maincell">
+
+                                <h1>System Status</h1>
+                                <table class="log" cellpadding="0" cellspacing="0" width="98%">
+                                        <tr>
+                                                <td width="200" class="nw"></td>
+                                                <td class="ne"></td>
+                                        </tr>
+                                        <tr>
+                                                <td class="r1">
+                                                        <p>Power</p>
+                                                </td>
+                                                <td class="r1">On</td>
+                                        </tr>
+                                        <tr>
+                                                <td></td>
+                                        </tr>
+                                        <tr>
+                                                <td class="r1">
+                                                        <p>IP address</p>
+                                                </td>
+                                                <td class="r1">192.168.2.2</td>
+                                        </tr>
+                                        <tr>
+                                                <td></td>
+                                        </tr>
+                                        <tr>
+                                                <td class="r1">Disabled</td>
+                                        </tr>
+                                        <tr>
+                                                <td></td>
+                                        </tr>
+                                        <tr>
+                                                <td class="r1">
+                                                        <p>System ID</p>
+                                                </td>
+                                                <td class="r1">59def1c8-8a70-11e3-a695-944cd2c11000</td>
+                                        </tr>
+                                        <tr>
+                                                <td></td>
+                                        </tr>
+                                        <tr>
+                                                <td class="r1">
+                                                        <p>Date</p>
+                                                </td>
+                                                <td class="r1">5/9/2017</td>
+                                        </tr>
+                                        <tr>
+                                                <td></td>
+                                        </tr>
+                                        <tr>
+                                                <td class="r1">
+                                                        <p>Time</p>
+                                                </td>
+                                                <td class="r1">7:28 am</td>
+                                        </tr>
+                                        <tr>
+                                                <td></td>
+                                        </tr>
+                                        <tr>
+                                                <td class="r1">
+                                                        <form METHOD="GET" action="index.htm" style="margin: 4px;">
+                                                                <input type="submit" value="Refresh"></form>
+                                                </td>
+                                                <td class="r1">&nbsp;</td>
+                                        </tr>
+                                        <tr>
+                                                <td></td>
+                                        </tr>
+                                        <tr>
+                                                <td class="sw"></td>
+                                                <td class="se"></td>
+                                        </tr>
+                                </table>
+                                <h1 class="tm" align="center"><br>Copyright &copy; 2005-2013 Intel Corporation. &nbsp;
+                                        All Rights Reserved. &nbsp; Intel&reg; Active Management Technology firmware
+                                        version: 9.0.20-build 1447 &nbsp;</h1>
+                        </td>
+                </tr>
+        </table>
+
 </body>
+
 </html>

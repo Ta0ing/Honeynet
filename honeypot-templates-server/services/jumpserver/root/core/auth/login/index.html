@@ -1,84 +1,261 @@
-<!doctype html>
-<html lang="zh-CN">
+<!DOCTYPE html>
+<html>
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>JumpServer · 开源堡垒机</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#f3f3f4;color:#2f4050;font-family:"PingFang SC","Microsoft YaHei","Open Sans",system-ui,sans-serif;display:flex;align-items:center;justify-content:center;padding:18px 14px}
-.split{width:min(880px,100%);background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 16px 44px rgba(28,43,54,.14);display:grid;grid-template-columns:1fr 1.05fr}
-.auth{padding:34px 36px}
-.brand{display:flex;align-items:center;gap:10px;margin-bottom:20px}
-.brand h1{margin:0;font-size:20px;color:#1c2b36}
-.brand span{display:block;font-size:11.5px;color:#1ab394;font-weight:600}
-.auth h2{margin:0 0 6px;font-size:18px;color:#2f4050}
-.auth p{margin:0 0 18px;font-size:12.5px;color:#676a6c}
-.fld{margin-bottom:13px}
-.fld label{display:block;font-size:12.5px;font-weight:600;color:#475569;margin-bottom:5px}
-.fld input{width:100%;height:38px;border:1px solid #d1d5db;border-radius:4px;padding:0 11px;font-size:13.5px;outline:none}
-.fld input:focus{border-color:#1ab394}
-.btn{width:100%;height:40px;margin-top:6px;border:0;border-radius:4px;background:#1ab394;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
-.btn:hover{background:#18a689}
-.foot-l{margin-top:14px;display:flex;justify-content:space-between;font-size:12px;color:#888}
-.foot-l a{color:#1ab394;text-decoration:none}
-.hero{background:linear-gradient(155deg,#1c2b36 0%,#263a49 100%);color:#e2e8f0;padding:34px 32px;display:flex;flex-direction:column;justify-content:space-between}
-.hero h3{margin:0 0 8px;font-size:20px;color:#fff}
-.hero p{margin:0 0 20px;font-size:13px;color:#94a3b8;line-height:1.6}
-.proto{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.p-item{background:rgba(255,255,255,.06);border:1px solid rgba(26,179,148,.3);border-radius:6px;padding:10px 12px}
-.p-item b{display:block;font-size:13px;color:#2dd4bf;margin-bottom:2px}
-.p-item span{font-size:11px;color:#cbd5e1}
-.audit{font-size:11.5px;color:#94a3b8;border-top:1px solid rgba(255,255,255,.12);padding-top:12px}
-@media(max-width:680px){.split{grid-template-columns:1fr}.hero{display:none}}
-</style>
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+    <link rel="shortcut icon" href="/static/img/facio.ico" type="image/x-icon">
+    <title>
+        JumpServer 开源堡垒机
+    </title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+
+    <!-- css file -->
+    <link href="../../../static/css/bootstrap.min.css" rel="stylesheet">
+    <link href="../../../static/css/font-awesome.min.css" rel="stylesheet">
+    <link href="../../../static/css/plugins/toastr/toastr.min.css" rel="stylesheet">
+    <link href="../../../static/css/plugins/sweetalert/sweetalert.css" rel="stylesheet">
+    <link href="../../../static/css/style.css" rel="stylesheet">
+    <link href="../../../static/css/plugins/vaildator/jquery.validator.css" rel="stylesheet">
+    <link href="../../../static/css/plugins/datatables/datatables.min.css" rel="stylesheet">
+    <!-- scripts -->
+    <script src="../../../static/js/jquery-3.1.1.min.js"></script>
+    <script src="../../../static/js/plugins/sweetalert/sweetalert.min.js"></script>
+    <script src="../../../static/js/bootstrap.min.js"></script>
+    <script src="../../../static/js/plugins/datatables/datatables.min.js"></script>
+    <script src="../../jsi18n"></script>
+    <link href="../../../static/css/plugins/select2/select2.min.css" rel="stylesheet">
+
+
+
+    <!-- Stylesheets -->
+    <link href="../../../static/css/login-style.css" rel="stylesheet">
+    <link href="../../../static/css/jumpserver.css" rel="stylesheet">
+    <script src="../../../static/js/jumpserver.js"></script>
+
+    <style>
+        .login-content {
+            box-shadow: 0 5px 5px -3px rgba(0, 0, 0, 0.15), 0 8px 10px 1px rgba(0, 0, 0, 0.14), 0 3px 14px 2px rgba(0, 0, 0, 0.12);
+        }
+
+        .help-block {
+            margin: 0;
+            text-align: left;
+        }
+
+        form label {
+            color: #737373;
+            font-size: 13px;
+            font-weight: normal;
+        }
+
+        .hr-line-dashed {
+            border-top: 1px dashed #e7eaec;
+            color: #ffffff;
+            background-color: #ffffff;
+            height: 1px;
+            margin: 20px 0;
+        }
+
+        .login-content {
+            height: 490px;
+            width: 1066px;
+            margin-right: auto;
+            margin-left: auto;
+            margin-top: calc((100vh - 470px) / 3);
+        }
+
+        body {
+            background-color: #f2f2f2;
+            height: calc(100vh - (100vh - 470px) / 3);
+        }
+
+        .captcha {
+            float: right;
+        }
+
+        .right-image-box {
+            height: 100%;
+            width: 50%;
+            float: right;
+        }
+
+        .left-form-box {
+            text-align: center;
+            background-color: white;
+            height: 100%;
+            width: 50%;
+        }
+
+        .red-fonts {
+            color: red;
+        }
+
+        .form-group.has-error {
+            margin-bottom: 0;
+        }
+
+        .captch-field .has-error .help-block {
+            margin-top: -8px !important;
+        }
+
+        .no-captcha-challenge .form-group {
+            margin-bottom: 20px;
+        }
+
+        .jms-title {
+            padding: 40px 10px 10px;
+        }
+
+        .no-captcha-challenge .jms-title {
+            padding: 60px 10px 10px;
+        }
+
+        .no-captcha-challenge .welcome-message {
+            padding-top: 10px;
+        }
+
+        .more-login-item {
+            border-right: 1px dashed #dedede;
+            padding-left: 5px;
+            padding-right: 5px;
+        }
+
+        .more-login-item:last-child {
+            border: none;
+        }
+
+        .select-con {
+            width: 35%;
+        }
+
+        .mfa-div {
+            width: 100%;
+        }
+    </style>
 </head>
+
 <body>
-<div class="split">
-  <section class="auth">
-    <div class="brand">
-      <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
-        <polygon points="16,2 29,9.5 29,22.5 16,30 3,22.5 3,9.5" fill="#1ab394" fill-opacity=".16" stroke="#1ab394" stroke-width="2"/>
-        <path d="M16 9V23M10 13L16 9L22 13" stroke="#1ab394" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-      <div>
-        <h1>JumpServer</h1>
-        <span>特权访问管理堡垒机 · V3.10</span>
-      </div>
+    <div class="login-content">
+        <div class="right-image-box">
+            <a href="https://github.com/jumpserver/jumpserver">
+                <img src="../../../static/img/login_image.jpg" style="height: 100%; width: 100%">
+            </a>
+        </div>
+        <div class="left-form-box  no-captcha-challenge ">
+            <div style="background-color: white">
+                <div class="jms-title">
+                    <span style="font-size: 21px;font-weight:400;color: #151515;letter-spacing: 0;">JumpServer
+                        开源堡垒机</span>
+                </div>
+                <div class="contact-form col-md-10 col-md-offset-1">
+                    <form id="login-form" action="/login" method="post" role="form" novalidate="novalidate">
+                        <input type="hidden" name="csrfmiddlewaretoken"
+                            value="nh0RKX6JOu9EzvUy8BiWFs8nS72gbIGdOFYBfJoo7JvTSBFwSAQhyrj9qpLh3eqn">
+                        <div style="line-height: 17px;margin-bottom: 20px;color: #999999;">
+
+                            <p class="welcome-message">
+                                欢迎回来，请输入用户名和密码登录
+                            </p>
+
+                        </div>
+
+                        <div class="form-group required"><label class="sr-only control-label"
+                                for="id_username">用户名</label><input type="text" name="username" placeholder="用户名"
+                                autofocus="autofocus" maxlength="100" class="form-control" title required
+                                id="id_username"></div>
+
+                        <div class="form-group ">
+                            <input type="password" class="form-control" id="password" name="password" placeholder="密码"
+                                required>
+                            <!--                        <input id="password-hidden" type="text" style="display:none" name="password">-->
+
+                        </div>
+
+                        <div class="form-group" style="padding-top: 5px; margin-bottom: 10px">
+                            <div class="row">
+                                <div class="col-md-6" style="text-align: left">
+
+                                    <div class>
+                                        <div class="checkbox" style="margin-top: 0;">
+                                            <label for="id_auto_login">
+                                                <input type="checkbox" name="auto_login" class id="id_auto_login">
+                                                <sapn style="line-height: 20px">1 天内自动登录</sapn>
+                                            </label>
+                                        </div>
+                                    </div>
+
+                                </div>
+                                <div class="col-md-6">
+                                    <a id="forgot_password" href="../password/forgot/index.html" style="float: right">
+                                        <small>忘记密码?</small>
+                                    </a>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="form-group" style>
+                            <button type="submit" class="btn btn-transparent"
+                                onclick="doLogin();return false;">登录</button>
+                        </div>
+                        <div>
+
+                            <div class="text-center" style="display: inline-block;">
+
+                            </div>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
     </div>
-    <h2>欢迎登录堡垒机</h2>
-    <p>请输入您的域账号或本地授权凭据</p>
-    <form method="post" action="/core/auth/login/">
-      <!--HONEYNET_AUTH_NOTICE-->
-      <div class="fld">
-        <label for="u">用户名</label>
-        <input id="u" name="username" type="text" placeholder="请输入用户名或邮箱" autocomplete="username" required>
-      </div>
-      <div class="fld">
-        <label for="p">密码</label>
-        <input id="p" name="password" type="password" placeholder="请输入密码" autocomplete="current-password" required>
-      </div>
-      <div class="fld">
-        <label for="t">MFA 动态码（未开启可留空）</label>
-        <input id="t" name="token" type="text" placeholder="6位动态验证码" maxlength="8" autocomplete="off">
-      </div>
-      <button class="btn" type="submit">登 录</button>
-    </form>
-    <div class="foot-l"><span>已开启全程操作录像审计</span><a href="#reset">忘记密码？</a></div>
-  </section>
-  <aside class="hero">
-    <div>
-      <h3>统一特权资产安全接入</h3>
-      <p>遵循 4A 安全规范，集中纳管云主机、数据库、Kubernetes 集群与网络设备访问权限。</p>
-      <div class="proto">
-        <div class="p-item"><b>SSH &amp; SFTP</b><span>Linux 主机终端审计</span></div>
-        <div class="p-item"><b>RDP &amp; VNC</b><span>Windows 图形桌面录屏</span></div>
-        <div class="p-item"><b>Database</b><span>MySQL / PG / Redis 代理</span></div>
-        <div class="p-item"><b>Kubernetes</b><span>集群 Pod 权限隔离</span></div>
-      </div>
-    </div>
-    <div class="audit">纳管资产: 248 台 · 在线会话: 19 · 录像归档正常</div>
-  </aside>
-</div>
 </body>
+
+
+<!-- Mainly scripts -->
+<script src="../../../static/js/plugins/metisMenu/jquery.metisMenu.js"></script>
+
+<!-- Custom and plugin javascript -->
+<script src="../../../static/js/plugins/toastr/toastr.min.js"></script>
+<script src="../../../static/js/inspinia.js"></script>
+<script src="../../../static/js/jumpserver_v%3D8.js"></script>
+<script src="../../../static/js/plugins/select2/select2.full.min.js"></script>
+<script src="../../../static/js/plugins/select2/i18n/zh-CN.js"></script>
+<script>
+    activeNav("");
+    $(document).ready(function () {
+        setAjaxCSRFToken();
+        $('textarea').attr('rows', 5);
+        if ($('.tooltip')[0]) {
+            $('.tooltip').tooltip();
+        }
+        $.fn.select2.defaults.set('language', getUserLang())
+    });
+</script>
+
+<script type="text/javascript" src="../../../static/js/plugins/jsencrypt/jsencrypt.min.js"></script>
+<script>
+    function encryptLoginPassword(password, rsaPublicKey) {
+        if (!password) {
+            return ''
+        }
+        var jsencrypt = new JSEncrypt(); //加密对象
+        jsencrypt.setPublicKey(rsaPublicKey); // 设置密钥
+        return jsencrypt.encrypt(password); //加密
+    }
+
+    function doLogin() {
+        //公钥加密
+        // var rsaPublicKey = "-----BEGIN PUBLIC KEY-----\nMIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC1g6wdu8py2PQoPrpZbzO8jQBD\ngSbv9mGStq9zrzdA0otNSID7HvvMTpqq4dQv+h4CcC3z2i261BOirbHSaOAqYdp2\nB4L/vjgcrGBO9KRbMiDRLG4rDyAk6hlRJe9fluMQsjt1MiWBVN+5+/kMFL9aRMbd\n0NBdWJxtoIWRhvAHVwIDAQAB\n-----END PUBLIC KEY-----"
+        // var password = $('#password').val(); //明文密码
+        // var passwordEncrypted = encryptLoginPassword(password, rsaPublicKey)
+        // $('#password-hidden').val(passwordEncrypted); //返回给密码输入input
+        $('#login-form').submit(); //post提交
+    }
+
+    $(document).ready(function () {
+    })
+</script>
+
+
 </html>

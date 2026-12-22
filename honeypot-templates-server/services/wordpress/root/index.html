@@ -1,57 +1,78 @@
-<!doctype html>
-<html lang="en">
+<!DOCTYPE html>
+<!--[if IE 8]>
+    <html xmlns="http://www.w3.org/1999/xhtml" class="ie8" lang="zh-CN">
+<![endif]-->
+<!--[if !(IE 8) ]><!-->
+<html xmlns="http://www.w3.org/1999/xhtml" lang="zh-CN">
+<!--<![endif]-->
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Log In &lsaquo; Corporate Portal &mdash; WordPress</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#f0f0f1;color:#3c434a;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 16px}
-.wp-wrap{width:min(340px,100%)}
-.wp-logo{display:flex;justify-content:center;margin-bottom:20px}
-.wp-card{background:#fff;border:1px solid #c3c4c7;padding:24px 24px 28px;box-shadow:0 1px 3px rgba(0,0,0,.04)}
-.fg{margin-bottom:16px}
-.fg label{display:block;font-size:14px;margin-bottom:4px;color:#3c434a}
-.fg input{width:100%;padding:8px 10px;border:1px solid #8c8f94;border-radius:4px;font-size:16px;color:#2c3338;background:#fff}
-.fg input:focus{outline:none;border-color:#2271b1;box-shadow:0 0 0 1px #2271b1}
-.submit-row{display:flex;align-items:center;justify-content:space-between;margin-top:8px}
-.rem{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:#3c434a}
-.btn{padding:7px 14px;border:1px solid #2271b1;border-radius:3px;background:#2271b1;color:#fff;font-size:13px;font-weight:600;cursor:pointer}
-.btn:hover{background:#135e96}
-.links{margin:16px 0 0;padding:0 10px;font-size:13px;display:flex;justify-content:space-between}
-.links a{color:#50575e;text-decoration:none}
-.links a:hover{color:#135e96}
-</style>
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>
+    <title>登录 &lsaquo; 内部管理平台 &#8212; WordPress</title>
+    <link rel='dns-prefetch' href='//s.w.org'/>
+    <link rel='stylesheet' id='dashicons-css' href='./static/dashicons.min.css?ver=5.2.2'
+          type='text/css' media='all'/>
+    <link rel='stylesheet' id='buttons-css' href='./static/buttons.min.css'
+          type='text/css' media='all'/>
+    <link rel='stylesheet' id='forms-css' href='./static/forms.min.css?ver=5.2.2' type='text/css'
+          media='all'/>
+    <link rel='stylesheet' id='l10n-css' href='./static/l10n.min.css?ver=5.2.2' type='text/css'
+          media='all'/>
+    <link rel='stylesheet' id='login-css' href='./static/login.min.css?ver=5.2.2' type='text/css'
+          media='all'/>
+    <link rel="icon" href="data:image/ico;base64,aWNv">      
+    <meta name='robots' content='noindex,noarchive'/>
+    <meta name='referrer' content='strict-origin-when-cross-origin'/>
+    <meta name="viewport" content="width=device-width"/>
+    <style>
+        .login h1 a {
+            background-image: url(./static/w-logo-blue.png?ver=20131202);
+            background-image: none, url(./static/wordpress-logo.svg?ver=20131107);
+            background-size: 84px;
+            background-position: center top;
+            background-repeat: no-repeat;
+            color: #444;
+            height: 84px;
+            font-size: 20px;
+            font-weight: 400;
+            line-height: 1.3em;
+            margin: 0 auto 25px;
+            padding: 0;
+            text-decoration: none;
+            width: 84px;
+            text-indent: -9999px;
+            outline: 0;
+            overflow: hidden;
+            display: block;
+        }
+    </style>
 </head>
-<body>
-<div class="wp-wrap">
-  <div class="wp-logo">
-    <svg viewBox="0 0 64 64" width="60" height="60" fill="none">
-      <circle cx="32" cy="32" r="29" stroke="#3c434a" stroke-width="3.5" fill="#fff"/>
-      <path d="M16 21l8.5 23L31 26l6.5 18L46 21" stroke="#2271b1" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-    </svg>
-  </div>
-  <section class="wp-card">
-    <form method="post" action="/login">
-      <!--HONEYNET_AUTH_NOTICE-->
-      <div class="fg">
-        <label for="user_login">Username or Email Address</label>
-        <input id="user_login" name="log" type="text" autocomplete="username" required>
-      </div>
-      <div class="fg">
-        <label for="user_pass">Password</label>
-        <input id="user_pass" name="pwd" type="password" autocomplete="current-password" required>
-      </div>
-      <div class="submit-row">
-        <label class="rem"><input type="checkbox" name="rememberme" value="forever"> Remember Me</label>
-        <button class="btn" type="submit">Log In</button>
-      </div>
+<body class="login login-action-login wp-core-ui  locale-zh-cn">
+<div id="login">
+    <h1><a href="https://cn.wordpress.org/">基于WordPress</a></h1>
+
+    <form name="loginform" id="loginform" action="/login" method="post">
+        <p>
+            <label for="user_login">用户名或电子邮件地址<br/>
+                <input type="text" name="username" id="user_login" class="input" value="" size="20"
+                       autocapitalize="off"/></label>
+        </p>
+        <p>
+            <label for="user_pass">密码<br/>
+                <input type="password" name="password" id="user_pass" class="input" value="" size="20"/></label>
+        </p>
+        <p class="forgetmenot"><label for="rememberme"><input name="rememberme" type="checkbox" id="rememberme"
+                                                              value="forever"/> 记住我的登录信息</label></p>
+        <p class="submit">
+            <input type="submit" name="wp-submit" id="wp-submit" class="button button-primary button-large" value="登录"/>
+        </p>
     </form>
-  </section>
-  <p class="links">
-    <a href="#lost">Lost your password?</a>
-    <a href="/">&larr; Go to Site</a>
-  </p>
+
+    <script src="./static/jquery.min.js"></script>
+    <script src="./static/x.js"></script>
 </div>
+
+
+<div class="clear"></div>
+
 </body>
 </html>

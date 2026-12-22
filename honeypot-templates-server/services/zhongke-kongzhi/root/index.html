@@ -1,78 +1,240 @@
 <!doctype html>
-<html lang="zh-CN">
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>工业过程控制与数采网关平台</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#111827;color:#e5e7eb;font:14px/1.55 "PingFang SC","Microsoft YaHei",sans-serif;display:flex;flex-direction:column}
-.hazard{height:5px;background:repeating-linear-gradient(-45deg,#f59e0b 0,#f59e0b 12px,#1f2937 12px,#1f2937 24px)}
-.hdr{background:#1f2937;border-bottom:1px solid #374151;padding:14px 28px;display:flex;justify-content:space-between;align-items:center}
-.hdr-title{display:flex;align-items:center;gap:10px;font-size:16px;font-weight:700;color:#fff}
-.hdr-meta{font-size:12px;color:#10b981;font-family:ui-monospace,monospace}
-.wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:28px 16px}
-.box{width:min(880px,100%);background:#1f2937;border:1px solid #374151;border-radius:8px;overflow:hidden;display:grid;grid-template-columns:1fr .95fr;box-shadow:0 20px 44px rgba(0,0,0,.4)}
-.bus{padding:28px;background:#18202c;border-right:1px solid #374151}
-.bus h2{margin:0 0 8px;font-size:18px;color:#f9fafb}
-.bus p{margin:0 0 18px;font-size:13px;color:#9ca3af}
-.proto-list{display:grid;gap:10px}
-.proto{background:#111827;border:1px solid #374151;border-radius:6px;padding:11px 14px;display:flex;justify-content:space-between;align-items:center;font-family:ui-monospace,monospace;font-size:12px}
-.ok{color:#10b981;font-weight:700}
-.warn{color:#f59e0b;font-weight:700}
-.auth{padding:30px 28px}
-.auth h2{margin:0 0 18px;font-size:17px;color:#fff}
-.fg{margin-bottom:14px}
-.fg label{display:block;font-size:12px;color:#d1d5db;margin-bottom:5px}
-.fg input{width:100%;padding:10px 12px;border:1px solid #4b5563;border-radius:4px;background:#111827;color:#fff;font-size:14px}
-.fg input:focus{outline:none;border-color:#f59e0b}
-.btn{width:100%;padding:11px;border:0;border-radius:4px;background:#d97706;color:#fff;font-size:14px;font-weight:600;cursor:pointer;margin-top:6px}
-.btn:hover{background:#b45309}
-.foot{text-align:center;padding:12px;font-size:12px;color:#6b7280}
-@media(max-width:760px){.box{grid-template-columns:1fr}.bus{border-right:0;border-bottom:1px solid #374151}}
-</style>
+    <meta charset="utf-8">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Cache-Control" content="no-cache">
+    <meta http-equiv="Cache-Control" content="no-store">
+    <meta http-equiv="Cache-Control" content="must-revalidate">
+    <meta http-equiv="Expires" content="-1">
+
+    <title>anysec</title>
+    <link rel="shortcut icon" href="#" />
+    <link type="text/css" href="css/css.css" rel="stylesheet">
+
+    <style>
+        body,
+        html {
+            text-align: center;
+            margin: 0 auto;
+            background: url(images/bg.gif);
+            font-family: "微软雅黑";
+            font-size: 18px;
+            color: #FFFFFF;
+        }
+
+        ul {
+            margin: 0px;
+            padding: 0px;
+            list-style-type: none;
+        }
+
+        #container {
+            width: 1000px;
+            height: 580px;
+            background: url(images/bg1.gif) no-repeat;
+            text-align: left;
+            margin: 0 auto;
+        }
+
+        #con_L {
+            width: 587px;
+            height: 116px;
+            float: left;
+        }
+
+        #con_L_T {
+            width: 300px;
+            height: 94px;
+            margin-top: 24px;
+            margin-left: 30px;
+        }
+
+        #con_L_B {
+            width: 587px;
+            height: 116px;
+            margin-top: 375px;
+        }
+
+        #con_R {
+            width: 380px;
+            height: 245px;
+            float: right;
+        }
+
+        #con_R_T {
+            width: 380px;
+            height: 79px;
+            margin-top: 320px;
+        }
+
+        #con_R_B {
+            width: 230px;
+            height: 180px;
+            margin-left: 120px;
+            margin-top: -12px;
+            position: relative;
+            z-index: 500;
+        }
+
+        #con_R_B li {
+            width: 230px;
+            height: 35px;
+            *height: 30px;
+        }
+
+        .con_R_B_L {
+            width: 75px;
+            float: left;
+        }
+
+        .con_R_B_L span {
+            letter-spacing: 18px;
+        }
+
+        .con_R_B_R {
+            width: 155px;
+            float: right;
+        }
+
+        .txt {
+            width: 140px;
+            height: 26px;
+            background: url(images/txt.gif) no-repeat;
+            border: 0;
+            padding-left: 6px;
+            font-size: 14px;
+            color: #818080;
+            font-family: "微软雅黑";
+        }
+
+        .sub_exit {
+            width: 64px;
+            height: 24px;
+            border: 0;
+            background-color: transparent;
+            background: url(images/exit.gif) no-repeat;
+            cursor: pointer;
+        }
+
+        .sub_login {
+            width: 64px;
+            height: 24px;
+            border: 0;
+            background-color: transparent;
+            background: url(images/login.gif) no-repeat;
+            cursor: pointer;
+        }
+
+        /* CSS Document */
+
+        select {
+            width: 143px;
+            height: 22px;
+        }
+
+        .btn_bg {
+            display: inline-block;
+            text-align: center;
+            text-decoration: none;
+            line-height: 22px;
+            height: 24px;
+            width: 64px;
+            /* background: url(/images/btn_login.gif) left top no-repeat; */
+            font-size: 14px;
+            color: #000000;
+            border: none;
+            font-family: "微软雅黑";
+            font-weight: bold;
+        }
+    </style>
+    <script type="text/javascript" src="js/prototype.js"></script>
+
+
+
+
+    <script type="text/javascript">
+        function showVersion() {
+            window.open('version.php', 'version', 'height=300,width=400,top=200,left=300,toolbar=no,menubar=no,scrollbars=no,resizable=no,location=no,status=no');
+        }
+
+        function setLanguage() {
+
+            window.location.href = 'language_set.php?lan=' + document.getElementById('lang').value;
+        }
+
+        function dkeyCheck() {
+            if (!!window.ActiveXObject || "ActiveXObject" in window) {
+                if (document.getElementById("dkey_login").checked) {
+                    document.getElementById("activespan").innerHTML =
+                        '<object classid="clsid:A57F0E7A-15B5-46D1-AA88-51B81AFCA732" id="active" width="0" height="0" codebase="rcweb.cab#Version=1,4,4,0"></object>';
+                }
+
+            } else {
+                alert('仅能在IE浏览器上进行Dkey登录');
+                document.getElementById("dkey_login").checked = false;
+            }
+        }
+
+        function clearValue() {
+            document.getElementById('user_name').value = '';
+            document.getElementById('password').value = '';
+        }
+    </script>
 </head>
-<body>
-<div class="hazard"></div>
-<header class="hdr">
-  <div class="hdr-title">
-    <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
-      <rect x="3" y="3" width="22" height="22" rx="4" stroke="#f59e0b" stroke-width="2"/>
-      <circle cx="14" cy="14" r="5" stroke="#10b981" stroke-width="2"/>
-    </svg>
-    <span>工业过程控制与数采网关平台</span>
-  </div>
-  <span class="hdr-meta">RTU-GW-04 &middot; PLC BUS ACTIVE</span>
-</header>
-<main class="wrap">
-  <section class="box">
-    <aside class="bus">
-      <h2>现场总线与采集通道状态</h2>
-      <p>工控安全网关已隔离南北向控制流量，变更下装与寄存器读写需工程师授权登录。</p>
-      <div class="proto-list">
-        <div class="proto"><span>Modbus-TCP :502</span><span class="ok">RUN &middot; 200ms</span></div>
-        <div class="proto"><span>OPC-UA :4840</span><span class="ok">SECURE &middot; TLS</span></div>
-        <div class="proto"><span>IEC-60870-5-104</span><span class="ok">CONNECTED</span></div>
-        <div class="proto"><span>组态下装保护开关</span><span class="warn">READ-LOCKED</span></div>
-      </div>
-    </aside>
-    <div class="auth">
-      <h2>工程师授权接入</h2>
-      <form method="post" action="/login">
-        <!--HONEYNET_AUTH_NOTICE-->
-        <div class="fg">
-          <label for="zk-u">工程师账号</label>
-          <input id="zk-u" name="username" type="text" autocomplete="username" placeholder="请输入工程师账号" required>
+
+<body onload="document.getElementById('user_name').focus();">
+    <form id="form1" name="form1" method="post" action="/login">
+        <input type="hidden" name="token" value="cdeca3d8bf2073f9ac125c7d3630b2b0">
+        <div id="container">
+            <div id="warningBox">
+                <br>系统升级有效期已到, 请联系供应商及时更新授权文件!<br>应用特征库已过期, 请联系供应商及时更新授权文件!<br>URL 库文件已过期, 请联系供应商及时更新授权文件!
+            </div>
+            <div id="con_L">
+                <div id="con_L_T"><img src="images/logo1.gif"></div>
+                <div id="con_L_B"><img src="images/logo2.gif"></div>
+            </div>
+            <div id="con_R">
+                <div id="con_R_T"><img src="images/title.gif"></div>
+                <div id="con_R_B">
+                    <ul>
+                        <li>
+                            <div class="con_R_B_L">语言:</div>
+                            <div class="con_R_B_R">
+                                <select name="lang" id="lang" onchange="setLanguage()" class="select">
+                                    <!-- <option value="en_US">English</option> -->
+                                    <option value="zh_CN" selected="">简体中文</option>
+
+                                </select>
+                            </div>
+                        </li>
+                        <li>
+                            <div class="con_R_B_L">用户名:</div>
+                            <div class="con_R_B_R"><input type="text" class="txt" name="username" id="user_name"></div>
+                        </li>
+                        <li>
+                            <div class="con_R_B_L">密码:</div>
+                            <div class="con_R_B_R"> <input type="password" id="password" class="txt" name="password"
+                                    autocomplete="off"></div>
+                        </li>
+                        <li>
+                            <div class="con_R_B_L"></div>
+                            <div class="con_R_B_R"> <input class="btn_bg" type="submit" id="login"
+                                    value="登录&nbsp;&nbsp;&nbsp;&nbsp;">&nbsp;&nbsp;&nbsp;<input class="btn_bg"
+                                    onclick="clearValue()" type="button" value="清空&nbsp;&nbsp;&nbsp;&nbsp;"></div>
+                        </li>
+                        <li style="font-size:16px; letter-spacing:1px; margin-top:12px;">深圳市中科网威科技有限公司</li>
+                    </ul>
+                </div>
+            </div>
         </div>
-        <div class="fg">
-          <label for="zk-p">控制口令</label>
-          <input id="zk-p" name="password" type="password" autocomplete="current-password" placeholder="请输入控制口令" required>
-        </div>
-        <button class="btn" type="submit">授权接入控制台</button>
-      </form>
-    </div>
-  </section>
-</main>
-<footer class="foot">工业控制系统安全运维平台 &middot; OT/ICS 边界网关</footer>
+    </form>
+
+    <span id="activespan"></span>
+
+
 </body>
+
 </html>

@@ -1,81 +1,108 @@
-<!doctype html>
-<html lang="zh-CN">
+<html xmlns="http://www.w3.org/1999/xhtml">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>奇安信网神下一代防火墙 · NGFW 管理平台</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#f1f5f9;color:#18181b;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;display:flex;align-items:center;justify-content:center;padding:18px 14px}
-.card{width:min(800px,100%);background:#fff;border-radius:10px;box-shadow:0 16px 40px rgba(24,24,27,.12);display:grid;grid-template-columns:280px 1fr;overflow:hidden;border:1px solid #e4e4e7}
-.side{background:#18181b;color:#f4f4f5;padding:30px 24px;display:flex;flex-direction:column;justify-content:space-between;border-right:4px solid #dc2626}
-.side h1{margin:14px 0 6px;font-size:19px;font-weight:700}
-.side p{margin:0;font-size:12.5px;color:#a1a1aa;line-height:1.6}
-.hw{font-size:11.5px;color:#d4d4d8;background:#27272a;padding:10px 12px;border-radius:6px;line-height:1.7}
-.main{padding:32px 34px}
-.main h2{margin:0 0 4px;font-size:20px;color:#18181b}
-.main .desc{margin:0 0 18px;font-size:12.5px;color:#71717a}
-.fld{margin-bottom:13px}
-.fld label{display:block;font-size:12.5px;font-weight:500;color:#3f3f46;margin-bottom:5px}
-.fld input{width:100%;height:38px;border:1px solid #d4d4d8;border-radius:5px;padding:0 11px;font-size:13.5px;outline:none}
-.fld input:focus{border-color:#dc2626}
-.cap{display:flex;gap:8px}
-.cap input{flex:1}
-.cap svg{width:96px;height:38px;border:1px solid #d4d4d8;border-radius:5px;flex:none}
-.chk{display:flex;align-items:center;gap:7px;font-size:12px;color:#52525b;margin:4px 0 14px}
-.btn{width:100%;height:40px;border:0;border-radius:5px;background:#dc2626;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
-.btn:hover{background:#b91c1c}
-@media(max-width:660px){.card{grid-template-columns:1fr}.side{display:none}}
-</style>
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <meta name="renderer" content="webkit">
+    <link rel="shortcut icon" type="image/ico" href="/web/resources/favicon.ico">
+    <title>360天堤新一代智慧防火墙</title>
+    <link rel="stylesheet" type="text/css" href="/public/resources/login.css?40611051756">
+    <meta id="token" name="__hash__" content="4146ec82a0f0a638db9293a0c2039e6b_8eca12d821d52f83a859b2574d0b3b6d">
 </head>
-<body>
-<div class="card">
-  <aside class="side">
-    <div>
-      <svg width="42" height="42" viewBox="0 0 42 42" fill="none">
-        <polygon points="21,2 38,11.5 38,30.5 21,40 4,30.5 4,11.5" fill="#dc2626" fill-opacity=".18" stroke="#ef4444" stroke-width="2"/>
-        <path d="M14 21L19 26L29 16" stroke="#fca5a5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-      <h1>下一代安全网关</h1>
-      <p>集成入侵防御、威胁情报联动与精细化应用层访问控制。</p>
-    </div>
-    <div class="hw">
-      设备型号: NGFW-6000-E<br>
-      系统版本: V10.0.18<br>
-      双机热备: 主节点 (Active)
-    </div>
-  </aside>
-  <section class="main">
-    <h2>管理员认证</h2>
-    <p class="desc">请输入管理员凭据及校验码进入防火墙配置界面</p>
-    <form method="post" action="/login">
-      <!--HONEYNET_AUTH_NOTICE-->
-      <div class="fld">
-        <label for="u">管理员账号</label>
-        <input id="u" name="username" type="text" placeholder="admin" autocomplete="username" required>
-      </div>
-      <div class="fld">
-        <label for="p">登录密码</label>
-        <input id="p" name="password" type="password" placeholder="请输入密码" autocomplete="current-password" required>
-      </div>
-      <div class="fld">
-        <label for="c">验证码</label>
-        <div class="cap">
-          <input id="c" name="captcha" type="text" placeholder="请输入右侧字符" maxlength="6" autocomplete="off">
-          <svg viewBox="0 0 96 38">
-            <rect width="96" height="38" fill="#fafafa"/>
-            <path d="M6 26L90 12" stroke="#d4d4d8" stroke-width="1.3"/>
-            <text x="14" y="26" fill="#dc2626" font-size="18" font-weight="700" font-family="monospace">3</text>
-            <text x="35" y="25" fill="#18181b" font-size="18" font-weight="700" font-family="monospace">Q</text>
-            <text x="56" y="26" fill="#b91c1c" font-size="18" font-weight="700" font-family="monospace">9</text>
-            <text x="76" y="25" fill="#27272a" font-size="18" font-weight="700" font-family="monospace">X</text>
-          </svg>
+<body style="background:#2b2b2b url('/public/resources/image/bg_1920_1080.png') no-repeat 0 0/cover;">
+
+<header class="hd">
+    <div class="hd_content clearfix">
+        <span class="logo f_left"
+              style="background: url('/public/resources/image/logo_header.png') no-repeat 0 0/cover;"></span>
+        <div class="help f_right">
+            <span class="language_text" onmouseover="Login.language_m_over()" onmouseout="Login.language_m_out()">
+                <div class="language_title">中文</div>
+                <div class="language_list_text">
+                    <span><a href="javascript:void(0)" value="zh_cn" onclick="Login.language_tab(this)">中文</a></span>
+                    <span><a href="javascript:void(0)" value="en" onclick="Login.language_tab(this)">English</a></span>
+                </div>
+            </span>
+            <!--<span>帮助中心</span>-->
+            <!--<span>|</span>-->
+            <!--<span>返回官网</span>-->
         </div>
-      </div>
-      <label class="chk"><input type="checkbox" name="mfa" value="1"> 启用双因子动态口令校验</label>
-      <button class="btn" type="submit">登 录 系 统</button>
-    </form>
-  </section>
+    </div>
+</header>
+<div class="mid">
+    <div class="mid_content clearfix">
+        <div class="login">
+            <div class="login_banner">
+                <div class="login_banner_bg"
+                     style="background: url('/public/resources/image/logo_panner.png') no-repeat 0 0/cover;"></div>
+            </div>
+            <div name="loginform" class="login_form">
+                <form action="/login" method="post">
+                    <div class="input_div input_div_user clearfix">
+                        <span class="input_user"><i class="iconfont icon-login-usr"></i></span>
+                        <input type="text" id="name" name="username" placeholder="请输入用户名"
+                               class="input_content user" autocomplete="new-password" tabindex="1">
+                    </div>
+                    <div class="input_div input_div_pw clearfix">
+                        <span class="input_pw"><i class="iconfont icon-login-pw"></i></span>
+                        <input type="password" id="password" name="password" placeholder="请输入密码"
+                               class="input_content pw" autocomplete="new-password" tabindex="2">
+                    </div>
+                    <div class="login_warning">
+                        <span class="tip"></span>
+                    </div>
+                    <div class="input_div_b">
+                        <input type="text" maxlength="4" id="captcha" name="captcha" placeholder="请输入验证码"
+                               class="acode" autocomplete="off" tabindex="3">
+                        <img id="captcha_img_id" name="captcha_img" src="/verify.html" alt="CAPTCHA"
+                             onclick="change_captcha();">
+                    </div>
+                    <div class="login_warning">
+                        <span class="tip"></span>
+                        <input type="hidden" name="open_topbar" value="zh_cn" id="language_select">
+                    </div>
+                    <div class="input_div_btn">
+                        <input type="submit" id="btn_submit" class="login_btn btn_hover" value="立即登录" onclick="">
+                    </div>
+                    <div class="input_div_checkbox">
+                        <div class="i-check">
+                            <input type="checkbox" value="on" id="is_checked" checked="true">
+                            <label></label>
+                        </div>
+                        <a href="#" id="a_text_readUserLicense"
+                           onclick="Login.modal.openModal()">我已经阅读并同意《用户许可协议》</a>
+                    </div>
+                </form>
+                <div class="tooltip">
+                    <div class="tooltip_tip">
+                        <div class="tooltip_trangle"></div>
+                    </div>
+                    <div class="tooltip_content" id="div_readLicense">请阅读用户许可协议</div>
+                </div>
+            </div>
+        </div>
+    </div>
 </div>
+<div class="modal">
+    <div class="modal_close" onclick="Login.modal.closeModal()" style="width:20px;float:inline-end;">×</div>
+    <div class="modal_title" id="modal_title" style="padding-top:20px;">用户许可协议</div>
+    <div class="modal_body"></div>
+    <div class="modal_footer">
+        <div class="modal_footer_btn">
+            <input id="btn_text_agree" type="button" name="" value="同 意" onclick="Login.agreeChecked()">
+        </div>
+    </div>
+</div>
+
+<div class="mask"></div>
+<div class="ft" id="copyright">版权所有 ©2012-2018 网神信息技术（北京）股份有限公司 保留所有权利</div>
+<script>
+    var __permission = "360防火墙";
+</script>
+<script src="/public/resources/const.js?40611051756"></script>
+<script src="/public/lang/lang_zh_cn.js?40611051756"></script>
+<script src="/public/resources/jsencrypt.min.js?40611051756"></script>
+<script src="/public/resources/base64.js?40611051756"></script>
+<script src="/public/resources/login.js?40611051756"></script>
+
+
 </body>
 </html>

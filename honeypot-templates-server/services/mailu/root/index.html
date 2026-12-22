@@ -1,61 +1,122 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Mailu · Webmail &amp; Administration</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#f1f5f9;color:#1e293b;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column}
-.hdr{background:#1e293b;color:#f8fafc;padding:12px 24px;display:flex;justify-content:space-between;align-items:center}
-.hdr-brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px}
-.hdr-meta{font-size:12px;color:#94a3b8}
-.stage{flex:1;display:flex;align-items:center;justify-content:center;padding:22px 14px}
-.card{width:min(388px,100%);background:#fff;border:1px solid #e2e8f0;border-radius:10px;box-shadow:0 10px 28px rgba(15,23,42,.08);padding:28px 28px 22px}
-.card h1{margin:0 0 6px;font-size:20px;color:#0f172a}
-.card p{margin:0 0 18px;font-size:13px;color:#64748b}
-.fld{margin-bottom:14px}
-.fld label{display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:5px}
-.fld input{width:100%;height:38px;border:1px solid #cbd5e1;border-radius:6px;padding:0 11px;font-size:14px;outline:none}
-.fld input:focus{border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.12)}
-.btn{width:100%;height:40px;border:0;border-radius:6px;background:#2563eb;color:#fff;font-size:14px;font-weight:600;cursor:pointer;margin-top:4px}
-.btn:hover{background:#1d4ed8}
-.chips{margin-top:16px;padding-top:14px;border-top:1px solid #f1f5f9;display:flex;gap:8px;justify-content:center;font-size:11.5px;color:#475569}
-.chips span{background:#f8fafc;border:1px solid #e2e8f0;padding:3px 9px;border-radius:99px}
-</style>
-</head>
-<body>
-<header class="hdr">
-  <div class="hdr-brand">
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-      <path d="M21 4L3 11.5L10.5 14.5L14 21L21 4Z" fill="#3b82f6" stroke="#93c5fd" stroke-width="1.5" stroke-linejoin="round"/>
-    </svg>
-    <span>Mailu Mail Server</span>
-  </div>
-  <span class="hdr-meta">IMAP · SMTP · Webmail 2024.06</span>
-</header>
-<main class="stage">
-  <section class="card">
-    <h1>Sign in to Webmail</h1>
-    <p>Access your mailbox, sieve filters, and domain administration</p>
-    <form method="post" action="/login">
-      <!--HONEYNET_AUTH_NOTICE-->
-      <div class="fld">
-        <label for="u">Email address</label>
-        <input id="u" name="username" type="email" placeholder="user@corp.internal" autocomplete="username" required>
+<!DOCTYPE html>
+<html data-static="/static/" style="height: auto;" lang=""><head>
+<meta http-equiv="content-type" content="text/html; charset=UTF-8">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Admin page for Mailu">
+    <meta http-equiv="x-ua-compatible" content="ie=edge">
+    <title>Mailu-Admin | Mailu</title>
+    <link rel="stylesheet" href="Mailu-Admin%20Mailu_files/vendor.css">
+    <link rel="stylesheet" href="Mailu-Admin%20Mailu_files/app.css">
+
+  </head>
+  <body class="sidebar-mini layout-fixed" style="height: auto;">
+    <div class="wrapper">
+      <nav class="main-header navbar navbar-expand navbar-white navbar-light">
+        <ul class="navbar-nav">
+          <li class="nav-item">
+            <a class="nav-link" data-widget="pushmenu" href="#" role="button"><i class="fas fa-bars" title="toggle sidebar" aria-expanded="false"></i><span class="sr-only">toggle sidebar</span></a>
+          </li>
+          <li class="nav-item">
+          </li>
+        </ul>
+      </nav>
+      <aside class="main-sidebar sidebar-dark-primary nav-compact elevation-4">
+        <a class="brand-link bg-mailu-logo">
+          <img src="Mailu-Admin%20Mailu_files/mailu.png" alt="Mailu" class="brand-image mailu-logo img-circle elevation-3" width="33" height="33">
+          <span class="brand-text font-weight-light">Mailu</span>
+        </a><div class="sidebar text-sm" style="overflow-y: auto;">
+  <nav class="mt-2">
+    <ul class="nav nav-pills nav-sidebar flex-column" role="menu">
+    <li class="nav-header text-uppercase text-primary" role="none">转到</li>
+      <li class="nav-item" role="none">
+        <a href="https://mailu.io/" target="_blank" class="nav-link" role="menuitem" rel="noreferrer">
+          <i class="nav-icon fa fa-globe"></i>
+          <p>网站 <i class="fas fa-external-link-alt text-xs"></i></p>
+        </a>
+      </li>
+      <li class="nav-item" role="none">
+        <a href="https://mailu.io/" target="_blank" class="nav-link" role="menuitem">
+          <i class="nav-icon fa fa-life-ring"></i>
+          <p class="text">帮助 <i class="fas fa-external-link-alt text-xs"></i></p>
+        </a>
+      </li>
+    </ul>
+  </nav>
+</div>
+      </aside>
+      <div class="content-wrapper text-sm" style="min-height: 853px;">
+        <section class="content-header">
+          <div class="container-fluid">
+            <div class="row mb-2">
+              <div class="col-sm-6">
+                <h1 class="m-0">
+登录</h1>
+                <small></small>
+              </div>
+              <div class="col-sm-6">
+              </div>
+            </div>
+          </div>
+        </section>
+        <div class="content">
+          
+<div class="row">
+  <div class="col-lg-12">
+    <div class="card card-outline card-primary">
+      <div class="card-header border-0">
       </div>
-      <div class="fld">
-        <label for="p">Password</label>
-        <input id="p" name="password" type="password" placeholder="Enter your password" autocomplete="current-password" required>
+      <div class="card-body">
+<form class="form" method="post" role="form" action="/login">
+  
+  <div class="form-group">
+    <div class="row">
+      <div class="col-lg-12 col-xs-12 ">
+          
+    <label for="email">电子邮件</label>
+      <input class="form-control" id="email" type="text" name="username" required="" type="text">
       </div>
-      <button class="btn" type="submit">Sign in</button>
-    </form>
-    <div class="chips">
-      <span>IMAPS :993</span>
-      <span>Submission :587</span>
-      <span>Rspamd Active</span>
     </div>
-  </section>
-</main>
-</body>
-</html>
+  </div>
+  
+  <div class="form-group">
+    <div class="row">
+      <div class="col-lg-12 col-xs-12 ">
+          
+    <label for="pw">密码</label>
+      <input class="form-control" id="pw" name="password" required="" type="password" value="">
+      </div>
+    </div>
+  </div>
+  
+  <div class="form-group">
+    <div class="row">
+      <div class="col-lg-12 col-xs-12 ">
+            
+    
+      <input class="btn btn-default" id="submitWebmail" name="submitWebmail" type="submit" value="登录">
+            
+      </div>
+    </div>
+  </div>
+</form>
+      </div>
+    </div>
+  </div>
+</div>
+        </div>
+      </div>
+      <footer class="main-footer">
+        Built with <i class="fa fa-heart text-danger" aria-hidden="true"></i><span class="sr-only">love</span>
+        using <a href="https://flask.palletsprojects.com/">Flask</a>
+        and <a href="https://adminlte.io/themes/v3/index3.html">AdminLTE</a>.
+        <span class="fa-pull-right">
+          <i class="fa fa-code-branch" aria-hidden="true"></i><span class="sr-only">fork</span>
+          on <a href="https://github.com/Mailu/Mailu">Github</a>
+        </span>
+      </footer>
+    <div id="sidebar-overlay"></div></div>
+    <script src="Mailu-Admin%20Mailu_files/vendor.js"></script>
+    <script src="Mailu-Admin%20Mailu_files/app.js"></script>
+
+</body></html>

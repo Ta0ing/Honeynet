@@ -1,70 +1,102 @@
 <!doctype html>
-<html lang="zh-CN">
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>科来全流量网络分析平台 · TSA 8.2</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#091526;color:#e2e8f0;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px 14px}
-.box{width:min(450px,100%);background:#0f2137;border:1px solid #1e3f66;border-radius:10px;overflow:hidden;box-shadow:0 20px 48px rgba(0,0,0,.5)}
-.wave{background:linear-gradient(135deg,#0c2d4d,#0f3d66);padding:20px 26px 16px;border-bottom:1px solid #1e4b7a}
-.wave-top{display:flex;align-items:center;gap:10px;margin-bottom:10px}
-.wave-top h1{margin:0;font-size:18px;color:#fff}
-.wave-top span{display:block;font-size:11.5px;color:#7dd3fc}
-.form{padding:24px 28px}
-.fld{margin-bottom:13px}
-.fld label{display:block;font-size:12px;color:#cbd5e1;margin-bottom:5px}
-.fld input{width:100%;height:38px;background:#081423;border:1px solid #264d78;border-radius:5px;padding:0 11px;color:#f8fafc;font-size:13.5px;outline:none}
-.fld input:focus{border-color:#0ea5e9}
-.cap{display:flex;gap:8px}
-.cap input{flex:1}
-.cap svg{width:96px;height:38px;border:1px solid #264d78;border-radius:5px;flex:none}
-.btn{width:100%;height:40px;margin-top:6px;border:0;border-radius:5px;background:linear-gradient(90deg,#0284c7,#0ea5e9);color:#fff;font-size:14px;font-weight:600;cursor:pointer}
-.foot{background:#081423;border-top:1px solid #1b3656;padding:10px 20px;font-size:11.5px;color:#7dd3fc;display:flex;justify-content:space-between}
-</style>
+    <meta charset="utf-8">
+
+    <title>科来网络全流量安全分析系统 - 服务器</title>
+
+    <link rel="shortcut icon" href="lang/images/favicon.ico">
+    <link rel="stylesheet" type="text/css" href="lang/stylesheet/login.css">
+    <link rel="stylesheet" type="text/css" href="lang/stylesheet/sample.css">
+
+    <!--[if lt IE 7]>
+        <script type="text/javascript" src="/libs/unitpngfix/unitpngfix.js"></script>
+	<![endif]-->
+    <script type="text/javascript" src="javascripts/jquery-1.8.0.min.js"></script>
+    <script type="text/javascript" src="javascripts/common.js"></script>
 </head>
+
 <body>
-<main class="box">
-  <div class="wave">
-    <div class="wave-top">
-      <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
-        <circle cx="16" cy="16" r="13" stroke="#38bdf8" stroke-width="1.8" fill="#0ea5e9" fill-opacity=".14"/>
-        <path d="M7 16H11L13.5 10L16.5 22L19 13L21 16H25" stroke="#7dd3fc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-      <div>
-        <h1>全流量安全分析与回溯平台</h1>
-        <span>Colasoft TSA 8.2 · 原始数据包全量留存引擎</span>
-      </div>
+    <div class="login-box">
+        <form id="loginForm" action="/login" method="post">
+            <div class="login-box-top" sample="main.web.sample.value"></div>
+            <div class="login-box-body">
+                <!--input-->
+                <div class="login-input">
+                    <table width="400" cellspacing="0" cellpadding="0" align="center">
+                        <tbody>
+                            <tr>
+                                <td width="26%" height="45" align="right" valign="middle">登录名：</td>
+                                <td width="74%" align="left" valign="middle">
+                                    <input name="username" type="text" value="" size="30" style="width:224px;" validator="username">
+                                </td>
+                            </tr>
+                            <tr>
+                                <td width="26%" height="45" align="right" valign="middle">密&nbsp;&nbsp;&nbsp;码：</td>
+                                <td width="74%" align="left" valign="middle">
+                                    <input name="password" type="password" value="" size="30" style="width:224px;">
+                                </td>
+                            </tr>
+                            <tr>
+                                <td></td>
+                                <td width="26%" height="20" align="left" valign="middle">
+                                    <font color="red" id="login_error"></font>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td width="26%" height="45" align="right" valign="middle">&nbsp;　</td>
+                                <td width="74%" align="left" valign="middle">
+                                    <button name="do-login" value="submit" class="button"></button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <!--input-->
+            </div>
+        </form>
     </div>
-    <svg viewBox="0 0 380 34" fill="none" style="width:100%;height:auto">
-      <path d="M2 24C28 24 38 8 62 8C86 8 98 26 124 26C150 26 164 6 190 6C216 6 230 25 256 25C282 25 296 10 322 10C348 10 360 22 378 22" stroke="#38bdf8" stroke-width="1.6"/>
-      <path d="M2 28C40 28 54 16 90 16C126 16 142 29 182 29C222 29 240 14 282 14C324 14 342 27 378 27" stroke="#0284c7" stroke-width="1.2" stroke-dasharray="3 2"/>
-    </svg>
-  </div>
-  <div class="form">
-    <form method="post" action="/login">
-      <!--HONEYNET_AUTH_NOTICE-->
-      <div class="fld"><label for="u">分析员账号</label><input id="u" name="username" type="text" placeholder="请输入账号" autocomplete="username" required></div>
-      <div class="fld"><label for="p">登录口令</label><input id="p" name="password" type="password" placeholder="请输入口令" autocomplete="current-password" required></div>
-      <div class="fld">
-        <label for="c">验证码</label>
-        <div class="cap">
-          <input id="c" name="captcha" type="text" placeholder="验证码" maxlength="6" autocomplete="off">
-          <svg viewBox="0 0 96 38">
-            <rect width="96" height="38" fill="#081423"/>
-            <path d="M6 12L90 28" stroke="#1e3f66" stroke-width="1.3"/>
-            <text x="14" y="25" fill="#38bdf8" font-size="17" font-weight="700" font-family="monospace">4</text>
-            <text x="35" y="26" fill="#f8fafc" font-size="17" font-weight="700" font-family="monospace">P</text>
-            <text x="56" y="24" fill="#7dd3fc" font-size="17" font-weight="700" font-family="monospace">9</text>
-            <text x="76" y="26" fill="#bae6fd" font-size="17" font-weight="700" font-family="monospace">D</text>
-          </svg>
-        </div>
-      </div>
-      <button class="btn" type="submit">登 录 分 析 平 台</button>
-    </form>
-  </div>
-  <div class="foot"><span>旁路镜像: 10GbE SFP+</span><span>丢包率: 0.00%</span></div>
-</main>
+    <div class="login-box-foot"></div>
+
+    <div class="foottext">
+        <div class="copytext">(c) 2011 - 2019 科来 版权所有 保留所有权利</div>
+    </div>
+    <script>
+        $(document).keydown(function(event) {
+                if (event.which == 13) {
+                    $("[name='do-login']").trigger("click");
+                }
+            })
+            .ready(function() {
+                if ($(".login-box-top").attr("sample") == "true") {
+                    $(".login-box-top").addClass("login-box-top-sample");
+                }
+
+                $("[name='do-login']").bind("click", function() {
+                    if ($("input[name='username']").val() == "") {
+                        $("#login_error").text("请输入您的用户名！");
+                        return false;
+                    } else {
+                        //var pattern = /^[a-zA-Z][a-zA-Z0-9_@\-\.]{1,20}$/
+                        //if(!pattern.test($("input[name='username']").val())){
+                        if (!username($("input[name='username']"))) {
+                            $("#login_error").text("无效用户名!" + "数字，英文字母和以下4个符号‘_’、‘@’、‘.’、‘-’组成，长度不能超过20个字符。");
+                            return false;
+                        }
+                        var redirect = getUrlParams("redirect");
+                        if (redirect) {
+                            $('#loginForm').attr("action", "index.html?redirect=" + redirect);
+                        }
+                        $('#loginForm').submit();
+                        return true;
+                    }
+                    return true;
+                });
+            });
+    </script>
+
 </body>
+
 </html>

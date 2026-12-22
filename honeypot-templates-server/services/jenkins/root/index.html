@@ -1,67 +1,48 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sign in [Jenkins]</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#f8fafc;color:#14141f;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column}
-.hdr{background:#1f2937;color:#fff;padding:11px 24px;display:flex;justify-content:space-between;align-items:center}
-.hdr-brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px}
-.hdr-ver{font-size:12px;color:#9ca3af}
-.stage{flex:1;display:flex;align-items:center;justify-content:center;padding:24px 16px}
-.card{width:min(360px,100%);background:#fff;border:1px solid #e5e7eb;border-radius:10px;box-shadow:0 6px 22px rgba(15,23,42,.07);padding:30px 28px 24px}
-.emblem{text-align:center;margin-bottom:18px}
-.emblem svg{width:50px;height:50px;margin-bottom:8px}
-.emblem h1{margin:0;font-size:20px;font-weight:600;color:#14141f}
-.fld{margin-bottom:14px}
-.fld label{display:block;font-size:13px;font-weight:600;color:#374151;margin-bottom:5px}
-.fld input{width:100%;height:38px;border:1px solid #cbd5e1;border-radius:6px;padding:0 11px;font-size:14px;background:#f9fafb;outline:none}
-.fld input:focus{border-color:#0b6aa2;background:#fff}
-.chk{display:flex;align-items:center;gap:7px;font-size:12.5px;color:#4b5563;margin:4px 0 16px}
-.btn{width:100%;height:38px;border:0;border-radius:6px;background:#0b6aa2;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
-.btn:hover{background:#095684}
-.foot{margin-top:16px;text-align:center;font-size:11.5px;color:#6b7280}
-</style>
+<!DOCTYPE html>
+<html lang="en-US">
+
+<head resURL="/static/2a8f0b60" data-rooturl data-resurl="/static/2a8f0b60" data-imagesurl="/static/2a8f0b60/images">
+  <title>Sign in [Jenkins]</title>
+  <meta name="ROBOTS" content="NOFOLLOW">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="./static/2a8f0b60/css/simple-page.css" type="text/css">
+  <link rel="stylesheet" href="./static/2a8f0b60/css/simple-page.theme.css" type="text/css">
+  <link rel="stylesheet" href="./static/2a8f0b60/css/simple-page-forms.css" type="text/css">
 </head>
+
 <body>
-<header class="hdr">
-  <div class="hdr-brand">
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-      <circle cx="12" cy="12" r="10" fill="#d33833"/>
-      <path d="M8 14L12 10L16 14M12 10V17" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    </svg>
-    <span>Jenkins</span>
-  </div>
-  <span class="hdr-ver">Jenkins 2.462.3 LTS</span>
-</header>
-<main class="stage">
-  <section class="card">
-    <div class="emblem">
-      <svg viewBox="0 0 50 50" fill="none">
-        <circle cx="25" cy="25" r="22" fill="#fef2f2" stroke="#d33833" stroke-width="2"/>
-        <circle cx="25" cy="20" r="7" fill="#1f2937"/>
-        <path d="M14 37C15.5 31 19.8 28 25 28C30.2 28 34.5 31 36 37" fill="#1f2937"/>
-        <path d="M21 30L25 34L29 30" stroke="#d33833" stroke-width="2" stroke-linecap="round"/>
-      </svg>
-      <h1>Sign in to Jenkins</h1>
+  <div class="simple-page" role="main">
+    <div class="modal login">
+      <div id="loginIntroDefault">
+        <div class="logo"></div>
+        <h1>Welcome to Jenkins!</h1>
+      </div>
+      <form method="post" name="login" action="login">
+        <div class="formRow"><input autocorrect="off" autocomplete="off" name="username" id="j_username"
+            placeholder="Username" type="text" class="normal" autocapitalize="off" aria-label="Username"></div>
+        <div class="formRow"><input name="password" placeholder="Password" type="password" class="normal"
+            aria-label="Password"></div><input name="from" type="hidden">
+        <div class="submit formRow"><input name="Submit" type="submit" value="Sign in" class="submit-button primary ">
+        </div>
+        <script type="text/javascript">
+          document.getElementById('j_username').focus();
+          var checkBoxClick = function (event) {
+            document.getElementById('remember_me').click();
+          }
+        </script>
+        <div class="Checkbox Checkbox-medium"><label class="Checkbox-wrapper"><input type="checkbox" id="remember_me"
+              name="remember_me">
+            <div class="Checkbox-indicator"><svg xmlns="http://www.w3.org/2000/svg" height="25" class="svg-icon check"
+                focusable="false" viewBox="0 0 24 24" width="25">
+                <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
+              </svg></div>
+            <div class="Checkbox-text">Keep me signed in</div>
+          </label></div>
+      </form>
+      <div class="footer"></div>
     </div>
-    <form method="post" action="/j_security_check">
-      <!--HONEYNET_AUTH_NOTICE-->
-      <div class="fld">
-        <label for="u">Username</label>
-        <input id="u" name="j_username" type="text" autocomplete="username" required>
-      </div>
-      <div class="fld">
-        <label for="p">Password</label>
-        <input id="p" name="j_password" type="password" autocomplete="current-password" required>
-      </div>
-      <label class="chk"><input type="checkbox" name="remember_me" value="on"> Keep me signed in</label>
-      <button class="btn" type="submit">Sign in</button>
-    </form>
-    <div class="foot">14 Build Executors Online · Build Queue: 0</div>
-  </section>
-</main>
+  </div>
+
 </body>
+
 </html>
