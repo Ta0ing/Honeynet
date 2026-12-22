@@ -2,8 +2,11 @@
 // one-click Clone to Custom YAML, and Templates Live YAML Preview Studio
 // across Light & Dark themes with zero horizontal overflow.
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || '../web/node_modules/playwright-core/index.mjs');
 const base = new URL(process.env.CONSOLE_URL || 'http://127.0.0.1:5186');
@@ -13,6 +16,23 @@ if (out) await mkdir(out, { recursive: true });
 
 const previewTicket = '1999999999.0123456789abcdef0123456789abcdef';
 const previewPrefix = `/api/v1/pot-services/ruoyi/preview-site/${previewTicket}`;
+const builtinNodeID = '00000000-0000-4000-8000-000000000001';
+const remoteConsoleHost = 'honeynet-console.test';
+
+// Render the preview entry and chunk through the real Go transform and sandbox
+// shim so the iframe below exercises self==top neutralization, the in-memory
+// document.cookie jar, ../ clamping, and dynamic <script src="/..."> rewriting.
+const fixtureDir = await mkdtemp(join(tmpdir(), 'honeynet-studio-fixture-'));
+execFileSync('go', ['test', '-count=1', './internal/httpapi', '-run', '^TestStudioPreviewSmokeFixture$'], {
+  cwd: fileURLToPath(new URL('..', import.meta.url)),
+  env: { ...process.env, STUDIO_PREVIEW_FIXTURE_DIR: fixtureDir, STUDIO_PREVIEW_FIXTURE_PREFIX: previewPrefix },
+  stdio: ['ignore', 'ignore', 'inherit'],
+});
+const transformedPreviewHTML = await readFile(join(fixtureDir, 'index.html'), 'utf8');
+const transformedPreviewJS = await readFile(join(fixtureDir, 'login.js'), 'utf8');
+await rm(fixtureDir, { recursive: true, force: true });
+assert.ok(transformedPreviewHTML.includes(`href="${previewPrefix}/static/css/login.min.css"`), 'Go transform must clamp ../ references into the preview prefix');
+assert.ok(!/self\s*==\s*top/.test(transformedPreviewHTML), 'Go transform must neutralize self == top');
 
 const ruoyiPreviewHTML = `<!doctype html>
 <html lang="zh-CN">
@@ -42,12 +62,6 @@ body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background:
 .ry-card h2 { margin: 0 0 8px; font-size: 18px; }
 .ry-card input { display: block; width: 100%; box-sizing: border-box; margin: 8px 0; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 4px; }
 .ry-card button { width: 100%; padding: 9px; background: #1ab394; color: #fff; border: 0; border-radius: 4px; font-weight: 600; }
-`;
-
-const ruoyiPreviewJS = `
-window.localStorage.setItem('ry_preview_boot', 'ready');
-var el = document.getElementById('ry-js-status');
-if (el) el.textContent = '多资源沙箱就绪: ' + window.localStorage.getItem('ry_preview_boot');
 `;
 
 const clonedYAML = `name: ruoyi-custom
@@ -85,7 +99,11 @@ pages:
 
 const previewCSP = "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; font-src 'self' data:; frame-src 'self'; frame-ancestors 'self'; form-action 'self'; object-src 'none'";
 
-const browser = await chromium.launch({ headless: true, channel: process.env.CHROME_CHANNEL || 'chrome' });
+const browser = await chromium.launch({
+  headless: true,
+  channel: process.env.CHROME_CHANNEL || 'chrome',
+  args: [`--host-resolver-rules=MAP ${remoteConsoleHost} 127.0.0.1`],
+});
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 960 }, timezoneId: 'Asia/Shanghai' });
   await context.routeWebSocket('**/*', () => {});
@@ -116,6 +134,12 @@ try {
       capability: 'pot.ssh',
       description: '模拟 SSH 服务 的低交互蜜罐服务',
     },
+  ];
+
+  const builtinNode = { id: builtinNodeID, name: '管理端内置节点', ip: '10.20.30.40', status: 'online', capabilities: ['pot.ac-sangfor', 'pot.http'] };
+  const potRows = [
+    { id: 'pot-ac', name: '深信服 AC 入口', node_id: builtinNodeID, node: builtinNode, service_code: 'ac-sangfor', port: 9222, desired_status: 'running', actual_status: 'running', service: { name: '深信服上网行为管理', protocol: 'tcp' }, config: { bind: '0.0.0.0' } },
+    { id: 'pot-loop', name: '本机 HTTP 种子', node_id: builtinNodeID, node: builtinNode, service_code: 'http', port: 18080, desired_status: 'running', actual_status: 'running', service: { name: 'HTTP', protocol: 'tcp' }, config: { bind: '127.0.0.1' } },
   ];
 
   const templates = [
@@ -150,22 +174,22 @@ try {
         'Cache-Control': 'private, no-store',
       };
       if (subPath === '/index.html' || subPath === '/') {
-        return route.fulfill({ status: 200, headers: previewHeaders, contentType: 'text/html; charset=utf-8', body: ruoyiPreviewHTML });
+        return route.fulfill({ status: 200, headers: previewHeaders, contentType: 'text/html; charset=utf-8', body: transformedPreviewHTML });
       }
       if (subPath === '/static/css/login.min.css') {
         return route.fulfill({ status: 200, headers: previewHeaders, contentType: 'text/css; charset=utf-8', body: ruoyiPreviewCSS });
       }
       if (subPath === '/static/js/login.js') {
-        return route.fulfill({ status: 200, headers: previewHeaders, contentType: 'application/javascript; charset=utf-8', body: ruoyiPreviewJS });
+        return route.fulfill({ status: 200, headers: previewHeaders, contentType: 'application/javascript; charset=utf-8', body: transformedPreviewJS });
       }
       return route.fulfill({ status: 404, headers: previewHeaders, contentType: 'text/plain', body: 'not found' });
     }
 
-    if (path === '/platform/branding') return reply({ system_name: 'Honeynet', system_version: '0.31.1', copyright: '© Honeynet' });
-    if (path === '/dashboard/summary') return reply({ server_healthy: true, version: '0.31.1', nodes: 1, online_nodes: 1, pots: 1, running_pots: 1, new_alerts: 0 });
+    if (path === '/platform/branding') return reply({ system_name: 'Honeynet', system_version: '0.31.2', copyright: '© Honeynet' });
+    if (path === '/dashboard/summary') return reply({ server_healthy: true, version: '0.31.2', nodes: 1, online_nodes: 1, pots: 1, running_pots: 1, new_alerts: 0 });
     if (path === '/network-domains') return reply({ items: [{ id: '00000000-0000-4000-8300-000000000001', slug: 'default', name: '默认网络域', kind: 'flat', node_count: 1, revision: 1 }], total: 1 });
     if (path === '/nodes') return reply({ items: [{ id: 'node-1', name: 'builtin-node', ip: '127.0.0.1', status: 'online', capabilities: ['pot.ruoyi', 'pot.ssh', 'pot.web-template'] }], total: 1 });
-    if (path === '/pots') return reply({ items: [], total: 0 });
+    if (path === '/pots') return reply({ items: potRows, total: potRows.length });
 
     if (path === '/pot-services' && method === 'GET') {
       return reply({ items: services, total: services.length, page: 1, page_size: 100, categories: ['CRM/ERP', '基础网络'] });
@@ -307,7 +331,9 @@ try {
     );
     const frameHandle = await iframe.elementHandle();
     const previewFrame = await frameHandle.contentFrame();
-    await previewFrame.getByText('多资源沙箱就绪: ready').waitFor();
+    await previewFrame.getByText('多资源沙箱就绪: ready / JSESSIONID=preview').waitFor();
+    await previewFrame.getByText('frame-top-ok', { exact: true }).waitFor();
+    assert.ok(previewFrame.url().includes(previewPrefix), `${theme}: preview frame escaped the preview prefix (${previewFrame.url()})`);
     assert.ok(previewAssetHits.slice(hitsBefore).includes('/static/css/login.min.css'), `${theme}: expected sub-asset CSS request`);
     assert.ok(previewAssetHits.slice(hitsBefore).includes('/static/js/login.js'), `${theme}: expected sub-asset JS request`);
 
@@ -356,6 +382,37 @@ try {
 
   await runFlowForTheme('light');
   await runFlowForTheme('dark');
+
+  // Pot access links: native ports on the built-in node (ac-sangfor :9222)
+  // and loopback-only binds that are reachable only from a local Console.
+  const endpointLinks = async (target) => {
+    await target.getByText('深信服 AC 入口', { exact: true }).first().waitFor();
+    return target.locator('a.endpoint-link').evaluateAll((links) => links.map((a) => a.getAttribute('href')));
+  };
+  await page.goto(base.origin + '/pots');
+  const localLinks = await endpointLinks(page);
+  assert.ok(localLinks.includes('https://127.0.0.1:9222/'), `local console must link ac-sangfor on :9222, got ${localLinks}`);
+  assert.ok(localLinks.includes('http://127.0.0.1:18080/'), `local console must link the loopback pot, got ${localLinks}`);
+
+  const remotePage = await context.newPage();
+  remotePage.on('pageerror', (e) => errors.push(e.message));
+  const remoteOrigin = `${base.protocol}//${remoteConsoleHost}:${base.port}`;
+  await remotePage.route(`${remoteOrigin}/**`, async (route) => {
+    const target = new URL(route.request().url());
+    if (target.pathname.startsWith('/api/v1/')) return route.fallback();
+    target.host = base.host;
+    return route.fulfill({ response: await route.fetch({ url: target.toString() }) });
+  });
+  await remotePage.goto(remoteOrigin + '/login');
+  await remotePage.evaluate(() => {
+    localStorage.setItem('honeynet_token', 'fixture-token');
+    localStorage.setItem('honeynet_user', JSON.stringify({ id: 'admin-1', username: 'admin', role: 'admin' }));
+  });
+  await remotePage.goto(remoteOrigin + '/pots');
+  const remoteLinks = await endpointLinks(remotePage);
+  assert.deepEqual(remoteLinks, [`https://${remoteConsoleHost}:9222/`], `remote console links = ${remoteLinks}`);
+  await remotePage.getByText('仅本机回环 (127.0.0.1)').first().waitFor();
+  await remotePage.close();
 
   assert.ok(previewCalls.includes('ruoyi'), 'expected preview call for ruoyi');
   assert.ok(previewCalls.includes('ssh'), 'expected preview call for ssh');

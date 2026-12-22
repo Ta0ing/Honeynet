@@ -6,13 +6,12 @@ import { api, errorMessage } from '../api';
 import PageHeader from '../components/PageHeader';
 import PersonaProfilesDrawer from '../components/PersonaProfilesDrawer';
 import PotSync from '../components/PotSync';
-import { availableBuiltinPort, BUILTIN_NODE_ID, webTemplateServices, potAccessURL, isBrowserService } from '../potAccess';
+import { availableBuiltinPort, BUILTIN_NODE_ID, webTemplateServices, potAccessURL, isBrowserService, isLoopbackBind } from '../potAccess';
 import { extractInterfaceIPs } from '../domains';
 import { formatHostPort, preferredNodeAddress } from '../presentation';
 import { loadAssetPage, LoadError, NodeAssetList, useNodeAssets } from './NodeAssets';
 import './pots.css';
 
-const localConsole = ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
 const actualStatusColors: Record<string, string> = { running: 'green', pending: 'arcoblue', stopped: 'gray', unsupported: 'orange', error: 'red' };
 const actualStatusLabels: Record<string, string> = { running: '运行中', pending: '等待节点同步', stopped: '已停止', unsupported: 'Agent 不支持', error: '运行错误' };
 const statusOptions = [{ value: '', label: '全部实际状态' }, ...Object.entries(actualStatusLabels).map(([value, label]) => ({ value, label }))];
@@ -84,6 +83,7 @@ function ListenerEndpoint({ row }: { row: any }) {
     <Typography.Text type="secondary" code copyable={Boolean(listenerEndpoint)}>{listenerEndpoint || '等待节点地址'}</Typography.Text>
     {mapped && <Typography.Text type="secondary">访问入口：{accessEndpoint}</Typography.Text>}
     {accessURL && <a className="endpoint-link" href={accessURL} target="_blank" rel="noreferrer" title={accessURL.startsWith('https://') ? '首次访问需要接受节点自签名证书' : undefined}><IconLaunch />访问蜜罐</a>}
+    {!accessURL && isLoopbackBind(row.config?.bind) && <Typography.Text type="secondary">仅本机回环 ({String(row.config.bind).trim()})</Typography.Text>}
   </div>;
 }
 
@@ -114,7 +114,7 @@ export default function Pots() {
     else updated.delete('unsettled');
     setParams(updated);
   };
-  const localDeployment = visible && !editing && selectedNodeID === BUILTIN_NODE_ID && localConsole;
+  const localDeployment = visible && !editing && selectedNodeID === BUILTIN_NODE_ID;
   const listeners = useQuery({
     queryKey: ['pots', 'builtin-listeners'],
     queryFn: ({ signal }) => builtinListeners(signal),
@@ -349,7 +349,7 @@ export default function Pots() {
         </Form.Item>}
         <div className="pot-pair">
           <Form.Item label="实例名称" field="name" rules={[{ required: true }]}><Input placeholder="例如：办公网邮件入口" /></Form.Item>
-          <Form.Item label="监听端口" field="port" rules={[{ required: true }]} extra={selectedNodeID === BUILTIN_NODE_ID && localConsole && webTemplateServices.has(selectedService) ? '本机节点会优先使用 20000–20099 空闲端口，启动后可从列表直接打开页面。' : undefined}><InputNumber min={1} max={65535} style={{ width: '100%' }} /></Form.Item>
+          <Form.Item label="监听端口" field="port" rules={[{ required: true }]} extra={selectedNodeID === BUILTIN_NODE_ID && webTemplateServices.has(selectedService) ? '本机节点会优先使用 20000–20099 空闲端口，启动后可从列表直接打开页面。' : undefined}><InputNumber min={1} max={65535} style={{ width: '100%' }} /></Form.Item>
         </div>
         <Form.Item label="监听地址 / 地址族" field="bind" initialValue="0.0.0.0" rules={[{ required: true }, { validator: (value, callback) => { const text = String(value || '').trim(); if (text === '0.0.0.0' || text === '::' || /^\d{1,3}(\.\d{1,3}){3}$/.test(text) || text.includes(':')) callback(); else callback('请输入有效 IPv4 或 IPv6 地址'); } }]} extra={`可选择节点网卡 IP 或手动输入。0.0.0.0 监听全部 IPv4，:: 通常同时接受 IPv4。${supportsFreebind ? '该节点支持 IP_FREEBIND，可直接绑定迁入的空闲 IP。' : ''}`}><Select allowCreate showSearch options={bindOptions} /></Form.Item>
         {(supportsStatusPage(selectedService) || supportsTerminal(selectedService)) &&

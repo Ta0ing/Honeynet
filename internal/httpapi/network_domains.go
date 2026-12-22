@@ -925,9 +925,11 @@ func resolveEventDomainID(db *gorm.DB, node store.Node, dstIP string, prov proto
 				}
 			}
 			// Check active Dark-IP lease on (node, dstIP).
-			var darkLease store.DarkIPLease
-			if err := db.Select("domain_id").Where("target_node_id = ? AND dark_ip = ? AND active_slot IS NOT NULL", node.ID, dstAddr.String()).First(&darkLease).Error; err == nil && darkLease.DomainID != "" {
-				return store.EffectiveDomainID(darkLease.DomainID)
+			// Limit(1).Find keeps the common no-lease case out of GORM's
+			// "record not found" log, which First would emit on every event.
+			var darkLeases []store.DarkIPLease
+			if result := db.Select("domain_id").Where("target_node_id = ? AND dark_ip = ? AND active_slot IS NOT NULL", node.ID, dstAddr.String()).Limit(1).Find(&darkLeases); result.Error == nil && result.RowsAffected > 0 && darkLeases[0].DomainID != "" {
+				return store.EffectiveDomainID(darkLeases[0].DomainID)
 			}
 		}
 	}

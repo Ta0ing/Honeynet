@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert, Button, Drawer, Form, Input, InputNumber, Message, Modal, Radio, Select, Space, Spin, Table, Tag, Typography,
 } from '@arco-design/web-react';
@@ -31,12 +31,13 @@ export default function Services() {
   const [selectedNodeID, setSelectedNodeID] = useState('');
   const [selectedServiceCode, setSelectedServiceCode] = useState('');
   const [form] = Form.useForm();
+  const autoPort = useRef(false);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const role = useAuth((state) => state.user?.role);
   const query = useQuery<any>({ queryKey: ['services', 'catalog', category, keyword], queryFn: () => loadServices(category, keyword) });
   const allServices = useQuery<any>({ queryKey: ['services', 'deploy-catalog'], queryFn: () => loadServices('', '') });
-  const pots = useQuery<any>({ queryKey: ['pots', 'service-counts'], queryFn: () => api.get('/pots?page_size=100'), refetchInterval: deployVisible ? 2_000 : 10_000 });
+  const pots = useQuery<any>({ queryKey: ['pots', 'service-counts'], queryFn: () => api.get('/pots?page_size=200'), refetchInterval: deployVisible ? 2_000 : 10_000 });
   const nodes = useQuery<any>({ queryKey: ['nodes', 'deploy-options'], queryFn: () => api.get('/nodes?page_size=200'), refetchInterval: 15_000 });
   const templates = useQuery<any>({ queryKey: ['templates', 'deploy-options'], queryFn: () => api.get('/pot-templates?page_size=200') });
 
@@ -64,7 +65,7 @@ export default function Services() {
   const runningByService = useMemo(() => {
     const result = new Map<string, any>();
     (pots.data?.items || []).forEach((pot: any) => {
-      if (pot.actual_status === 'running' && isBrowserService(pot.service_code) && !result.has(pot.service_code)) result.set(pot.service_code, pot);
+      if (pot.actual_status === 'running' && isBrowserService(pot.service_code) && !result.has(pot.service_code) && Boolean(potAccessURL(pot))) result.set(pot.service_code, pot);
     });
     return result;
   }, [pots.data]);
@@ -85,8 +86,17 @@ export default function Services() {
       ? availableBuiltinPort(service.code, service.default_port, pots.data?.items || [])
       : service.default_port;
     form.setFieldsValue({ service_code: service.code, name: `${service.name} 蜜罐`, port, template_id: undefined });
+    autoPort.current = true;
     setSelectedServiceCode(service.code);
   };
+
+  // Keep the suggested built-in port in step with the pot inventory (it may
+  // still be loading when the modal opens) until the operator edits it.
+  useEffect(() => {
+    if (!deployVisible || !autoPort.current || selectedNodeID !== BUILTIN_NODE_ID || !selectedService || !pots.data) return;
+    const port = availableBuiltinPort(selectedService.code, selectedService.default_port, pots.data.items || []);
+    if (form.getFieldValue('port') !== port) form.setFieldValue('port', port);
+  }, [deployVisible, selectedNodeID, selectedService, pots.data, form]);
 
   const openDeploy = (service?: any) => {
     form.resetFields();
@@ -102,7 +112,7 @@ export default function Services() {
   };
 
   const deploy = useMutation({
-    mutationFn: (values: any) => api.post('/pots', { ...values, config: {}, desired_status: 'running' }),
+    mutationFn: (values: any) => api.post('/pots', { ...values, config: { bind: '0.0.0.0' }, desired_status: 'running' }),
     onSuccess: (item: any) => {
       Message.success(`${item.name} 已下发到节点，正在启动`);
       closeDeploy();
@@ -124,6 +134,7 @@ export default function Services() {
   });
 
   const onDeployChange = (changed: any) => {
+    if (Object.prototype.hasOwnProperty.call(changed, 'port')) autoPort.current = false;
     if (Object.prototype.hasOwnProperty.call(changed, 'node_id')) {
       const nodeID = changed.node_id || '';
       setSelectedNodeID(nodeID);

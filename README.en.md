@@ -4,7 +4,7 @@
 
 **Honeynet** is an active deception and honeynet defense platform for Linux, macOS (Darwin), Windows, and Containers — transforming passive, flat-network decoys into domain-isolated L7/L3/L2 traffic steering, zero-scan dark-IP migration, and receipt-verified forensic attribution.
 
-[Download v0.31.1](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.1) · [Architecture](#architectural-essence) · [Visual Tour (27 Screens)](#visual-console-tour) · [Invariants](#engineering-and-security-invariants) · [Platform Matrix](#components-and-platform-matrix) · [Try It on Linux](#try-it-on-linux) · [Operator Guide](docs/guide.md) · [Changelog](CHANGELOG.md)
+[Download v0.31.2](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.2) · [Architecture](#architectural-essence) · [Visual Tour (27 Screens)](#visual-console-tour) · [Invariants](#engineering-and-security-invariants) · [Platform Matrix](#components-and-platform-matrix) · [Try It on Linux](#try-it-on-linux) · [Operator Guide](docs/guide.md) · [Changelog](CHANGELOG.md)
 
 > **Authorization & Safety Notice**: Deploy Honeynet only on networks and hosts you own or have explicit written authorization to defend, in compliance with the [PolyForm Noncommercial License 1.0.0](LICENSE). Isolate management planes from deception traffic. Captured events store raw payloads and display unredacted by default — review [access controls and event redaction](docs/guide.md#规则与敏感数据) prior to deployment.
 
@@ -119,9 +119,9 @@ Honeynet enforces strict runtime invariants so deception infrastructure never en
 | **`honeynet-agent`**<br>(100% Pure-Go `CGO_ENABLED=0`) | Requires no local database or Docker. Runs 103 honeypot services, [decoy watchers](docs/guide.md#蜜饵与被动感知), AF_PACKET scan sensing, WAF two-gate HMAC verification, Netlink / RFC 5227 dark-IP termination, and resilient store-and-forward event queues. Paired with `honeynet-agent-guard` on Linux and macOS for A/B rollback and route cleanup. | **Linux**: `amd64`, `arm64`, `386`, `arm` (ARMv7), `loong64` (`systemd`)<br>**macOS (Darwin)**: `amd64`, `arm64` (`launchd`)<br>**Windows**: `amd64`, `arm64`, `386` (Windows Service)<br>**Docker**: Immutable container ([`deploy/docker/Dockerfile.agent`](deploy/docker/Dockerfile.agent)) |
 | **`honeynet-agent relay`**<br>(Zero-PKI mTLS Relay) | Built directly into the `honeynet-agent` binary. Forwards opaque TLS 1.3 mTLS streams over stateless L4 TCP or HTTP `CONNECT` **without holding any keys/certificates or terminating TLS**, bridging isolated DMZ / VLAN / OT segments to the Server `:8443` gateway. | Identical to `honeynet-agent` (all **10 native OS/architecture targets** plus Docker containers) |
 
-> **Prebuilt Binary Releases & Source Builds ([`v0.31.1`](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.1))**:
-> - **Official GitHub Release ([`v0.31.1`](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.1))**: Prebuilt packages for all **4 Server targets** (Linux `amd64`/`arm64` `.tar.gz`, Windows `amd64`/`386` `.zip`) and all **10 standalone Pure-Go Agent targets** (Linux `386`/`amd64`/`arm`/`arm64`/`loong64`, macOS Darwin `amd64`/`arm64`, Windows `386`/`amd64`/`arm64`), accompanied by per-archive `.sha256` digests and `SHA256SUMS`.
-> - **Reproducible Source Builds**: You can also build the full archive matrix from source via `make release-server VERSION=0.31.1 ...` and `make release-agents VERSION=0.31.1` (see [Development and Verification](#development-and-verification)), or build immutable container nodes from [`deploy/docker/Dockerfile.agent`](deploy/docker/Dockerfile.agent).
+> **Prebuilt Binary Releases & Source Builds ([`v0.31.2`](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.2))**:
+> - **Official GitHub Release ([`v0.31.2`](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.2))**: Prebuilt packages for all **4 Server targets** (Linux `amd64`/`arm64` `.tar.gz`, Windows `amd64`/`386` `.zip`) and all **10 standalone Pure-Go Agent targets** (Linux `386`/`amd64`/`arm`/`arm64`/`loong64`, macOS Darwin `amd64`/`arm64`, Windows `386`/`amd64`/`arm64`), accompanied by per-archive `.sha256` digests and `SHA256SUMS`.
+> - **Reproducible Source Builds**: You can also build the full archive matrix from source via `make release-server VERSION=0.31.2 ...` and `make release-agents VERSION=0.31.2` (see [Development and Verification](#development-and-verification)), or build immutable container nodes from [`deploy/docker/Dockerfile.agent`](deploy/docker/Dockerfile.agent).
 
 ---
 
@@ -135,7 +135,7 @@ To evaluate event delivery, queue backpressure, and crash recovery without insta
 
 - Ensure `systemd`, `sudo`, `bash`, `tar`, `sha256sum`, `curl`, and `python3` (3.11+ recommended) are installed with TLS 1.3 support.
 - [Create a dedicated empty MySQL 8 database](docs/guide.md#准备数据库) and grant schema creation and migration privileges to the application account.
-- Download `honeynet-server-0.31.1-linux-amd64.tar.gz` and its matching `.sha256` file from the [v0.31.1 release page](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.1) into an empty directory (or use a source-built archive; do not use GitHub's auto-generated source tarballs).
+- Download `honeynet-server-0.31.2-linux-amd64.tar.gz` and its matching `.sha256` file from the [v0.31.2 release page](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.2) into an empty directory (or use a source-built archive; do not use GitHub's auto-generated source tarballs).
 
 This walkthrough skips ClickHouse (no Docker required) and binds the console, node gateway, and five initial honeypots strictly to `127.0.0.1` loopback. Review [network planning](docs/guide.md#规划网络) before exposing multi-node endpoints.
 
@@ -144,7 +144,7 @@ This walkthrough skips ClickHouse (no Docker required) and binds the console, no
 ```bash
 (
   set -eu
-  archive=honeynet-server-0.31.1-linux-amd64.tar.gz
+  archive=honeynet-server-0.31.2-linux-amd64.tar.gz
   sha256sum --check "$archive.sha256"
   tar -xzf "$archive"
   cd "${archive%.tar.gz}"
@@ -157,7 +157,7 @@ This walkthrough skips ClickHouse (no Docker required) and binds the console, no
       --console-tls --listen 127.0.0.1:8080 --public-url https://127.0.0.1:8080 \
       --agent-listen 127.0.0.1:8443 --agent-public-url https://127.0.0.1:8443
   '
-  sudo python3 scripts/check-first-boot.py --version 0.31.1 --console-port 8080
+  sudo python3 scripts/check-first-boot.py --version 0.31.2 --console-port 8080
 )
 ```
 
@@ -185,7 +185,7 @@ honeynet-agent --config /etc/honeynet/agent.json \
 
 ### Windows Setup
 
-Prepare MySQL 8 on a fresh Windows host with TLS 1.3 support and open PowerShell as Administrator. Download `honeynet-server-0.31.1-windows-amd64.zip` (or a source-built archive) alongside its `.zip.sha256` file, verify the digest via `Get-FileHash -Algorithm SHA256` before extracting, and follow the [Windows installation guide](docs/guide.md#windows-安装). For a local trial, run `.\scripts\install-server.ps1` with loopback addresses, `-ConsoleTLS`, and `-LocalBuiltin`.
+Prepare MySQL 8 on a fresh Windows host with TLS 1.3 support and open PowerShell as Administrator. Download `honeynet-server-0.31.2-windows-amd64.zip` (or a source-built archive) alongside its `.zip.sha256` file, verify the digest via `Get-FileHash -Algorithm SHA256` before extracting, and follow the [Windows installation guide](docs/guide.md#windows-安装). For a local trial, run `.\scripts\install-server.ps1` with loopback addresses, `-ConsoleTLS`, and `-LocalBuiltin`.
 
 ### Upgrades and Recovery
 
@@ -200,8 +200,8 @@ Run from the repository root with Go `1.26.12`, Node.js `22.19.0+`, npm, Python 
 ```bash
 npm --prefix web ci --ignore-scripts
 make test
-make release-server VERSION=0.31.1 TARGET_OS=linux TARGET_ARCH=amd64
-make release-agents VERSION=0.31.1
+make release-server VERSION=0.31.2 TARGET_OS=linux TARGET_ARCH=amd64
+make release-agents VERSION=0.31.2
 ```
 
 Release archives and `.sha256` files are emitted to `dist/`. See [Development and verification](docs/guide.md#开发与验证) (including `make test-agent-cross` and `make test-release`) and [Contributing](CONTRIBUTING.md) for full validation workflows.

@@ -1,5 +1,30 @@
 # 更新记录
 
+## [v0.31.2](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.2) · 2026-12-22
+
+本版修复真实 Chromium 全量审计（67 套 Web 服务 × 直连 `WebTemplateService` 与 `<iframe sandbox="allow-scripts">` 预览双模式）暴露的资源解析、字符集与沙箱兼容问题，修正控制台内置节点蜜罐访问地址与端口分配，模板资源包 `honeypot-templates-server/` 保持零改动。
+
+### Web 模板资源解析与字符集（P0）
+
+- `WebTemplateService` 同时尝试解码路径与原始转义路径（`r.URL.EscapedPath()`），磁盘目录名含字面 `%20` 的资源（`fw-topsec` `TOPSEC%20TOS%20Web%20User%20Interface_files/` 下 `aaa.png`、`exploerscss.js`、`menu.js`、`mozilla.css`）恢复 `200`；原始路径中的 `%00`、`%2f`、`%5c` 与 `..` 段一律拒绝。
+- 查询型资源同时匹配原始、解码与方括号转义三种写法（`phpadmin` `get_scripts.js.php？scripts%5B%5D=...` 兼容 `scripts[]=` 请求）。
+- 精确匹配全部落空后，按目录项逐段大小写不敏感回退（保留 `EvalSymlinks` 根目录约束与 `.req`/`.res`/`meta.json`/`WEB-INF`/`META-INF` 屏蔽），修复 Linux ext4 上 `oa` `Main/images/…`→`Main/Images/…`、`esxi` `virtualDiskPmem.png`→`virtualDiskPMem.png` 的 `404`。
+- `config.json` 入口位于子目录时（`jumpserver` `core/auth/login/index.html`），未命中的请求依次回退至入口各级父目录，`../../jsi18n` 正确命中 `core/jsi18n`。
+- `.res` 未声明 `Content-Type` 的文本类资源先校验 UTF-8 合法性（4 MiB 内全量、超出按符文对齐前缀），非法时输出 `charset=gb18030`，修复 `fw-topsec`、`oa`、`router-h3c`、`router-tplink` 的 GBK 中文乱码。
+
+### 服务沙箱预览工作台（P0）
+
+- 预览站点同步上述四项解析与字符集修复，并按资源虚拟目录解析 HTML 属性与 CSS `url()`/`@import` 中的 `./`、`../` 相对引用（钳制于模板根并保留查询串与片段），消除 `coremail`、`electric`、`iot-hikcam`、`joomla`、`oa-gov` 越出票据目录导致的 `403`。
+- 防嵌套脚本中和补全 `self == top`/`top === window`（→ `true`）与 `!=`/`!==`（→ `false`）、`window.parent`、裸 `top.<属性>`/`parent.<属性>`（文件存在同名局部变量时跳过，忽略 `.top`、`.parent()` 与 `top.gif` 等资源名），修复 `phpadmin` 每秒约 70 次的无限重载及 `isport`、`router-ruijie`、`uniaccess-lr` 的沙箱越权。
+- 沙箱垫片新增不透明源 `document.cookie` 内存 Cookie 罐，并接管 `setAttribute` 与 `<script>`/`<link>`/`<img>`/`<iframe>`/`<form>` 的 `src`/`href`/`action` 赋值（根路径加前缀、`../` 钳制），修复 `router-ikuai` 白屏与 10 套服务的 `SecurityError`。
+- `resolveEventDomainID` 查询暗 IP 租约改用 `Limit(1).Find`，空表时不再每秒输出 GORM `record not found` 日志。
+
+### 控制台访问地址与部署
+
+- 移除遗留 Docker 端口映射表：内置节点蜜罐一律使用实际监听端口生成访问地址（`ac-sangfor` `:9222`、`ruoyi` `:9213`、`:80`、`:8080` 等），远程节点使用 `preferredNodeAddress`，并尊重 `config.bind`；`127.0.0.1`/`::1` 回环监听仅在本机控制台显示链接，其他情况在列表标注“仅本机回环”。
+- 远程访问控制台时在内置节点创建 Web 蜜罐同样默认分配 `20000–20099` 空闲端口；服务管理页仅对可访问实例显示“打开”，部署时提交 `bind: 0.0.0.0`、按 200 条加载实例并在数据加载后刷新建议端口。
+- 新增解析、字符集、相对路径钳制、防嵌套中和与真实沙箱 iframe（Cookie 罐、动态脚本、访问地址）回归测试，同步 `v0.31.2` 版本标识、三语首页与操作手册，重新采集控制台截图并构建全部 14 个平台发行包。
+
 ## [v0.31.1](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.1) · 2026-12-22
 
 本版将 `honeypot-templates-server/services/` 下全部 67 套内置 Web 服务全面恢复为生产级实采多资源资产树（2,987 个真实 HTML / CSS / JS / 图像 / 字体 / `favicon.ico` / `.res` 文件），彻底移除诱捕端口上的合成 CSP / `X-Content-Type-Options` 头指纹与合成登录后工作台，升级多协议（`Form` / `JSON` / `Multipart` / `Basic` / `Bearer`）凭据提取联动 Server 端染色因果溯源，新增基于 HMAC-SHA256 短期票据的控制台多资源 `<iframe sandbox="allow-scripts">` 服务沙箱预览工作台，并同步刷新三语首页与全部 27 幅 `2880×1800` Retina 控制台全景截图。

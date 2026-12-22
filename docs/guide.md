@@ -1,6 +1,6 @@
 # Honeynet 操作手册
 
-适用于 v0.31.1。[返回首页](../README.md) · [v0.31.1 发行附件](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.1) · [版本变更](../CHANGELOG.md) · [安全政策](../SECURITY.md)
+适用于 v0.31.2。[返回首页](../README.md) · [v0.31.2 发行附件](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.2) · [版本变更](../CHANGELOG.md) · [安全政策](../SECURITY.md)
 
 | 目标 | 从这里开始 |
 | --- | --- |
@@ -21,7 +21,7 @@ Server 提供 Web 控制台、管理 API、事件接收和节点网关。Agent �
 | Server-only 包 | 同上 | 管理端、控制台、规则与安装资源，省略 Agent 和节点下载文件 |
 | 独立 Agent 包 | Linux 386、amd64、arm、arm64、loong64，macOS amd64、arm64，Windows 386、amd64、arm64 | 节点程序、Web 资源和服务安装脚本，Linux 与 macOS 另含守护器 `honeynet-agent-guard` |
 
-以[发行页](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.1)实际提供的附件为准。也可从对应源码构建。Linux 与 macOS 包为 `.tar.gz`，Windows 包为 `.zip`。校验文件名为完整包名追加 `.sha256`（发行页另附汇总 `SHA256SUMS`），校验失败时停止安装，重新核对版本、平台和下载来源。
+以[发行页](https://github.com/Ta0ing/Honeynet/releases/tag/v0.31.2)实际提供的附件为准。也可从对应源码构建。Linux 与 macOS 包为 `.tar.gz`，Windows 包为 `.zip`。校验文件名为完整包名追加 `.sha256`（发行页另附汇总 `SHA256SUMS`），校验失败时停止安装，重新核对版本、平台和下载来源。
 
 ### 准备数据库
 
@@ -96,13 +96,13 @@ sudo bash -c '
 以 Windows amd64 全量包为例。准备 MySQL 8，在管理员 PowerShell 中核对摘要后解压。通过受控环境为本次安装提供 `HONEYPOT_DATABASE_DSN`。命令使用回环地址，适用于全新单机环境。
 
 ```powershell
-$archive = 'honeynet-server-0.31.1-windows-amd64.zip'
+$archive = 'honeynet-server-0.31.2-windows-amd64.zip'
 $expected = ((Get-Content -LiteralPath "$archive.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 校验失败'
 }
 Expand-Archive -LiteralPath $archive -DestinationPath .
-Set-Location -LiteralPath 'honeynet-server-0.31.1-windows-amd64'
+Set-Location -LiteralPath 'honeynet-server-0.31.2-windows-amd64'
 .\scripts\install-server.ps1 -LocalBuiltin -ConsoleTLS `
     -Listen '127.0.0.1:8080' -PublicURL 'https://127.0.0.1:8080' `
     -AgentListen '127.0.0.1:8443' -AgentPublicURL 'https://127.0.0.1:8443'
@@ -177,7 +177,7 @@ Agent 在状态目录的 `pot-revision.json` 保存节点 ID、已接收版本�
 
 ### 服务目录
 
-v0.31.1 新装目录包含 111 个服务条目。静态 Web 配置共 68 项，其中 67 项有完整资源可供启动。加上 36 项原生服务，使用完整资源包的 Agent 可上报 103 项服务能力。实际选择以目标节点上报为准。下表列出原生服务和常见事件，供查询时对照。
+v0.31.2 新装目录包含 111 个服务条目。静态 Web 配置共 68 项，其中 67 项有完整资源可供启动。加上 36 项原生服务，使用完整资源包的 Agent 可上报 103 项服务能力。实际选择以目标节点上报为准。下表列出原生服务和常见事件，供查询时对照。
 
 | 服务 | 可观察的行为 | 事件示例 |
 | --- | --- | --- |
@@ -349,7 +349,7 @@ security:
 
 ### 离线定位与威胁情报
 
-- **IPIP 城市库需另行部署。** v0.31.1 安装包不含该数据库，构建也不会自动收录本地数据库。请先获得相应授权。首次安装可通过 Linux 的 `--ipip-db` 或 Windows 的 `-IPIPDBPath` 指定文件。在已有部署上，核对 Server 的 `geoip.ipip_db_path` 和 `geoip.language`，或使用 `HONEYPOT_IPIP_DB_PATH`、`HONEYPOT_IPIP_LANGUAGE`。已配置的数据库无法加载时 Server 会拒绝启动。
+- **IPIP 城市库需另行部署。** v0.31.2 安装包不含该数据库，构建也不会自动收录本地数据库。请先获得相应授权。首次安装可通过 Linux 的 `--ipip-db` 或 Windows 的 `-IPIPDBPath` 指定文件。在已有部署上，核对 Server 的 `geoip.ipip_db_path` 和 `geoip.language`，或使用 `HONEYPOT_IPIP_DB_PATH`、`HONEYPOT_IPIP_LANGUAGE`。已配置的数据库无法加载时 Server 会拒绝启动。
 - 启用 **IPv4 / IPv6 情报**时，在 Server 的 `threat_intelligence` 配置段指定 `enabled` 和 `database_path`。事件可显示情报等级、网络类型和行为标签，历史记录读取时也会查询当前本地库。地址查询在本机完成，未命中不能证明地址安全。
 - 需要**定时更新**时，在同一配置段指定 `download_url` 和 `update_interval`，默认周期为 24 小时。另用受保护的环境提供 `HONEYPOT_THREAT_INTEL_ARCHIVE_PASSWORD`。Linux 服务支持 `/etc/honeynet/threat-intelligence.env`。请勿把解压材料写入仓库或公开示例。少于 10 万条的数据库会标注覆盖有限。候选库记录降幅超过一半或导出时间发生倒退时保留原库。
 
@@ -424,21 +424,21 @@ make dev-server
 
 另开终端运行 `make dev-web`。Vite 默认使用 5173，代理 API 和 WebSocket 到 `http://localhost:8080`。开发命令监听所有接口，仅限隔离网络。希望只监听本机时，可改用 `(cd web && ./node_modules/.bin/vite --host 127.0.0.1)`。后端也应相应设置 `HONEYPOT_ADDR` 和 `HONEYPOT_AGENT_ADDR`。若需由 Server 直接托管前端，先执行 `npm --prefix web run build`。
 
-需要从开发控制台分发 Agent 时，执行 `make agents VERSION=0.31.1-dev` 生成 `downloads/` 下的各平台程序和模板包。已有隔离节点配置时，可使用 `make dev-agent` 读取 `./tmp/agent.json`。开发配置与节点状态应保留在版本管理之外。
+需要从开发控制台分发 Agent 时，执行 `make agents VERSION=0.31.2-dev` 生成 `downloads/` 下的各平台程序和模板包。已有隔离节点配置时，可使用 `make dev-agent` 读取 `./tmp/agent.json`。开发配置与节点状态应保留在版本管理之外。
 
 ### 构建发布包
 
-正式构建 v0.31.1 时，应从已通过验证的最终 `master` 提交构建，显式指定 `VERSION=0.31.1`，并核对发布标签与构建使用同一提交（省略 `VERSION` 时默认生成 `0.31.1-dev` 开发包）。
+正式构建 v0.31.2 时，应从已通过验证的最终 `master` 提交构建，显式指定 `VERSION=0.31.2`，并核对发布标签与构建使用同一提交（省略 `VERSION` 时默认生成 `0.31.2-dev` 开发包）。
 
 ```bash
-make release-server VERSION=0.31.1 TARGET_OS=linux TARGET_ARCH=amd64
-make release-server-only VERSION=0.31.1 TARGET_OS=linux TARGET_ARCH=amd64
-make release-server VERSION=0.31.1 TARGET_OS=windows TARGET_ARCH=amd64
-make release-agent VERSION=0.31.1 TARGET_OS=linux TARGET_ARCH=arm64
-make release-agents VERSION=0.31.1
+make release-server VERSION=0.31.2 TARGET_OS=linux TARGET_ARCH=amd64
+make release-server-only VERSION=0.31.2 TARGET_OS=linux TARGET_ARCH=amd64
+make release-server VERSION=0.31.2 TARGET_OS=windows TARGET_ARCH=amd64
+make release-agent VERSION=0.31.2 TARGET_OS=linux TARGET_ARCH=arm64
+make release-agents VERSION=0.31.2
 ```
 
-每条命令独立运行。全量 Linux amd64 包为 `dist/honeynet-server-0.31.1-linux-amd64.tar.gz`，摘要文件追加 `.sha256`。`release-agents` 构建全部 10 个节点目标。`make build` 仅构建当前平台的开发程序与前端，不能替代发行包。
+每条命令独立运行。全量 Linux amd64 包为 `dist/honeynet-server-0.31.2-linux-amd64.tar.gz`，摘要文件追加 `.sha256`。`release-agents` 构建全部 10 个节点目标。`make build` 仅构建当前平台的开发程序与前端，不能替代发行包。
 
 ### 测试选择
 

@@ -1,13 +1,6 @@
-export const BUILTIN_NODE_ID = '00000000-0000-4000-8000-000000000001';
+import { preferredNodeAddress } from './presentation';
 
-const builtinHostPorts: Record<number, number> = {
-  80: 8088,
-  22: 2222,
-  23: 2323,
-  6379: 16379,
-  3306: 3307,
-  8080: 18080,
-};
+export const BUILTIN_NODE_ID = '00000000-0000-4000-8000-000000000001';
 
 const localWebPortStart = 20000;
 const localWebPortEnd = 20099;
@@ -28,6 +21,8 @@ export const webTemplateServices = new Set<string>([
 
 const browserServices = new Set<string>([...webTemplateServices, 'http', 'https', 'web-template']);
 const secureBrowserServices = new Set<string>([...webTemplateServices, 'https']);
+const loopbackBinds = new Set(['127.0.0.1', '::1', 'localhost']);
+const wildcardBinds = new Set(['', '0.0.0.0', '::', '*']);
 
 export function isBrowserService(code: string) {
   return browserServices.has(code);
@@ -37,9 +32,12 @@ export function browserScheme(code: string) {
   return secureBrowserServices.has(code) ? 'https' : 'http';
 }
 
-export function builtinHostPort(port: number) {
-  if (port >= localWebPortStart && port <= localWebPortEnd) return port;
-  return builtinHostPorts[port];
+export function isLoopbackBind(bind?: unknown) {
+  return loopbackBinds.has(String(bind || '').trim());
+}
+
+export function isLocalConsole(hostname = window.location.hostname) {
+  return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(hostname);
 }
 
 export function availableBuiltinPort(serviceCode: string, defaultPort: number, rows: any[]) {
@@ -62,13 +60,23 @@ function usableHost(value?: string) {
   return host;
 }
 
+// Pots listen natively on their configured port on every node (no container
+// port mapping), so the access URL always uses row.port. Loopback-bound pots
+// are only reachable from a Console opened on the same host.
 export function potAccessURL(row: any) {
   if (!row || !isBrowserService(row.service_code)) return '';
+  const port = Number(row.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return '';
+  const scheme = browserScheme(row.service_code);
   const builtin = row.node_id === BUILTIN_NODE_ID;
-  const port = builtin ? builtinHostPort(Number(row.port)) : Number(row.port);
+  const bind = String(row.config?.bind || '').trim();
+  if (isLoopbackBind(bind)) {
+    if (!builtin || !isLocalConsole()) return '';
+    return `${scheme}://${bind === '::1' ? '[::1]' : '127.0.0.1'}:${port}/`;
+  }
   const host = builtin
-    ? usableHost(window.location.hostname || '127.0.0.1')
-    : usableHost(row.node?.ip);
-  if (!host || !port) return '';
-  return `${browserScheme(row.service_code)}://${host}:${port}/`;
+    ? usableHost(window.location.hostname || preferredNodeAddress(row.node) || '127.0.0.1')
+    : usableHost(preferredNodeAddress(row.node) || (!wildcardBinds.has(bind) ? bind : ''));
+  if (!host) return '';
+  return `${scheme}://${host}:${port}/`;
 }

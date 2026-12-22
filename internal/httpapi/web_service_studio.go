@@ -372,7 +372,23 @@ func studioReadResMeta(resPath string) (int, string, string) {
 	return status, contentType, location
 }
 
+// studioResolveContainedAsset resolves candidate beneath rootDir, falling back
+// to a case-insensitive segment match when the exact path does not exist.
 func studioResolveContainedAsset(rootDir, candidate string) (string, bool) {
+	if resolved, ok := studioResolveContainedAssetExact(rootDir, candidate); ok {
+		return resolved, true
+	}
+	if !studioSafeRelative(candidate) || studioIsBlockedPath(candidate) {
+		return "", false
+	}
+	folded, ok := studioResolveCaseInsensitive(rootDir, candidate)
+	if !ok {
+		return "", false
+	}
+	return studioResolveContainedAssetExact(rootDir, folded)
+}
+
+func studioResolveContainedAssetExact(rootDir, candidate string) (string, bool) {
 	if !studioSafeRelative(candidate) || studioIsBlockedPath(candidate) {
 		return "", false
 	}
@@ -811,6 +827,34 @@ func (a *API) previewPotService(c *gin.Context) {
 	})
 }
 
+// isPotServicePreviewSitePath reports whether urlPath addresses the
+// ticket-scoped preview site (/api/v1/pot-services/:code/preview-site/...).
+func isPotServicePreviewSitePath(urlPath string) bool {
+	rest, ok := strings.CutPrefix(urlPath, "/api/v1/pot-services/")
+	if !ok {
+		return false
+	}
+	parts := strings.SplitN(rest, "/", 3)
+	return len(parts) == 3 && parts[0] != "" && parts[1] == "preview-site"
+}
+
+// servePotServicePreviewPreflight answers CORS preflights from the opaque-origin
+// preview iframe (e.g. jQuery adding X-Requested-With to template XHRs).
+func (a *API) servePotServicePreviewPreflight(c *gin.Context) {
+	applyPreviewSiteHeaders(c.Writer.Header())
+	if !a.verifyPotPreviewTicket(strings.TrimSpace(c.Param("code")), strings.TrimSpace(c.Param("ticket")), time.Now()) {
+		c.Status(http.StatusForbidden)
+		return
+	}
+	h := c.Writer.Header()
+	h.Set("Access-Control-Allow-Methods", "GET, HEAD, POST")
+	if requested := strings.TrimSpace(c.GetHeader("Access-Control-Request-Headers")); requested != "" && len(requested) <= 1024 {
+		h.Set("Access-Control-Allow-Headers", requested)
+	}
+	h.Set("Access-Control-Max-Age", "600")
+	c.Status(http.StatusNoContent)
+}
+
 func (a *API) servePotServicePreviewSite(c *gin.Context) {
 	applyPreviewSiteHeaders(c.Writer.Header())
 
@@ -849,7 +893,7 @@ func (a *API) servePotServicePreviewSite(c *gin.Context) {
 		if !isRead {
 			rawHTML = meta.ErrorHTML
 		}
-		rendered := studioTransformPreviewHTML([]byte(rawHTML), prefix)
+		rendered := studioTransformPreviewHTML([]byte(rawHTML), prefix, "/")
 		c.Header("Content-Type", "text/html; charset=utf-8")
 		c.Header("Content-Length", strconv.Itoa(len(rendered)))
 		c.Writer.WriteHeader(http.StatusOK)
@@ -874,8 +918,15 @@ func (a *API) servePotServicePreviewSite(c *gin.Context) {
 		c.Status(http.StatusNotFound)
 		return
 	}
+	// Template packs may keep literal percent sequences (e.g. "%20") in file
+	// names, which only the raw escaped sub-path can address.
+	rawSubPath := studioPreviewRawSubPath(c.Request.URL.EscapedPath())
+	currentDir := studioPreviewCurrentDir(rawSubPath)
+	if rawSubPath == "" {
+		currentDir = studioPreviewCurrentDir(c.Param("filepath"))
+	}
 
-	assetFile, matched, foundAsset := studioResolvePreviewAsset(rootDir, entry.Index, c.Request.Method, requestPath, c.Request.URL.RawQuery, xhrJSON)
+	assetFile, matched, foundAsset := studioResolvePreviewAsset(rootDir, entry.Index, c.Request.Method, studioRequestPathVariants(requestPath, rawSubPath), c.Request.URL.RawQuery, xhrJSON)
 	if !foundAsset {
 		if !isRead && xhrJSON {
 			studioWriteUnmatchedXHRJSON(c)
@@ -921,6 +972,11 @@ func (a *API) servePotServicePreviewSite(c *gin.Context) {
 	contentType := strings.TrimSpace(resCT)
 	if contentType == "" {
 		contentType = studioInferWebAssetContentType(assetFile, head)
+		if strings.Contains(strings.ToLower(contentType), "charset=utf-8") {
+			head = studioReadCharsetSample(file, head)
+			complete := len(head) < studioCharsetSniffLimit || (statErr == nil && int64(len(head)) >= info.Size())
+			contentType = studioApplyLegacyCharset(contentType, head, complete)
+		}
 	}
 	lowerCT := strings.ToLower(contentType)
 	isBinaryImage := studioDetectBinaryImageMagic(head) != ""
@@ -941,11 +997,11 @@ func (a *API) servePotServicePreviewSite(c *gin.Context) {
 		var transformed []byte
 		switch {
 		case isHTML:
-			transformed = studioTransformPreviewHTML(raw, prefix)
+			transformed = studioTransformPreviewHTML(raw, prefix, currentDir)
 		case isCSS:
-			transformed = studioTransformPreviewCSS(raw, prefix)
+			transformed = studioTransformPreviewCSS(raw, prefix, currentDir)
 		default:
-			transformed = studioTransformPreviewJS(raw)
+			transformed = studioTransformPreviewJS(raw, prefix)
 		}
 		c.Header("Content-Type", contentType)
 		c.Header("Content-Length", strconv.Itoa(len(transformed)))
@@ -969,37 +1025,45 @@ func (a *API) servePotServicePreviewSite(c *gin.Context) {
 	}
 }
 
-func studioResolvePreviewAsset(rootDir, indexRel, method, requestPath, rawQuery string, xhrJSON bool) (string, bool, bool) {
-	cleaned := strings.TrimPrefix(path.Clean("/"+requestPath), "/")
+func studioResolvePreviewAsset(rootDir, indexRel, method string, requestPaths []string, rawQuery string, xhrJSON bool) (string, bool, bool) {
 	isRead := method == http.MethodGet || method == http.MethodHead
 
 	var candidates []string
-	if cleaned == "." || cleaned == "" {
-		if isRead {
-			candidates = append(candidates, indexRel)
+	seen := make(map[string]bool)
+	for _, requestPath := range requestPaths {
+		if studioIsBlockedPath(requestPath) {
+			continue
 		}
-	} else {
-		base := path.Base(cleaned)
-		directory := path.Dir(cleaned)
-		if isRead && rawQuery != "" {
-			for _, qCand := range studioQueryAssetCandidates(cleaned, directory, base, rawQuery) {
-				if !studioIsBlockedPath(qCand) {
-					candidates = append(candidates, qCand)
-				}
+		cleaned := strings.TrimPrefix(path.Clean("/"+requestPath), "/")
+		for _, candidate := range studioPathCandidates(cleaned, method, rawQuery, indexRel, isRead, xhrJSON) {
+			if !seen[candidate] {
+				seen[candidate] = true
+				candidates = append(candidates, candidate)
 			}
 		}
-		methodPath := path.Join(directory, method+"__"+base, "index.html")
-		candidates = append(candidates, methodPath)
-		if isRead || !xhrJSON {
-			candidates = append(candidates, cleaned)
+	}
+	var nested []string
+	for _, ancestor := range studioIndexAncestorDirs(indexRel) {
+		for _, candidate := range candidates {
+			if candidate == indexRel {
+				continue
+			}
+			if joined := path.Join(ancestor, candidate); !seen[joined] {
+				seen[joined] = true
+				nested = append(nested, joined)
+			}
 		}
 	}
-	for _, candidate := range candidates {
-		if resolved, ok := studioResolveContainedAsset(rootDir, candidate); ok {
-			return resolved, true, true
-		}
-		if resolved, ok := studioResolveContainedAsset(rootDir, path.Join(candidate, "index.html")); ok {
-			return resolved, true, true
+	for _, lookup := range []func(string, string) (string, bool){studioResolveContainedAssetExact, studioResolveContainedAsset} {
+		for _, group := range [][]string{candidates, nested} {
+			for _, candidate := range group {
+				if resolved, ok := lookup(rootDir, candidate); ok {
+					return resolved, true, true
+				}
+				if resolved, ok := lookup(rootDir, path.Join(candidate, "index.html")); ok {
+					return resolved, true, true
+				}
+			}
 		}
 	}
 	if !isRead {
@@ -1009,14 +1073,41 @@ func studioResolvePreviewAsset(rootDir, indexRel, method, requestPath, rawQuery 
 	return "", false, false
 }
 
-func studioQueryAssetCandidates(cleaned, directory, base, rawQuery string) []string {
-	out := make([]string, 0, 4)
-	out = append(out, cleaned+"？"+rawQuery)
-	if ext := path.Ext(base); ext != "" {
-		stem := strings.TrimSuffix(base, ext)
-		out = append(out, path.Join(directory, stem+"_"+rawQuery+ext))
+func studioPathCandidates(cleaned, method, rawQuery, indexRel string, isRead, xhrJSON bool) []string {
+	if cleaned == "." || cleaned == "" {
+		if isRead {
+			return []string{indexRel}
+		}
+		return nil
 	}
-	out = append(out, cleaned+"_"+rawQuery, path.Join(cleaned, rawQuery+".html"))
+	var out []string
+	base := path.Base(cleaned)
+	directory := path.Dir(cleaned)
+	if isRead && rawQuery != "" {
+		for _, qCand := range studioQueryAssetCandidates(cleaned, directory, base, rawQuery) {
+			if !studioIsBlockedPath(qCand) {
+				out = append(out, qCand)
+			}
+		}
+	}
+	out = append(out, path.Join(directory, method+"__"+base, "index.html"))
+	if isRead || !xhrJSON {
+		out = append(out, cleaned)
+	}
+	return out
+}
+
+func studioQueryAssetCandidates(cleaned, directory, base, rawQuery string) []string {
+	variants := studioQueryVariants(rawQuery)
+	out := make([]string, 0, 4*len(variants))
+	for _, query := range variants {
+		out = append(out, cleaned+"？"+query)
+		if ext := path.Ext(base); ext != "" {
+			stem := strings.TrimSuffix(base, ext)
+			out = append(out, path.Join(directory, stem+"_"+query+ext))
+		}
+		out = append(out, cleaned+"_"+query, path.Join(cleaned, query+".html"))
+	}
 	return out
 }
 
@@ -1050,17 +1141,44 @@ var (
 	rePreviewHeadOpen     = regexp.MustCompile(`(?is)<head(?:\s[^>]*)?>`)
 	rePreviewHTMLOpen     = regexp.MustCompile(`(?is)<html(?:\s[^>]*)?>`)
 
-	reFrameObjTopLoc     = regexp.MustCompile(`\b([A-Za-z_$][\w$]*)\.top\.location\b`)
-	reFrameObjParentLoc  = regexp.MustCompile(`\b([A-Za-z_$][\w$]*)\.parent\.location\b`)
-	reFrameWinParentDoc  = regexp.MustCompile(`\bwindow\.parent\.document\b`)
-	reFrameWinTop        = regexp.MustCompile(`\bwindow\.top\b`)
-	reFrameLocCompare    = regexp.MustCompile(`\b(?:top|parent)\.location(?:\.href)?\s*!==?\s*(?:window\.|self\.)?location(?:\.href)?\b`)
-	reFrameTopLoc        = regexp.MustCompile(`\btop\.location\b`)
-	reFrameParentLoc     = regexp.MustCompile(`\bparent\.location\b`)
-	reFrameTopFrames     = regexp.MustCompile(`\btop\.frames\b`)
-	reFrameSelfNotTop    = regexp.MustCompile(`\b(?:self|window)\s*(?:!==|!=)\s*(?:window\.)?top\b`)
-	reFrameTopNotSelf    = regexp.MustCompile(`\b(?:window\.)?top\s*(?:!==|!=)\s*(?:self|window)\b`)
+	// Dot-relative references ("./x", "../x") clamp at the site root on a
+	// deployed pot but would climb out of /preview-site/{ticket}/ in preview.
+	rePreviewRelQuotedAttr   = regexp.MustCompile(`(?i)\b(href|src|action|poster|background|data-src)(\s*=\s*)(?:"(\.{1,2}(?:/[^"]*)?)"|'(\.{1,2}(?:/[^']*)?)')`)
+	rePreviewRelUnquotedAttr = regexp.MustCompile(`(?i)\b(href|src|action|poster|background)(\s*=\s*)(\.{1,2}/[^\s>"']*)`)
+	rePreviewRelCSSURL       = regexp.MustCompile(`(?i)url\(\s*(["']?)(\.{1,2}/[^)\s"']*)\s*(["']?)\s*\)`)
+	rePreviewRelCSSImport    = regexp.MustCompile(`(?i)@import\s+(["'])(\.{1,2}/[^"']*)(["'])`)
+
+	reFrameObjTopLoc    = regexp.MustCompile(`\b([A-Za-z_$][\w$]*)\.top\.location\b`)
+	reFrameObjParentLoc = regexp.MustCompile(`\b([A-Za-z_$][\w$]*)\.parent\.location\b`)
+	reFrameWinTopParent = regexp.MustCompile(`\bwindow\.(?:top|parent)\b`)
+	reFrameLocCompare   = regexp.MustCompile(`\b(?:top|parent)\.location(?:\.href)?\s*!==?\s*(?:window\.|self\.)?location(?:\.href)?\b`)
+	reFrameLocEqual     = regexp.MustCompile(`\b(?:top|parent)\.location(?:\.href)?\s*===?\s*(?:window\.|self\.)?location(?:\.href)?\b`)
+	reFrameTopLoc       = regexp.MustCompile(`\btop\.location\b`)
+	reFrameParentLoc    = regexp.MustCompile(`\bparent\.location\b`)
+	reFrameTopFrames    = regexp.MustCompile(`\btop\.frames\b`)
+	reFrameLocAssign    = regexp.MustCompile(`(\blocation(?:\.href)?\s*=\s*|\blocation\.(?:replace|assign)\(\s*)(["'])(/(?:[^/"'][^"']*)?)["']`)
+	// Frame identity checks: a sandboxed preview must behave as the top-level
+	// window, so "self == top" is true and "self != top" is false.
+	reFrameTopEqSelf  = regexp.MustCompile(`(^|[^.\w$])(?:window\.)?(?:top|parent)\s*(?:===|==)\s*(?:window\.)?(?:self|window)([^.\w$]|$)`)
+	reFrameSelfEqTop  = regexp.MustCompile(`(^|[^.\w$])(?:window\.)?(?:self|window)\s*(?:===|==)\s*(?:window\.)?(?:top|parent)([^.\w$]|$)`)
+	reFrameTopNeSelf  = regexp.MustCompile(`(^|[^.\w$])(?:window\.)?(?:top|parent)\s*(?:!==|!=)\s*(?:window\.)?(?:self|window)([^.\w$]|$)`)
+	reFrameSelfNeTop  = regexp.MustCompile(`(^|[^.\w$])(?:window\.)?(?:self|window)\s*(?:!==|!=)\s*(?:window\.)?(?:top|parent)([^.\w$]|$)`)
+	reFrameBareLoc    = regexp.MustCompile(`(^|[^.\w$])(?:top|parent)\.location\b`)
+	reFrameBareMember = regexp.MustCompile("(^|[^.\\w$/\\-@#\"'`])(top|parent)\\.([A-Za-z_$][\\w$]*)")
+	// Local bindings named top/parent (var parent = node.parentNode, function
+	// (elem, parent) {...}) disable the bare member rewrite for that name.
+	reFrameLocalTop    = regexp.MustCompile(`(?:\b(?:var|let|const|function)\s+|[(,]\s*)top\s*(?:[=,;)]|$)|(?:^|[^.\w$])top\s*=[^=]`)
+	reJSStringLiteral  = regexp.MustCompile(`"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'`)
+	reFrameLocalParent = regexp.MustCompile(`(?:\b(?:var|let|const|function)\s+|[(,]\s*)parent\s*(?:[=,;)]|$)|(?:^|[^.\w$])parent\s*=[^=]`)
 )
+
+// studioFrameMemberSkip lists member names that indicate a file name or path
+// ("images/top.gif", "parent.html") rather than a window property access.
+var studioFrameMemberSkip = map[string]bool{
+	"png": true, "gif": true, "jpg": true, "jpeg": true, "bmp": true, "webp": true, "svg": true, "ico": true,
+	"css": true, "js": true, "html": true, "htm": true, "php": true, "jsp": true, "asp": true, "aspx": true,
+	"do": true, "action": true, "cgi": true, "json": true, "xml": true, "txt": true,
+}
 
 func studioPrefixRootPath(rawPath, prefix []byte) []byte {
 	if len(rawPath) == 0 || rawPath[0] != '/' {
@@ -1078,9 +1196,23 @@ func studioPrefixRootPath(rawPath, prefix []byte) []byte {
 	return out
 }
 
-func studioTransformPreviewCSS(raw []byte, prefix string) []byte {
+func studioTransformPreviewCSS(raw []byte, prefix, currentDir string) []byte {
 	pref := []byte(prefix)
-	out := rePreviewCSSURL.ReplaceAllFunc(raw, func(match []byte) []byte {
+	out := rePreviewRelCSSURL.ReplaceAllFunc(raw, func(match []byte) []byte {
+		sub := rePreviewRelCSSURL.FindSubmatch(match)
+		if len(sub) < 4 {
+			return match
+		}
+		return []byte("url(" + string(sub[1]) + studioClampRelativeRef(string(sub[2]), prefix, currentDir) + string(sub[3]) + ")")
+	})
+	out = rePreviewRelCSSImport.ReplaceAllFunc(out, func(match []byte) []byte {
+		sub := rePreviewRelCSSImport.FindSubmatch(match)
+		if len(sub) < 4 {
+			return match
+		}
+		return []byte("@import " + string(sub[1]) + studioClampRelativeRef(string(sub[2]), prefix, currentDir) + string(sub[3]))
+	})
+	out = rePreviewCSSURL.ReplaceAllFunc(out, func(match []byte) []byte {
 		sub := rePreviewCSSURL.FindSubmatch(match)
 		if len(sub) < 4 {
 			return match
@@ -1116,30 +1248,110 @@ func studioTransformPreviewCSS(raw []byte, prefix string) []byte {
 	return out
 }
 
-func studioTransformPreviewJS(raw []byte) []byte {
+func studioTransformPreviewJS(raw []byte, prefix string) []byte {
 	out := reFrameObjTopLoc.ReplaceAll(raw, []byte("${1}.self.location"))
+	// Root-relative navigation literals stay inside the preview ticket.
+	if prefix != "" {
+		out = reFrameLocAssign.ReplaceAllFunc(out, func(match []byte) []byte {
+			sub := reFrameLocAssign.FindSubmatch(match)
+			if len(sub) < 4 {
+				return match
+			}
+			return []byte(string(sub[1]) + string(sub[2]) + string(studioPrefixRootPath(sub[3], []byte(prefix))) + string(sub[2]))
+		})
+	}
 	out = reFrameObjParentLoc.ReplaceAll(out, []byte("${1}.self.location"))
-	out = reFrameWinParentDoc.ReplaceAll(out, []byte("window.self.document"))
 	out = reFrameLocCompare.ReplaceAll(out, []byte("false"))
-	out = reFrameSelfNotTop.ReplaceAll(out, []byte("false"))
-	out = reFrameTopNotSelf.ReplaceAll(out, []byte("false"))
-	out = reFrameWinTop.ReplaceAll(out, []byte("window.self"))
+	out = reFrameLocEqual.ReplaceAll(out, []byte("true"))
+	// Each identity pattern consumes one trailing delimiter, so a second pass
+	// catches adjacent comparisons such as "top==self&&self==top".
+	for range 2 {
+		out = reFrameTopEqSelf.ReplaceAll(out, []byte("${1}true${2}"))
+		out = reFrameSelfEqTop.ReplaceAll(out, []byte("${1}true${2}"))
+		out = reFrameTopNeSelf.ReplaceAll(out, []byte("${1}false${2}"))
+		out = reFrameSelfNeTop.ReplaceAll(out, []byte("${1}false${2}"))
+	}
+	out = reFrameWinTopParent.ReplaceAll(out, []byte("window.self"))
 	out = reFrameTopLoc.ReplaceAll(out, []byte("self.location"))
 	out = reFrameParentLoc.ReplaceAll(out, []byte("self.location"))
+	out = reFrameBareLoc.ReplaceAll(out, []byte("${1}self.location"))
 	out = reFrameTopFrames.ReplaceAll(out, []byte("self.frames"))
-	return out
+	// String literals (e.g. window.open features "width=1,top=2") are blanked
+	// before looking for local bindings.
+	code := reJSStringLiteral.ReplaceAll(out, []byte(`""`))
+	skipTop := reFrameLocalTop.Match(code)
+	skipParent := reFrameLocalParent.Match(code)
+	if skipTop && skipParent {
+		return out
+	}
+	return reFrameBareMember.ReplaceAllFunc(out, func(match []byte) []byte {
+		sub := reFrameBareMember.FindSubmatch(match)
+		if len(sub) < 4 || studioFrameMemberSkip[strings.ToLower(string(sub[3]))] {
+			return match
+		}
+		if (string(sub[2]) == "top" && skipTop) || (string(sub[2]) == "parent" && skipParent) {
+			return match
+		}
+		return []byte(string(sub[1]) + "self." + string(sub[3]))
+	})
 }
+
+// studioPreviewShimRewriter defines rw(u): root paths ("/x") gain the preview
+// prefix P, and dot-relative paths ("../x") are resolved against the current
+// virtual directory and clamped at the template root, as on a deployed pot.
+const studioPreviewShimRewriter = `var norm=function(p){var o=[];p.split("/").forEach(function(s){if(s===""||s===".")return;if(s===".."){o.pop();return}o.push(s)});return "/"+o.join("/")};` +
+	`var rw=function(u){if(typeof u!=="string"||u.length===0)return u;` +
+	`if(u.charCodeAt(0)===47){return u.charCodeAt(1)===47||u.indexOf(P)===0?u:P+u}` +
+	`if(u==="."||u===".."||u.indexOf("./")===0||u.indexOf("../")===0){var c=u.search(/[?#]/),pp=c<0?u:u.slice(0,c),sf=c<0?"":u.slice(c);` +
+	`var cur=String(location.pathname||"");cur=cur.indexOf(P)===0?cur.slice(P.length):"/";var d=cur.slice(0,cur.lastIndexOf("/")+1)||"/";` +
+	`var r=norm(d+pp);if(r!=="/"&&(pp==="."||pp===".."||pp.charAt(pp.length-1)==="/"))r+="/";return P+r+sf}return u};`
+
+// studioPreviewShimCookieJar replaces document.cookie with an in-memory jar
+// when the opaque sandbox origin makes cookie access throw SecurityError.
+const studioPreviewShimCookieJar = `try{void document.cookie}catch(e){var jar=Object.create(null);var cd={configurable:true,enumerable:true,` +
+	`get:function(){return Object.keys(jar).map(function(k){return k?k+"="+jar[k]:jar[k]}).join("; ")},` +
+	`set:function(v){var s=String(v),f=s.split(";")[0],i=f.indexOf("="),k=(i<0?"":f.slice(0,i)).trim(),val=(i<0?f:f.slice(i+1)).trim();` +
+	`var ma=/;\s*max-age\s*=\s*(-?\d+)/i.exec(s),ex=/;\s*expires\s*=\s*([^;]+)/i.exec(s);` +
+	`if((ma&&+ma[1]<=0)||(ex&&Date.parse(ex[1])<Date.now())){delete jar[k]}else{jar[k]=val}}};` +
+	`try{Object.defineProperty(Document.prototype,"cookie",cd)}catch(_){}try{Object.defineProperty(document,"cookie",cd)}catch(_){}}`
+
+// studioPreviewShimElements routes dynamically assigned src/href/action/poster
+// values (e.g. webpack chunk <script src="/static/js/1.js">) through rw.
+const studioPreviewShimElements = `try{window.parent=window}catch(_){}try{var RA={src:1,href:1,action:1,poster:1};var sa=Element.prototype.setAttribute;` +
+	`Element.prototype.setAttribute=function(n,v){if(typeof n==="string"&&RA[n.toLowerCase()]===1&&typeof v==="string")v=rw(v);return sa.call(this,n,v)}}catch(_){}` +
+	`[["HTMLScriptElement","src"],["HTMLLinkElement","href"],["HTMLImageElement","src"],["HTMLIFrameElement","src"],["HTMLFormElement","action"],["HTMLMediaElement","src"],["HTMLVideoElement","poster"]].forEach(function(e){` +
+	`try{var C=window[e[0]],pr=C&&C.prototype,d=pr&&Object.getOwnPropertyDescriptor(pr,e[1]);if(!d||!d.set||!d.configurable)return;` +
+	`Object.defineProperty(pr,e[1],{configurable:true,enumerable:d.enumerable,get:d.get,set:function(v){return d.set.call(this,typeof v==="string"?rw(v):v)}})}catch(_){}});`
 
 func studioBuildPreviewSandboxShim(prefix string) []byte {
 	jsPrefix, _ := json.Marshal(prefix)
-	shim := `<script>(function(P){try{window.localStorage.getItem("_")}catch(e){var mk=function(){var s=Object.create(null);return{getItem:function(k){return Object.prototype.hasOwnProperty.call(s,k)?s[k]:null},setItem:function(k,v){s[k]=String(v)},removeItem:function(k){delete s[k]},clear:function(){s=Object.create(null)},key:function(i){return Object.keys(s)[i]||null},get length(){return Object.keys(s).length}}};try{Object.defineProperty(window,"localStorage",{value:mk(),configurable:true});Object.defineProperty(window,"sessionStorage",{value:mk(),configurable:true})}catch(_){}}try{if(window.history){var ps=history.pushState,rs=history.replaceState;history.pushState=function(){try{return ps.apply(this,arguments)}catch(_){}};history.replaceState=function(){try{return rs.apply(this,arguments)}catch(_){}}}}catch(_){}var rw=function(u){return typeof u==="string"&&u.length>0&&u.charCodeAt(0)===47&&u.charCodeAt(1)!==47&&u.indexOf(P)!==0?P+u:u};if(window.fetch){var of=window.fetch;window.fetch=function(i,init){return of.call(this,typeof i==="string"?rw(i):i,init)}}if(window.XMLHttpRequest){var oo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(){if(arguments.length>1)arguments[1]=rw(arguments[1]);return oo.apply(this,arguments)}}})(` + string(jsPrefix) + `);</script>`
+	shim := `<script>(function(P){try{window.localStorage.getItem("_")}catch(e){var mk=function(){var s=Object.create(null);return{getItem:function(k){return Object.prototype.hasOwnProperty.call(s,k)?s[k]:null},setItem:function(k,v){s[k]=String(v)},removeItem:function(k){delete s[k]},clear:function(){s=Object.create(null)},key:function(i){return Object.keys(s)[i]||null},get length(){return Object.keys(s).length}}};try{Object.defineProperty(window,"localStorage",{value:mk(),configurable:true});Object.defineProperty(window,"sessionStorage",{value:mk(),configurable:true})}catch(_){}}try{if(window.history){var ps=history.pushState,rs=history.replaceState;history.pushState=function(){try{return ps.apply(this,arguments)}catch(_){}};history.replaceState=function(){try{return rs.apply(this,arguments)}catch(_){}}}}catch(_){}` + studioPreviewShimRewriter + studioPreviewShimCookieJar + studioPreviewShimElements + `if(window.fetch){var of=window.fetch;window.fetch=function(i,init){return of.call(this,typeof i==="string"?rw(i):i,init)}}if(window.XMLHttpRequest){var oo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(){if(arguments.length>1)arguments[1]=rw(arguments[1]);return oo.apply(this,arguments)}}})(` + string(jsPrefix) + `);</script>`
 	return []byte(shim)
 }
 
-func studioTransformPreviewHTML(raw []byte, prefix string) []byte {
+func studioTransformPreviewHTML(raw []byte, prefix, currentDir string) []byte {
 	pref := []byte(prefix)
 
-	out := rePreviewQuotedAttr.ReplaceAllFunc(raw, func(match []byte) []byte {
+	out := rePreviewRelQuotedAttr.ReplaceAllFunc(raw, func(match []byte) []byte {
+		sub := rePreviewRelQuotedAttr.FindSubmatch(match)
+		if len(sub) < 5 {
+			return match
+		}
+		quote, ref := "\"", string(sub[3])
+		if sub[3] == nil {
+			quote, ref = "'", string(sub[4])
+		}
+		return []byte(string(sub[1]) + string(sub[2]) + quote + studioClampRelativeRef(ref, prefix, currentDir) + quote)
+	})
+	out = rePreviewRelUnquotedAttr.ReplaceAllFunc(out, func(match []byte) []byte {
+		sub := rePreviewRelUnquotedAttr.FindSubmatch(match)
+		if len(sub) < 4 {
+			return match
+		}
+		return []byte(string(sub[1]) + string(sub[2]) + studioClampRelativeRef(string(sub[3]), prefix, currentDir))
+	})
+
+	out = rePreviewQuotedAttr.ReplaceAllFunc(out, func(match []byte) []byte {
 		sub := rePreviewQuotedAttr.FindSubmatch(match)
 		if len(sub) < 5 {
 			return match
@@ -1190,8 +1402,8 @@ func studioTransformPreviewHTML(raw []byte, prefix string) []byte {
 		return buf.Bytes()
 	})
 
-	out = studioTransformPreviewCSS(out, prefix)
-	out = studioTransformPreviewJS(out)
+	out = studioTransformPreviewCSS(out, prefix, currentDir)
+	out = studioTransformPreviewJS(out, prefix)
 
 	shim := studioBuildPreviewSandboxShim(prefix)
 	if loc := rePreviewHeadOpen.FindIndex(out); loc != nil {

@@ -386,9 +386,9 @@ func TestInferWebAssetContentTypeMagicBytesAndExtensions(t *testing.T) {
 	icoHead := []byte{0x00, 0x00, 0x01, 0x00, 0x01, 0x00}
 
 	cases := []struct {
-		name     string
-		path     string
-		head     []byte
+		name       string
+		path       string
+		head       []byte
 		wantPrefix string
 	}{
 		{"png-in-html-captcha", "/root/verify.html", pngHead, "image/png"},
@@ -445,15 +445,15 @@ func TestWebTemplateAuthenticHeadersBlockedMetadataAndXHRVersusFormPOST(t *testi
 	pngVerify := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde")
 
 	files := map[string][]byte{
-		filepath.Join(root, "index.html"):                                         []byte(indexHTML),
-		filepath.Join(root, "index.html.res"):                                     []byte(indexRes),
-		filepath.Join(root, "index.html.req"):                                     []byte("GET / HTTP/1.1\r\nCookie: secret=1\r\n"),
-		filepath.Join(root, "meta.json"):                                          []byte(`{"target":"10.0.0.1"}`),
-		filepath.Join(root, "WEB-INF", "web.xml"):                                 []byte("<web-app/>"),
-		filepath.Join(root, "META-INF", "MANIFEST.MF"):                            []byte("Manifest-Version: 1.0\n"),
-		filepath.Join(root, "verify.html"):                                        pngVerify,
-		filepath.Join(root, "static", "js", "login.js"):                           []byte("function login(){}"),
-		filepath.Join(root, "service", "POST__generateVerifyCode", "index.html"):  []byte(`{"verify":"ABCD"}`),
+		filepath.Join(root, "index.html"):                                            []byte(indexHTML),
+		filepath.Join(root, "index.html.res"):                                        []byte(indexRes),
+		filepath.Join(root, "index.html.req"):                                        []byte("GET / HTTP/1.1\r\nCookie: secret=1\r\n"),
+		filepath.Join(root, "meta.json"):                                             []byte(`{"target":"10.0.0.1"}`),
+		filepath.Join(root, "WEB-INF", "web.xml"):                                    []byte("<web-app/>"),
+		filepath.Join(root, "META-INF", "MANIFEST.MF"):                               []byte("Manifest-Version: 1.0\n"),
+		filepath.Join(root, "verify.html"):                                           pngVerify,
+		filepath.Join(root, "static", "js", "login.js"):                              []byte("function login(){}"),
+		filepath.Join(root, "service", "POST__generateVerifyCode", "index.html"):     []byte(`{"verify":"ABCD"}`),
 		filepath.Join(root, "service", "POST__generateVerifyCode", "index.html.res"): []byte(`{"status-code":200,"Content-Type":"application/json"}`),
 	}
 	for p, content := range files {
@@ -995,4 +995,166 @@ func TestProductionWebTemplatesSubAssetsBlockedMetadataAndMultiProtocolCapture(t
 			waitCredential(t, events, tc.user, tc.pass)
 		}
 	})
+}
+
+func TestWebTemplateLiteralPercentQueryVariantsCaseFoldNestedIndexAndLegacyCharset(t *testing.T) {
+	provider := newWebTemplateTestProvider(t)
+	client := webTemplateHTTPClient()
+	start := func(t *testing.T, code string) string {
+		t.Helper()
+		svc, err := New(code, provider)
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := freePort(t)
+		if err := svc.Start(context.Background(), protocol.PotTarget{ID: "pot-" + code, Service: code, Port: port, Config: map[string]any{"bind": "127.0.0.1"}}, func(protocol.Event) {}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = svc.Stop() })
+		return "https://127.0.0.1:" + strconv.Itoa(port)
+	}
+	get := func(t *testing.T, base, uri string) (*http.Response, []byte) {
+		t.Helper()
+		resp, err := client.Get(base + uri)
+		if err != nil {
+			t.Fatalf("GET %s: %v", uri, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp, body
+	}
+	expect := func(t *testing.T, base, uri, diskRel, wantCT string) {
+		t.Helper()
+		resp, body := get(t, base, uri)
+		want, err := os.ReadFile(filepath.Join(webTemplateTestRoot(), filepath.FromSlash(diskRel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusOK || !bytes.Equal(body, want) {
+			t.Fatalf("GET %s = HTTP %d (%d bytes), want 200 with %s (%d bytes)", uri, resp.StatusCode, len(body), diskRel, len(want))
+		}
+		if wantCT != "" && !strings.EqualFold(resp.Header.Get("Content-Type"), wantCT) {
+			t.Fatalf("GET %s Content-Type = %q, want %q", uri, resp.Header.Get("Content-Type"), wantCT)
+		}
+	}
+
+	t.Run("fw-topsec-literal-percent-directory", func(t *testing.T) {
+		base := start(t, "fw-topsec")
+		dir := "fw-topsec/root/TOPSEC%20TOS%20Web%20User%20Interface_files/"
+		expect(t, base, "/TOPSEC%20TOS%20Web%20User%20Interface_files/aaa.png", dir+"aaa.png", "image/png")
+		expect(t, base, "/TOPSEC%20TOS%20Web%20User%20Interface_files/exploerscss.js", dir+"exploerscss.js", "")
+		expect(t, base, "/TOPSEC%20TOS%20Web%20User%20Interface_files/menu.js", dir+"menu.js", "")
+		expect(t, base, "/TOPSEC%20TOS%20Web%20User%20Interface_files/mozilla.css", dir+"mozilla.css", "text/css; charset=gb18030")
+		// Encoded separators, NUL bytes, and traversal never reach the file system.
+		for _, uri := range []string{"/%2e%2e/%2e%2e/config.json", "/..%2f..%2fconfig.json", "/TOPSEC%20TOS%20Web%20User%20Interface_files%2faaa.png", "/index.html%00.png", "/TOPSEC%20TOS%20Web%20User%20Interface_files/..%5c..%5cconfig.json"} {
+			if resp, _ := get(t, base, uri); resp.StatusCode != http.StatusNotFound {
+				t.Fatalf("GET %s = HTTP %d, want 404", uri, resp.StatusCode)
+			}
+		}
+	})
+
+	t.Run("phpadmin-bracket-query-variants", func(t *testing.T) {
+		base := start(t, "phpadmin")
+		disk := "phpadmin/root/js/get_scripts.js.php？scripts%5B%5D=console.js&v=4.6.6"
+		expect(t, base, "/js/get_scripts.js.php?scripts%5B%5D=console.js&v=4.6.6", disk, "")
+		expect(t, base, "/js/get_scripts.js.php?scripts[]=console.js&v=4.6.6", disk, "")
+	})
+
+	t.Run("oa-esxi-case-insensitive-segments", func(t *testing.T) {
+		base := start(t, "oa")
+		expect(t, base, "/Main/images/ny/bg.gif", "oa/root/Main/Images/ny/bg.gif", "image/gif")
+		expect(t, base, "/Main/Css/css.css", "oa/root/Main/Css/css.css", "text/css; charset=gb18030")
+		esxi := start(t, "esxi")
+		expect(t, esxi, "/images/virtualDiskPmem.png", "esxi/root/images/virtualDiskPMem.png", "image/png")
+		// The directory scan reports the true on-disk casing on every file system.
+		for candidate, want := range map[string]string{
+			"Main/images/ny/bg.gif": "Main/Images/ny/bg.gif",
+			"main/IMAGES/NY/BG.GIF": "Main/Images/ny/bg.gif",
+		} {
+			got, ok := resolveCaseInsensitive(filepath.Join(webTemplateTestRoot(), "oa", "root"), candidate)
+			if !ok || got != want {
+				t.Fatalf("resolveCaseInsensitive(%q) = %q, %v; want %q", candidate, got, ok, want)
+			}
+		}
+		if got, ok := resolveCaseInsensitive(filepath.Join(webTemplateTestRoot(), "esxi", "root"), "images/virtualDiskPmem.png"); !ok || got != "images/virtualDiskPMem.png" {
+			t.Fatalf("esxi case fold = %q, %v", got, ok)
+		}
+		if _, ok := resolveCaseInsensitive(filepath.Join(webTemplateTestRoot(), "oa", "root"), "Main/images/../../../config.json"); ok {
+			t.Fatal("case fold must reject traversal segments")
+		}
+	})
+
+	t.Run("jumpserver-nested-index-ancestor", func(t *testing.T) {
+		base := start(t, "jumpserver")
+		expect(t, base, "/jsi18n", "jumpserver/root/core/jsi18n", "")
+		if got := indexAncestorDirs("core/auth/login/index.html"); strings.Join(got, ",") != "core/auth/login,core/auth,core" {
+			t.Fatalf("indexAncestorDirs = %v", got)
+		}
+	})
+
+	t.Run("router-h3c-tplink-gb18030", func(t *testing.T) {
+		h3c := start(t, "router-h3c")
+		expect(t, h3c, "/icg_helpScript.js", "router-h3c/root/icg_helpScript.js", "application/javascript; charset=gb18030")
+		expect(t, h3c, "/index.css", "router-h3c/root/index.css", "text/css; charset=gb18030")
+		tplink := start(t, "router-tplink")
+		expect(t, tplink, "/locale/en_US/lan.js", "router-tplink/root/locale/en_US/lan.js", "application/javascript; charset=gb18030")
+	})
+}
+
+func TestWebTemplateCaseFoldFixtureAndCharsetHelpers(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "Static", "Images"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "WEB-INF"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(root, "Static", "Images", "Logo.PNG"), []byte("\x89PNG\r\n\x1a\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "WEB-INF", "web.xml"), []byte("<web-app/>"), 0o644)
+	resolved, err := containedFile(root, "static/images/logo.png")
+	if err != nil || !strings.EqualFold(filepath.Base(resolved), "Logo.PNG") {
+		t.Fatalf("containedFile case fold = %q, %v", resolved, err)
+	}
+	if _, err := containedFile(root, "web-inf/web.xml"); err == nil {
+		t.Fatal("case fold must not expose WEB-INF")
+	}
+	if _, err := containedFile(root, "../"+filepath.Base(root)+"/Static/Images/Logo.PNG"); err == nil {
+		t.Fatal("containedFile must reject traversal")
+	}
+
+	gbk := []byte("body{font-family:\"\xcb\xce\xcc\xe5\"}") // "宋体" in GBK
+	if got := applyLegacyCharset("text/css; charset=utf-8", gbk, true); got != "text/css; charset=gb18030" {
+		t.Fatalf("GBK CSS charset = %q", got)
+	}
+	if got := applyLegacyCharset("text/css; charset=utf-8", []byte("body{font-family:\"宋体\"}"), true); got != "text/css; charset=utf-8" {
+		t.Fatalf("UTF-8 CSS charset = %q", got)
+	}
+	// A multi-byte rune split by a partial sample must not be mistaken for GBK.
+	split := []byte("var a='宋体'")
+	if got := applyLegacyCharset("application/javascript; charset=utf-8", split[:len(split)-2], false); got != "application/javascript; charset=utf-8" {
+		t.Fatalf("truncated UTF-8 sample charset = %q", got)
+	}
+	if got := applyLegacyCharset("image/png", gbk, true); got != "image/png" {
+		t.Fatalf("binary content type changed: %q", got)
+	}
+	if variants := webQueryVariants("scripts[]=a.js&v=1"); len(variants) != 2 || variants[1] != "scripts%5B%5D=a.js&v=1" {
+		t.Fatalf("webQueryVariants brackets = %v", variants)
+	}
+	if variants := webQueryVariants("scripts%5B%5D=a.js"); len(variants) != 2 || variants[1] != "scripts[]=a.js" {
+		t.Fatalf("webQueryVariants decoded = %v", variants)
+	}
+	if variants := webQueryVariants("p=%2e%2e/%2e%2e/x"); len(variants) != 1 {
+		t.Fatalf("webQueryVariants must drop traversal: %v", variants)
+	}
+	if got := webRequestPathVariants("/a b/c.png", "/a%20b/c.png"); len(got) != 2 || got[1] != "/a%20b/c.png" {
+		t.Fatalf("webRequestPathVariants = %v", got)
+	}
+	for _, unsafe := range []string{"/a%2fb", "/a%5Cb", "/a%00b", "/../a"} {
+		if got := webRequestPathVariants("/x", unsafe); len(got) != 1 {
+			t.Fatalf("webRequestPathVariants accepted unsafe raw path %q", unsafe)
+		}
+	}
 }

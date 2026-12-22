@@ -19,7 +19,17 @@ func (api *API) consoleRouter() *gin.Engine {
 	r := gin.New()
 	_ = r.SetTrustedProxies(nil)
 	r.Use(gin.Recovery(), requestID(), securityHeaders())
-	r.Use(cors.New(cors.Config{AllowOrigins: api.cfg.CORSOrigins, AllowMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}, AllowHeaders: []string{"Authorization", "Content-Type", "X-Request-ID"}, ExposeHeaders: []string{"X-Request-ID"}, MaxAge: 12 * time.Hour}))
+	consoleCORS := cors.New(cors.Config{AllowOrigins: api.cfg.CORSOrigins, AllowMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}, AllowHeaders: []string{"Authorization", "Content-Type", "X-Request-ID"}, ExposeHeaders: []string{"X-Request-ID"}, MaxAge: 12 * time.Hour})
+	r.Use(func(c *gin.Context) {
+		// Sandboxed preview iframes have an opaque origin and send
+		// "Origin: null" on XHR, fetch, and font requests. Those ticket-scoped,
+		// credential-free routes answer CORS themselves (see
+		// applyPreviewSiteHeaders and servePotServicePreviewPreflight).
+		if isPotServicePreviewSitePath(c.Request.URL.Path) {
+			return
+		}
+		consoleCORS(c)
+	})
 	r.GET("/healthz", api.health)
 	r.GET("/download/install.sh", api.installShell)
 	r.GET("/download/install.ps1", api.installPowerShell)
@@ -49,6 +59,7 @@ func (api *API) consoleRouter() *gin.Engine {
 	v1.GET("/pot-services/:code/preview-site/:ticket/*filepath", api.servePotServicePreviewSite)
 	v1.HEAD("/pot-services/:code/preview-site/:ticket/*filepath", api.servePotServicePreviewSite)
 	v1.POST("/pot-services/:code/preview-site/:ticket/*filepath", limitRequestBody(64<<10), api.servePotServicePreviewSite)
+	v1.OPTIONS("/pot-services/:code/preview-site/:ticket/*filepath", api.servePotServicePreviewPreflight)
 	authed := v1.Group("")
 	authed.Use(api.tokens.Middleware(), api.audit())
 	authed.GET("/auth/profile", api.profile)

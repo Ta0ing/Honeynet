@@ -1,6 +1,6 @@
 # Multi-stage immutable container image for Honeynet Agent (pure Go, CGO_ENABLED=0).
 FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine AS builder
-ARG VERSION=0.31.1-dev
+ARG VERSION=0.31.2-dev
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 

@@ -264,9 +264,9 @@ func TestWebServiceStudioPreviewSiteSecuritySubAssetsRewritingAndSizeGuard(t *te
 		filepath.Join(ryRoot, "index.html.req"):                 []byte("GET / HTTP/1.1\r\n"),
 		filepath.Join(ryRoot, "meta.json"):                      []byte(`{"ip":"10.0.0.9"}`),
 		filepath.Join(ryRoot, "WEB-INF", "web.xml"):             []byte("<web-app/>"),
-		filepath.Join(ryRoot, "verify.html"):                            pngBytes,
-		filepath.Join(ryRoot, "login_bg_rnd=00000000.png"):              pngBytes,
-		filepath.Join(ryRoot, "static", "css", "login.min.css"):         []byte(ryCSS),
+		filepath.Join(ryRoot, "verify.html"):                    pngBytes,
+		filepath.Join(ryRoot, "login_bg_rnd=00000000.png"):      pngBytes,
+		filepath.Join(ryRoot, "static", "css", "login.min.css"): []byte(ryCSS),
 		filepath.Join(ryRoot, "static", "js", "login.js"):       []byte(ryJS),
 	} {
 		if err := os.WriteFile(path, data, 0644); err != nil {
@@ -456,5 +456,228 @@ func TestWebServiceStudioPreviewSiteSecuritySubAssetsRewritingAndSizeGuard(t *te
 	w = doReq(http.MethodPost, "/api/v1/pot-services/edr-sangfor/clone-template", adminToken, map[string]string{"Content-Type": "application/json"}, []byte(`{}`))
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "TEMPLATE_TOO_LARGE_FOR_YAML") {
 		t.Fatalf("oversized edr-sangfor clone = %d, want 400 TEMPLATE_TOO_LARGE_FOR_YAML: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestWebServiceStudioPreviewRealPackAssetResolutionAndCharset(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	api, _ := newAuthedConsoleTestEnv(t)
+	if err := store.MigrateAndSeed(api.db, config.Config{AdminUsername: "admin", AdminPassword: "TestPassword123!"}); err != nil {
+		t.Fatal(err)
+	}
+	if resolveServerWebTemplatesDir() == "" {
+		t.Skip("built-in Web template pack unavailable")
+	}
+	router := api.consoleRouter()
+	packDir := resolveServerWebTemplatesDir()
+	get := func(t *testing.T, code, sub string) *httptest.ResponseRecorder {
+		t.Helper()
+		target := "/api/v1/pot-services/" + code + "/preview-site/" + api.mintPotPreviewTicket(code, time.Now()) + sub
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
+		return w
+	}
+	expect := func(t *testing.T, code, sub, diskRel, wantCT string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := get(t, code, sub)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s %s = HTTP %d, want 200", code, sub, w.Code)
+		}
+		if diskRel != "" {
+			want, err := os.ReadFile(filepath.Join(packDir, filepath.FromSlash(diskRel)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(w.Body.Bytes(), want) {
+				t.Fatalf("%s %s body (%d bytes) != %s (%d bytes)", code, sub, w.Body.Len(), diskRel, len(want))
+			}
+		}
+		if wantCT != "" && !strings.EqualFold(w.Header().Get("Content-Type"), wantCT) {
+			t.Fatalf("%s %s Content-Type = %q, want %q", code, sub, w.Header().Get("Content-Type"), wantCT)
+		}
+		return w
+	}
+
+	// Literal "%20" directory names on disk (fw-topsec) and GB18030 inference.
+	expect(t, "fw-topsec", "/TOPSEC%20TOS%20Web%20User%20Interface_files/aaa.png", "fw-topsec/root/TOPSEC%20TOS%20Web%20User%20Interface_files/aaa.png", "image/png")
+	expect(t, "fw-topsec", "/TOPSEC%20TOS%20Web%20User%20Interface_files/menu.js", "", "")
+	expect(t, "fw-topsec", "/TOPSEC%20TOS%20Web%20User%20Interface_files/mozilla.css", "", "text/css; charset=gb18030")
+	// "%5B%5D" query captures (phpadmin) addressed with raw or literal brackets.
+	expect(t, "phpadmin", "/js/get_scripts.js.php?scripts%5B%5D=console.js&v=4.6.6", "", "")
+	expect(t, "phpadmin", "/js/get_scripts.js.php?scripts[]=console.js&v=4.6.6", "", "")
+	// Case-insensitive segments (oa Main/images -> Main/Images, esxi PMem).
+	expect(t, "oa", "/Main/images/ny/bg.gif", "oa/root/Main/Images/ny/bg.gif", "image/gif")
+	expect(t, "esxi", "/images/virtualDiskPmem.png", "esxi/root/images/virtualDiskPMem.png", "image/png")
+	// Nested index ancestor fallback (jumpserver /jsi18n -> core/jsi18n).
+	expect(t, "jumpserver", "/jsi18n", "", "")
+	// GBK CSS/JS assets advertise GB18030 instead of UTF-8.
+	expect(t, "router-h3c", "/icg_helpScript.js", "", "application/javascript; charset=gb18030")
+	expect(t, "router-tplink", "/locale/en_US/lan.js", "", "application/javascript; charset=gb18030")
+
+	// Relative CSS references resolve against the stylesheet's virtual directory.
+	w := expect(t, "oa", "/Main/Css/css.css", "", "text/css; charset=gb18030")
+	prefix := "/api/v1/pot-services/oa/preview-site/"
+	if !strings.Contains(w.Body.String(), "/Main/images/ny/bg.gif)") || !strings.Contains(w.Body.String(), prefix) {
+		t.Fatalf("oa css.css relative url() was not clamped into the preview prefix")
+	}
+	// Opaque-origin requests (Origin: null) bypass the Console CORS allowlist and
+	// preflights succeed only with a valid ticket.
+	ikuai := "/api/v1/pot-services/router-ikuai/preview-site/" + api.mintPotPreviewTicket("router-ikuai", time.Now()) + "/static/i18n/zh-CN.json"
+	req := httptest.NewRequest(http.MethodGet, ikuai, nil)
+	req.Header.Set("Origin", "null")
+	req.Header.Set("X-Requested-With", "XMLHttpRequest")
+	nullW := httptest.NewRecorder()
+	router.ServeHTTP(nullW, req)
+	if nullW.Code != http.StatusOK || nullW.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("Origin: null XHR = HTTP %d ACAO=%q", nullW.Code, nullW.Header().Get("Access-Control-Allow-Origin"))
+	}
+	pre := httptest.NewRequest(http.MethodOptions, ikuai, nil)
+	pre.Header.Set("Origin", "null")
+	pre.Header.Set("Access-Control-Request-Method", "POST")
+	pre.Header.Set("Access-Control-Request-Headers", "x-requested-with,content-type")
+	preW := httptest.NewRecorder()
+	router.ServeHTTP(preW, pre)
+	if preW.Code != http.StatusNoContent || preW.Header().Get("Access-Control-Allow-Origin") != "*" || preW.Header().Get("Access-Control-Allow-Headers") != "x-requested-with,content-type" {
+		t.Fatalf("preview preflight = HTTP %d headers=%v", preW.Code, preW.Header())
+	}
+	badPre := httptest.NewRequest(http.MethodOptions, "/api/v1/pot-services/router-ikuai/preview-site/1.00000000000000000000000000000000/x", nil)
+	badPre.Header.Set("Origin", "null")
+	badW := httptest.NewRecorder()
+	router.ServeHTTP(badW, badPre)
+	if badW.Code != http.StatusForbidden {
+		t.Fatalf("preflight with forged ticket = HTTP %d, want 403", badW.Code)
+	}
+	// Console API routes keep enforcing the CORS allowlist.
+	consoleReq := httptest.NewRequest(http.MethodGet, "/api/v1/platform/branding", nil)
+	consoleReq.Header.Set("Origin", "null")
+	consoleW := httptest.NewRecorder()
+	router.ServeHTTP(consoleW, consoleReq)
+	if consoleW.Code != http.StatusForbidden {
+		t.Fatalf("Origin: null on Console API = HTTP %d, want 403", consoleW.Code)
+	}
+	if !isPotServicePreviewSitePath("/api/v1/pot-services/oa/preview-site/t/x") || isPotServicePreviewSitePath("/api/v1/pot-services/oa/preview") || isPotServicePreviewSitePath("/api/v1/pot-services//preview-site/t") {
+		t.Fatal("isPotServicePreviewSitePath mismatch")
+	}
+
+	// Encoded separators and traversal stay inside the template root.
+	for _, sub := range []string{"/%2e%2e/%2e%2e/config.json", "/..%2f..%2fconfig.json", "/index.html%00.png"} {
+		if w := get(t, "fw-topsec", sub); w.Code != http.StatusNotFound {
+			t.Fatalf("fw-topsec %s = HTTP %d, want 404", sub, w.Code)
+		}
+	}
+}
+
+func TestWebServiceStudioPreviewTransformsClampRelativeAndNeutralizeFrames(t *testing.T) {
+	const prefix = "/api/v1/pot-services/coremail/preview-site/1999999999.0123456789abcdef0123456789abcdef"
+	html := string(studioTransformPreviewHTML([]byte(`<html><head><link href="../common/index.css?v=2"><script src='../../js/init.js#boot'></script><img src=./images/logo.png><a href="../">up</a></head><body style="background:url(../img/bg.png)"><a href="login.jsp">rel</a></body></html>`), prefix, "/"))
+	for _, want := range []string{
+		`href="` + prefix + `/common/index.css?v=2"`,
+		`src='` + prefix + `/js/init.js#boot'`,
+		`src=` + prefix + `/images/logo.png`,
+		`href="` + prefix + `/"`,
+		`url(` + prefix + `/img/bg.png)`,
+		`href="login.jsp"`,
+		`Document.prototype,"cookie"`,
+		`Element.prototype.setAttribute`,
+		`window.parent=window`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("transformed HTML missing %q:\n%s", want, html)
+		}
+	}
+	nested := string(studioTransformPreviewHTML([]byte(`<img src="../../images/a.png">`), prefix, "/main/login.jsp"))
+	if !strings.Contains(nested, `src="`+prefix+`/images/a.png"`) {
+		t.Fatalf("nested relative reference not resolved: %s", nested)
+	}
+	css := string(studioTransformPreviewCSS([]byte(`a{background:url("../images/bor.gif")}@import '../base.css';b{background:url(/x.png)}`), prefix, "/Main/Css"))
+	for _, want := range []string{`url("` + prefix + `/Main/images/bor.gif")`, `@import '` + prefix + `/Main/base.css'`, `url(` + prefix + `/x.png)`} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("transformed CSS missing %q: %s", want, css)
+		}
+	}
+
+	js := string(studioTransformPreviewJS([]byte(strings.Join([]string{
+		`if (self == top) { show(); } else { top.location = self.location; }`,
+		`if (top === window) a(); if (window.self===window.top) b();`,
+		`if (self != top) c(); if (window.parent !== window) d(); var w = window.parent; if (winParent != window) window.top.location = "/service/index";`,
+		`top.PROD = PROD; parent.layer.msg("x"); var jq = parent.$;`,
+		`el.style.top = "1px"; $(e).parent().hide(); var img = "images/top.gif"; var page = 'parent.html'; obj.top.x = 1;`,
+		`location.href = "/service/index?dialog=1"; window.location.replace('/'); location = "//evil.example/x";`,
+	}, "\n")), prefix))
+	for _, want := range []string{
+		`if (true) { show(); } else { self.location = self.location; }`,
+		`if (true) a(); if (true) b();`,
+		`if (false) c(); if (false) d(); var w = window.self;`,
+		`window.self.location = "` + prefix + `/service/index"`,
+		`location.href = "` + prefix + `/service/index?dialog=1"; window.location.replace('` + prefix + `/'); location = "//evil.example/x";`,
+		`self.PROD = PROD; self.layer.msg("x"); var jq = self.$;`,
+		`el.style.top = "1px"; $(e).parent().hide(); var img = "images/top.gif"; var page = 'parent.html'; obj.top.x = 1;`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("transformed JS missing %q:\n%s", want, js)
+		}
+	}
+	// Bindings that only appear inside string literals do not disable rewrites.
+	features := `window.open(u,"w","width=1,top=2");var top$=top.$||$;var U=a?Util:top.Util;`
+	if got := string(studioTransformPreviewJS([]byte(features), prefix)); !strings.Contains(got, `var top$=self.$||$;var U=a?Util:self.Util;`) || !strings.Contains(got, `"width=1,top=2"`) {
+		t.Fatalf("string literal disabled top rewrite: %s", got)
+	}
+	// A local binding named parent keeps DOM-walking code intact.
+	local := `function walk(elem, parent) { return parent.nodeType; }`
+	if got := string(studioTransformPreviewJS([]byte(local), prefix)); got != local {
+		t.Fatalf("local parent binding rewritten: %s", got)
+	}
+	if got := studioPreviewRawSubPath("/api/v1/pot-services/fw-topsec/preview-site/1.abc/A%20B/c.png"); got != "/A%20B/c.png" {
+		t.Fatalf("studioPreviewRawSubPath = %q", got)
+	}
+	if got := studioPreviewCurrentDir("/main/login.jsp"); got != "/main" {
+		t.Fatalf("studioPreviewCurrentDir = %q", got)
+	}
+}
+
+// TestStudioPreviewSmokeFixture writes Go-transformed preview assets for
+// scripts/smoke-web-studio.mjs, which loads them in a real sandboxed iframe.
+func TestStudioPreviewSmokeFixture(t *testing.T) {
+	outDir := os.Getenv("STUDIO_PREVIEW_FIXTURE_DIR")
+	prefix := os.Getenv("STUDIO_PREVIEW_FIXTURE_PREFIX")
+	if outDir == "" || prefix == "" {
+		t.Skip("set STUDIO_PREVIEW_FIXTURE_DIR and STUDIO_PREVIEW_FIXTURE_PREFIX")
+	}
+	page := `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>登录若依管理系统</title>
+  <link rel="stylesheet" href="../../static/css/login.min.css">
+</head>
+<body>
+  <div class="ry-card">
+    <h2>若依后台管理系统</h2>
+    <p id="ry-js-status">正在初始化静态资源...</p>
+    <p id="ry-frame">frame-pending</p>
+    <form method="post" action="/login">
+      <input name="username" placeholder="用户名" value="admin" />
+      <input name="password" type="password" placeholder="密码" />
+      <button type="submit">登录</button>
+    </form>
+  </div>
+  <script>
+    if (self == top) { document.getElementById('ry-frame').textContent = 'frame-top-ok'; } else { top.location = self.location; }
+    document.cookie = 'JSESSIONID=preview; path=/';
+    var chunk = document.createElement('script');
+    chunk.src = '/static/js/login.js';
+    document.body.appendChild(chunk);
+  </script>
+</body>
+</html>`
+	script := `window.localStorage.setItem('ry_preview_boot', 'ready');
+var el = document.getElementById('ry-js-status');
+if (el) el.textContent = '多资源沙箱就绪: ' + window.localStorage.getItem('ry_preview_boot') + ' / ' + document.cookie;
+if (window.parent !== window) { window.top.location = '/escaped'; }`
+	if err := os.WriteFile(filepath.Join(outDir, "index.html"), studioTransformPreviewHTML([]byte(page), prefix, "/"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outDir, "login.js"), studioTransformPreviewJS([]byte(script), prefix), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

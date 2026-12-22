@@ -294,7 +294,13 @@ func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink
 	response := readWebTemplateResponse(asset + ".res")
 	copyWebTemplateHeaders(w.Header(), response.Headers, r)
 	if w.Header().Get("Content-Type") == "" {
-		w.Header().Set("Content-Type", inferWebAssetContentType(asset, head))
+		contentType := inferWebAssetContentType(asset, head)
+		if strings.Contains(strings.ToLower(contentType), "charset=utf-8") {
+			head = readCharsetSample(file, head)
+			complete := len(head) < webCharsetSniffLimit || (statErr == nil && int64(len(head)) >= info.Size())
+			contentType = applyLegacyCharset(contentType, head, complete)
+		}
+		w.Header().Set("Content-Type", contentType)
 	}
 	if statErr == nil {
 		w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
@@ -353,41 +359,54 @@ func isBlockedWebTemplatePath(rawPath string) bool {
 }
 
 func (s *WebTemplateService) resolveRequestAsset(r *http.Request) (string, bool, error) {
-	requestPath := strings.ReplaceAll(r.URL.Path, "\\", "/")
-	if isBlockedWebTemplatePath(requestPath) {
+	variants := webRequestPathVariants(r.URL.Path, r.URL.EscapedPath())
+	if isBlockedWebTemplatePath(variants[0]) {
 		return "", false, os.ErrNotExist
 	}
-	cleaned := strings.TrimPrefix(path.Clean("/"+requestPath), "/")
 	isRead := r.Method == http.MethodGet || r.Method == http.MethodHead
 	xhrJSON := !isRead && isXHRJSONRequest(r)
 
 	var candidates []string
-	if cleaned == "." || cleaned == "" {
-		if isRead {
-			candidates = append(candidates, s.template.Index)
+	seen := make(map[string]bool)
+	for _, requestPath := range variants {
+		if isBlockedWebTemplatePath(requestPath) {
+			continue
 		}
-	} else {
-		base := path.Base(cleaned)
-		directory := path.Dir(cleaned)
-		if isRead && r.URL.RawQuery != "" {
-			for _, qCand := range queryAssetCandidates(cleaned, directory, base, r.URL.RawQuery) {
-				if !isBlockedWebTemplatePath(qCand) {
-					candidates = append(candidates, qCand)
-				}
+		cleaned := strings.TrimPrefix(path.Clean("/"+requestPath), "/")
+		for _, candidate := range webPathCandidates(cleaned, r.Method, r.URL.RawQuery, s.template.Index, isRead, xhrJSON) {
+			if !seen[candidate] {
+				seen[candidate] = true
+				candidates = append(candidates, candidate)
 			}
 		}
-		methodPath := path.Join(directory, r.Method+"__"+base, "index.html")
-		candidates = append(candidates, methodPath)
-		if isRead || !xhrJSON {
-			candidates = append(candidates, cleaned)
+	}
+	// Relative references inside a nested index (for example
+	// core/auth/login/index.html requesting ../../jsi18n) resolve above the
+	// served root; retry misses beneath each ancestor of the index.
+	var nested []string
+	for _, ancestor := range indexAncestorDirs(s.template.Index) {
+		for _, candidate := range candidates {
+			if candidate == s.template.Index {
+				continue
+			}
+			if joined := path.Join(ancestor, candidate); !seen[joined] {
+				seen[joined] = true
+				nested = append(nested, joined)
+			}
 		}
 	}
-	for _, candidate := range candidates {
-		if resolved, err := containedFile(s.template.Root, candidate); err == nil {
-			return resolved, true, nil
-		}
-		if resolved, err := containedFile(s.template.Root, path.Join(candidate, "index.html")); err == nil {
-			return resolved, true, nil
+	// Exact matches always win; the case-insensitive directory scan only runs
+	// once every exact candidate has missed.
+	for _, lookup := range []func(string, string) (string, error){containedFileExact, containedFile} {
+		for _, group := range [][]string{candidates, nested} {
+			for _, candidate := range group {
+				if resolved, err := lookup(s.template.Root, candidate); err == nil {
+					return resolved, true, nil
+				}
+				if resolved, err := lookup(s.template.Root, path.Join(candidate, "index.html")); err == nil {
+					return resolved, true, nil
+				}
+			}
 		}
 	}
 	// Web templates frequently post credentials or bootstrap requests to a
@@ -401,18 +420,61 @@ func (s *WebTemplateService) resolveRequestAsset(r *http.Request) (string, bool,
 	return "", false, os.ErrNotExist
 }
 
-func queryAssetCandidates(cleaned, directory, base, rawQuery string) []string {
-	out := make([]string, 0, 4)
-	out = append(out, cleaned+"？"+rawQuery)
-	if ext := path.Ext(base); ext != "" {
-		stem := strings.TrimSuffix(base, ext)
-		out = append(out, path.Join(directory, stem+"_"+rawQuery+ext))
+// webPathCandidates lists the on-disk candidates for one cleaned request path
+// in priority order: query-addressed captures, METHOD__ routes, then the path.
+func webPathCandidates(cleaned, method, rawQuery, index string, isRead, xhrJSON bool) []string {
+	if cleaned == "." || cleaned == "" {
+		if isRead {
+			return []string{index}
+		}
+		return nil
 	}
-	out = append(out, cleaned+"_"+rawQuery, path.Join(cleaned, rawQuery+".html"))
+	var out []string
+	base := path.Base(cleaned)
+	directory := path.Dir(cleaned)
+	if isRead && rawQuery != "" {
+		for _, qCand := range queryAssetCandidates(cleaned, directory, base, rawQuery) {
+			if !isBlockedWebTemplatePath(qCand) {
+				out = append(out, qCand)
+			}
+		}
+	}
+	out = append(out, path.Join(directory, method+"__"+base, "index.html"))
+	if isRead || !xhrJSON {
+		out = append(out, cleaned)
+	}
 	return out
 }
 
+func queryAssetCandidates(cleaned, directory, base, rawQuery string) []string {
+	variants := webQueryVariants(rawQuery)
+	out := make([]string, 0, 4*len(variants))
+	for _, query := range variants {
+		out = append(out, cleaned+"？"+query)
+		if ext := path.Ext(base); ext != "" {
+			stem := strings.TrimSuffix(base, ext)
+			out = append(out, path.Join(directory, stem+"_"+query+ext))
+		}
+		out = append(out, cleaned+"_"+query, path.Join(cleaned, query+".html"))
+	}
+	return out
+}
+
+// containedFile resolves candidate beneath root, falling back to a
+// case-insensitive segment match when the exact path does not exist.
 func containedFile(root, candidate string) (string, error) {
+	resolved, err := containedFileExact(root, candidate)
+	if err == nil || !errors.Is(err, os.ErrNotExist) {
+		return resolved, err
+	}
+	folded, ok := resolveCaseInsensitive(root, candidate)
+	if !ok {
+		return "", os.ErrNotExist
+	}
+	return containedFileExact(root, folded)
+}
+
+func containedFileExact(root, candidate string) (string, error) {
 	if !safeRelative(candidate) || isBlockedWebTemplatePath(candidate) {
 		return "", os.ErrPermission
 	}

@@ -215,7 +215,7 @@ body{margin:0;width:1440px;height:900px;overflow:hidden;background:linear-gradie
   <div class="chips">
     <span class="chip green">.res 原始响应头 &amp; 魔数 MIME 推断</span>
     <span class="chip purple">Form / JSON / Multipart / Basic / Bearer 捕获</span>
-    <span class="chip">v0.31.1</span>
+    <span class="chip">v0.31.2</span>
   </div>
 </header>
 <main class="grid">
@@ -415,7 +415,7 @@ const nodes = [
     status: 'online',
     os: 'linux',
     arch: 'amd64',
-    version: '0.31.1',
+    version: '0.31.2',
     transport_mode: 'relay',
     primary_domain_id: DMZ_DOMAIN_ID,
     primary_domain_name: '互联网边界 DMZ',
@@ -454,7 +454,7 @@ const nodes = [
     status: 'online',
     os: 'darwin',
     arch: 'arm64',
-    version: '0.31.1',
+    version: '0.31.2',
     transport_mode: 'http_proxy',
     primary_domain_id: PROD_DOMAIN_ID,
     primary_domain_name: '生产核心 VLAN 120',
@@ -491,7 +491,7 @@ const nodes = [
     status: 'online',
     os: 'windows',
     arch: 'amd64',
-    version: '0.31.1',
+    version: '0.31.2',
     transport_mode: 'direct',
     primary_domain_id: PROD_DOMAIN_ID,
     primary_domain_name: '生产核心 VLAN 120',
@@ -527,7 +527,7 @@ const nodes = [
     status: 'online',
     os: 'linux',
     arch: 'arm64',
-    version: '0.31.1',
+    version: '0.31.2',
     transport_mode: 'socks5',
     primary_domain_id: OT_DOMAIN_ID,
     primary_domain_name: '工控隔离区 OT',
@@ -1824,7 +1824,7 @@ try {
     const reply = (data, status = 200) => route.fulfill({ status, json: status < 400 ? { data } : data });
 
     if (path === '/platform/branding') {
-      return reply({ system_name: 'Honeynet', system_version: '0.31.1' });
+      return reply({ system_name: 'Honeynet', system_version: '0.31.2' });
     }
     if (path === '/ai/status') {
       return reply({ enabled: true, configured: true, pi_enabled: true, pi_configured: true, pi_local_only: true });
@@ -1833,7 +1833,7 @@ try {
       return reply({
         nodes: 4, online_nodes: 4, pots: 18, running_pots: 18, unsettled_pots: 0,
         events_24h: 1842, new_alerts: 4, urgent_alerts: 2, aging_alerts: 1,
-        observed_at: new Date(NOW).toISOString(), server_healthy: true, version: '0.31.1',
+        observed_at: new Date(NOW).toISOString(), server_healthy: true, version: '0.31.2',
       });
     }
     if (path === '/dashboard/trends') {
@@ -2009,7 +2009,7 @@ try {
           linux: `curl -fsSL https://console.example.invalid/download/install-agent.sh -o install.sh && sudo sh install.sh ${args}`,
           darwin: `curl -fsSL https://console.example.invalid/download/install-agent-darwin.sh -o install-darwin.sh && sudo sh install-darwin.sh ${args}`,
           windows: `Install-HoneynetAgent -Server 'https://console.example.invalid' -AgentURL 'https://relay-dmz.example.invalid:8443' -NodeID '${node.id}' -Token 'tok_demo_ephemeral_30m' -Domain 'dmz-edge-vlan10' -Proxy 'http://proxy-dmz.example.invalid:3128'`,
-          docker: `docker run -d --name honeynet-agent --restart unless-stopped -e HONEYPOT_IMMUTABLE_RUNTIME=1 -e HTTPS_PROXY='http://proxy-dmz.example.invalid:3128' -v honeynet-agent-state:/var/lib/honeynet-agent honeynet/agent:v0.31.1 ${args} --disable-self-update`,
+          docker: `docker run -d --name honeynet-agent --restart unless-stopped -e HONEYPOT_IMMUTABLE_RUNTIME=1 -e HTTPS_PROXY='http://proxy-dmz.example.invalid:3128' -v honeynet-agent-state:/var/lib/honeynet-agent honeynet/agent:v0.31.2 ${args} --disable-self-update`,
           local_enrollment: false,
         },
       });
