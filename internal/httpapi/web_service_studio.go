@@ -256,8 +256,54 @@ func studioIsChineseHTML(raw []byte) bool {
 
 var (
 	reStudioFormOpen   = regexp.MustCompile(`(?is)<form\b[^>]*>`)
+	reStudioFormBlock  = regexp.MustCompile(`(?is)<form\b[^>]*>(.*?)</form>`)
 	reStudioFormAction = regexp.MustCompile(`(?is)<form\b[^>]*\baction\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
+	reStudioFieldTag   = regexp.MustCompile(`(?is)<(input|select|textarea)\b([^>]*)>`)
+	reStudioFieldAttr  = regexp.MustCompile(`(?is)\b(name|type)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
 )
+
+func studioDetectFormCaptureFields(doc string) []string {
+	scope := doc
+	if m := reStudioFormBlock.FindStringSubmatch(doc); len(m) > 1 {
+		scope = m[1]
+	}
+	seen := make(map[string]bool)
+	var fields []string
+	for _, m := range reStudioFieldTag.FindAllStringSubmatch(scope, -1) {
+		if len(m) < 3 {
+			continue
+		}
+		tag := strings.ToLower(m[1])
+		var fieldName, fieldType string
+		for _, attr := range reStudioFieldAttr.FindAllStringSubmatch(m[2], -1) {
+			if len(attr) < 5 {
+				continue
+			}
+			val := strings.TrimSpace(firstNonEmptyString(attr[2], attr[3], attr[4]))
+			switch strings.ToLower(attr[1]) {
+			case "name":
+				fieldName = val
+			case "type":
+				fieldType = strings.ToLower(val)
+			}
+		}
+		if fieldName == "" || seen[fieldName] {
+			continue
+		}
+		if tag == "input" {
+			switch fieldType {
+			case "submit", "button", "reset", "image", "checkbox", "radio", "hidden", "file":
+				continue
+			}
+		}
+		seen[fieldName] = true
+		fields = append(fields, fieldName)
+	}
+	if len(fields) == 0 {
+		return []string{"username", "password"}
+	}
+	return fields
+}
 
 func studioRenderErrorPreviewHTML(raw []byte) string {
 	notice := studioAuthNoticeEN
@@ -304,16 +350,17 @@ func studioDetectFormAction(doc string) string {
 	return cleaned
 }
 
-func studioReadResMeta(resPath string) (int, string) {
+func studioReadResMeta(resPath string) (int, string, string) {
 	status := http.StatusOK
 	contentType := ""
+	location := ""
 	raw, err := os.ReadFile(resPath)
 	if err != nil {
-		return status, contentType
+		return status, contentType, location
 	}
 	values := map[string]any{}
 	if json.Unmarshal(raw, &values) != nil {
-		return status, contentType
+		return status, contentType, location
 	}
 	for k, v := range values {
 		switch strings.ToLower(k) {
@@ -323,12 +370,67 @@ func studioReadResMeta(resPath string) (int, string) {
 			}
 		case "content-type":
 			contentType = fmt.Sprint(v)
+		case "location":
+			location = strings.TrimSpace(fmt.Sprint(v))
 		}
 	}
-	return status, contentType
+	return status, contentType, location
 }
 
-func studioBuiltinPortalHTML(svc store.PotService) (indexHTML string, errorHTML string, https bool, indexPath string, routes []studioPreviewRoute, ok bool) {
+func studioResolveContainedAsset(rootDir, candidate string) (string, bool) {
+	if !studioSafeRelative(candidate) {
+		return "", false
+	}
+	resolved := filepath.Join(rootDir, filepath.FromSlash(candidate))
+	resolved, err := filepath.EvalSymlinks(resolved)
+	if err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(rootDir, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || info.IsDir() {
+		return "", false
+	}
+	return resolved, true
+}
+
+func studioResolveRedirectTarget(rootDir, location string) (string, string, bool) {
+	loc := strings.TrimSpace(location)
+	if loc == "" || strings.HasPrefix(strings.ToLower(loc), "http://") || strings.HasPrefix(strings.ToLower(loc), "https://") || strings.HasPrefix(loc, "//") {
+		return "", "", false
+	}
+	pathPart, queryPart, _ := strings.Cut(loc, "?")
+	if hash := strings.IndexByte(queryPart, '#'); hash >= 0 {
+		queryPart = queryPart[:hash]
+	}
+	if hash := strings.IndexByte(pathPart, '#'); hash >= 0 {
+		pathPart = pathPart[:hash]
+	}
+	cleaned := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(pathPart, "\\", "/")), "/")
+	if cleaned == "" || cleaned == "." {
+		return "", "", false
+	}
+	var candidates []string
+	if queryPart != "" {
+		candidates = append(candidates, cleaned+"？"+queryPart)
+	}
+	candidates = append(candidates, cleaned, path.Join(cleaned, "index.html"))
+	routePath := "/" + cleaned
+	if queryPart != "" {
+		routePath += "?" + queryPart
+	}
+	for _, rel := range candidates {
+		if targetFile, ok := studioResolveContainedAsset(rootDir, rel); ok {
+			return targetFile, routePath, true
+		}
+	}
+	return "", "", false
+}
+
+func studioBuiltinPortalHTML(svc store.PotService) (indexHTML string, errorHTML string, https bool, indexPath string, routes []studioPreviewRoute, captureFields []string, ok bool) {
 	if svc.Code == "http" || svc.Code == "https" {
 		title := "Enterprise Management Portal"
 		raw := fmt.Sprintf(`<!doctype html>
@@ -364,7 +466,7 @@ small{display:block;margin-top:14px;color:#6b7280}
 			{Method: http.MethodGet, Path: "/", Status: http.StatusOK, ContentType: "text/html; charset=utf-8"},
 			{Method: http.MethodGet, Path: "/login", Status: http.StatusOK, ContentType: "text/html; charset=utf-8"},
 			{Method: http.MethodPost, Path: "/login", Status: http.StatusOK, ContentType: "text/html; charset=utf-8"},
-		}, true
+		}, []string{"username", "password"}, true
 	}
 
 	if svc.Code == "web-template" {
@@ -398,36 +500,36 @@ button{width:100%;padding:11px;margin-top:10px;background:#165dff;color:#fff;bor
 			{Method: http.MethodGet, Path: "/", Status: http.StatusOK, ContentType: "text/html; charset=utf-8"},
 			{Method: http.MethodGet, Path: "/login", Status: http.StatusOK, ContentType: "text/html; charset=utf-8"},
 			{Method: http.MethodPost, Path: "/login", Status: http.StatusOK, ContentType: "text/html; charset=utf-8"},
-		}, true
+		}, []string{"username", "password"}, true
 	}
 
 	packDir := resolveServerWebTemplatesDir()
 	if packDir == "" {
-		return "", "", false, "", nil, false
+		return "", "", false, "", nil, nil, false
 	}
 	manifestBytes, err := os.ReadFile(filepath.Join(packDir, "config.json"))
 	if err != nil {
-		return "", "", false, "", nil, false
+		return "", "", false, "", nil, nil, false
 	}
 	manifest := map[string]studioManifestEntry{}
 	if json.Unmarshal(manifestBytes, &manifest) != nil {
-		return "", "", false, "", nil, false
+		return "", "", false, "", nil, nil, false
 	}
 	entry, exists := manifest[svc.Code]
 	if !exists || !studioSafeRelative(entry.Root) || !studioSafeRelative(entry.Index) {
-		return "", "", false, "", nil, false
+		return "", "", false, "", nil, nil, false
 	}
 	rootDir := filepath.Join(packDir, svc.Code, filepath.FromSlash(entry.Root))
 	rootDir, err = filepath.EvalSymlinks(rootDir)
 	if err != nil {
-		return "", "", false, "", nil, false
+		return "", "", false, "", nil, nil, false
 	}
 	indexFile := filepath.Join(rootDir, filepath.FromSlash(entry.Index))
 	indexBytes, err := os.ReadFile(indexFile)
 	if err != nil {
-		return "", "", false, "", nil, false
+		return "", "", false, "", nil, nil, false
 	}
-	idxStatus, idxCT := studioReadResMeta(indexFile + ".res")
+	idxStatus, idxCT, idxLoc := studioReadResMeta(indexFile + ".res")
 	if idxCT == "" {
 		idxCT = mime.TypeByExtension(filepath.Ext(entry.Index))
 		if idxCT == "" {
@@ -439,6 +541,29 @@ button{width:100%;padding:11px;margin-top:10px;background:#165dff;color:#fff;bor
 		{Method: http.MethodGet, Path: "/", Status: idxStatus, ContentType: idxCT},
 	}
 	seenRoute := map[string]bool{"GET /": true}
+
+	portalBytes := indexBytes
+	if idxStatus >= 300 && idxStatus < 400 && idxLoc != "" {
+		if targetFile, targetRoute, found := studioResolveRedirectTarget(rootDir, idxLoc); found {
+			if targetRaw, readErr := os.ReadFile(targetFile); readErr == nil {
+				portalBytes = targetRaw
+				tStatus, tCT, _ := studioReadResMeta(targetFile + ".res")
+				if tCT == "" {
+					tCT = "text/html; charset=utf-8"
+				}
+				tKey := "GET " + targetRoute
+				if !seenRoute[tKey] {
+					seenRoute[tKey] = true
+					discovered = append(discovered, studioPreviewRoute{
+						Method:      http.MethodGet,
+						Path:        targetRoute,
+						Status:      tStatus,
+						ContentType: tCT,
+					})
+				}
+			}
+		}
+	}
 
 	// Scan static method routes (METHOD__endpoint/index.html) and top-level HTML routes.
 	_ = filepath.WalkDir(rootDir, func(p string, d fs.DirEntry, walkErr error) error {
@@ -469,7 +594,7 @@ button{width:100%;padding:11px;margin-top:10px;background:#165dff;color:#fff;bor
 				key := strings.ToUpper(method) + " " + routePath
 				if !seenRoute[key] {
 					seenRoute[key] = true
-					st, ct := studioReadResMeta(p + ".res")
+					st, ct, _ := studioReadResMeta(p + ".res")
 					if ct == "" {
 						ct = "text/html; charset=utf-8"
 					}
@@ -485,7 +610,7 @@ button{width:100%;padding:11px;margin-top:10px;background:#165dff;color:#fff;bor
 		return nil
 	})
 
-	postPath := studioDetectFormAction(string(indexBytes))
+	postPath := studioDetectFormAction(string(portalBytes))
 	if postPath == "" {
 		postPath = "/login"
 	}
@@ -500,7 +625,8 @@ button{width:100%;padding:11px;margin-top:10px;background:#165dff;color:#fff;bor
 		})
 	}
 
-	return string(indexBytes), studioRenderErrorPreviewHTML(indexBytes), studioTemplateBool(entry.HTTPS), filepath.ToSlash(entry.Index), discovered, true
+	fields := studioDetectFormCaptureFields(string(portalBytes))
+	return string(portalBytes), studioRenderErrorPreviewHTML(portalBytes), studioTemplateBool(entry.HTTPS), filepath.ToSlash(entry.Index), discovered, fields, true
 }
 
 func nonWebServiceMetadata(svc store.PotService) (string, []string) {
@@ -555,7 +681,7 @@ func (a *API) previewPotService(c *gin.Context) {
 	}
 
 	if store.IsWebPotService(svc.Code) {
-		indexHTML, errorHTML, https, indexPath, routes, loaded := studioBuiltinPortalHTML(svc)
+		indexHTML, errorHTML, https, indexPath, routes, captureFields, loaded := studioBuiltinPortalHTML(svc)
 		if !loaded {
 			fail(c, http.StatusServiceUnavailable, "TEMPLATE_PACK_UNAVAILABLE", "当前管理端未检测到内置 Web 模板资源包")
 			return
@@ -571,7 +697,7 @@ func (a *API) previewPotService(c *gin.Context) {
 			"index_path":     indexPath,
 			"csp_enforced":   true,
 			"canary_gated":   true,
-			"capture_fields": []string{"username", "password"},
+			"capture_fields": captureFields,
 			"routes":         routes,
 			"html_preview":   indexHTML,
 			"error_preview":  errorHTML,
@@ -618,7 +744,7 @@ func (a *API) clonePotServiceTemplate(c *gin.Context) {
 		}
 	}
 
-	indexHTML, errorHTML, _, _, _, loaded := studioBuiltinPortalHTML(svc)
+	indexHTML, errorHTML, _, _, _, captureFields, loaded := studioBuiltinPortalHTML(svc)
 	if !loaded {
 		fail(c, http.StatusServiceUnavailable, "TEMPLATE_PACK_UNAVAILABLE", "当前管理端未检测到内置 Web 模板资源包")
 		return
@@ -672,7 +798,7 @@ func (a *API) clonePotServiceTemplate(c *gin.Context) {
 				Path:   "/login",
 				Method: http.MethodPost,
 				Capture: webtemplate.Capture{
-					Fields:    []string{"username", "password"},
+					Fields:    captureFields,
 					EventType: "web.credential",
 				},
 				Response: webtemplate.Response{
@@ -692,7 +818,7 @@ func (a *API) clonePotServiceTemplate(c *gin.Context) {
 			Path:   action,
 			Method: http.MethodPost,
 			Capture: webtemplate.Capture{
-				Fields:    []string{"username", "password"},
+				Fields:    captureFields,
 				EventType: "web.credential",
 			},
 			Response: webtemplate.Response{

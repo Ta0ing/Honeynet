@@ -167,6 +167,32 @@ func TestWebServiceStudioPreviewAndCloneTemplate(t *testing.T) {
 	if oaSvc.Depth != "中交互" {
 		t.Fatalf("oa-tongda depth = %q, want 中交互", oaSvc.Depth)
 	}
+
+	// 8. Verify product-authentic form field detection on sangfor-vpn & redirect following on isport.
+	w = doReq(http.MethodGet, "/api/v1/pot-services/sangfor-vpn/preview", viewerToken, nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "svpn_name") || !strings.Contains(w.Body.String(), "svpn_password") {
+		t.Fatalf("sangfor-vpn preview missing actual form fields: %d %s", w.Code, w.Body.String())
+	}
+	w = doReq(http.MethodPost, "/api/v1/pot-services/sangfor-vpn/clone-template", adminToken, map[string]any{"name": "sangfor-vpn-clone"})
+	if w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), "svpn_password") {
+		t.Fatalf("sangfor-vpn clone missing svpn_password capture field: %d %s", w.Code, w.Body.String())
+	}
+	w = doReq(http.MethodGet, "/api/v1/pot-services/isport/preview", viewerToken, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET preview isport = %d: %s", w.Code, w.Body.String())
+	}
+	var isportResp struct {
+		Data struct {
+			HTMLPreview   string   `json:"html_preview"`
+			CaptureFields []string `json:"capture_fields"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &isportResp); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(isportResp.Data.HTMLPreview, "<form") || len(isportResp.Data.CaptureFields) < 2 {
+		t.Fatalf("isport preview should follow redirect to logon form: %+v", isportResp.Data)
+	}
 }
 
 func TestInjectWireCanaryHashesTargetsPotAndDomain(t *testing.T) {

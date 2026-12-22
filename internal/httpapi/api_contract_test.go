@@ -47,6 +47,8 @@ func TestFrontendAPIRoutesMatchRegisteredServerContract(t *testing.T) {
 		{http.MethodDelete, "/api/v1/steering/bgp/peers/:id"},
 		{http.MethodPost, "/api/v1/steering/bgp/peers/:id/resync"},
 		{http.MethodPost, "/api/v1/steering/bgp/peers/:id/withdraw-all"},
+		{http.MethodGet, "/api/v1/pot-services/:code/preview"},
+		{http.MethodPost, "/api/v1/pot-services/:code/clone-template"},
 	}
 	for _, req := range requiredV030Routes {
 		if !matchesAnyGinRoute(req.method, req.path, registered) {

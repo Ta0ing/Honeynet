@@ -56,12 +56,16 @@ func webCredentials(r *http.Request, values map[string][]string) (string, string
 }
 
 var (
+	// Explicit password fields must precede generic secret/OTP token aliases so
+	// multi-factor forms (for example svpn_password + token or password + token)
+	// always capture and match the actual password rather than a 6-digit OTP code.
 	httpPasswordFields = []string{
 		"password", "pass", "passwd", "pwd", "passWord",
-		"j_password", "pma_password", "luci_password", "secret",
-		"token", "SecretID", "userPassword", "userpassword", "login_password",
-		"secretKey", "admin_password", "svpn_password", "txtPassword",
-		"user[password]", "user_password", "PASSWORD", "pw", "UNAME_PASSWORD",
+		"j_password", "pma_password", "luci_password", "svpn_password",
+		"userPassword", "userpassword", "login_password", "admin_password",
+		"txtPassword", "user[password]", "user_password", "PASSWORD",
+		"pw", "UNAME_PASSWORD",
+		"secret", "secretKey", "SecretID", "token",
 	}
 	httpUsernameFields = []string{
 		"username", "user", "login", "email", "account", "userName",
@@ -71,6 +75,15 @@ var (
 		"user[login]", "user_login", "UNAME", "un",
 	}
 )
+
+func hasAnyWebField(values map[string][]string, keys ...string) bool {
+	for _, key := range keys {
+		if _, exists := values[key]; exists {
+			return true
+		}
+	}
+	return false
+}
 
 // extractHTTPAuth extracts normalized credentials from HTTP Basic Auth,
 // form/query/JSON fields, Authorization: Bearer tokens, and X-API-Key headers.
@@ -91,7 +104,7 @@ func extractHTTPAuth(r *http.Request, values map[string][]string) (username, pas
 	}
 	password = first(values, httpPasswordFields...)
 	username = first(values, httpUsernameFields...)
-	if username == "" && password != "" {
+	if username == "" && (password != "" || hasAnyWebField(values, httpPasswordFields...)) {
 		username = first(values, "name")
 	}
 	if username != "" || password != "" {

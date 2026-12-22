@@ -339,7 +339,7 @@ export default function Templates() {
 
   const query = useQuery<any>({
     queryKey: ['templates'],
-    queryFn: () => api.get('/pot-templates?page_size=100'),
+    queryFn: () => api.get('/pot-templates?page_size=200'),
   });
 
   const save = useMutation({

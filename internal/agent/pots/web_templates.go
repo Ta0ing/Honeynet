@@ -199,7 +199,7 @@ func (s *WebTemplateService) Start(ctx context.Context, target protocol.PotTarge
 	s.template = template
 	s.canaryHashes = parseCanarySecretHashes(target.Config)
 	s.sessions = newPortalSessionStore()
-	if indexRaw, readErr := os.ReadFile(filepath.Join(template.Root, filepath.FromSlash(template.Index))); readErr == nil {
+	if indexRaw, readErr := loadWebTemplateBrandBytes(template); readErr == nil {
 		s.brandMeta = extractPortalBrandMeta(s.code, indexRaw)
 	} else {
 		s.brandMeta = portalBrandMeta{Title: s.code + " Console", BrandColor: "#165dff"}
@@ -474,6 +474,36 @@ func readWebTemplateResponse(file string) webTemplateResponse {
 		result.Headers[key] = text
 	}
 	return result
+}
+
+func loadWebTemplateBrandBytes(template resolvedWebTemplate) ([]byte, error) {
+	indexPath := filepath.Join(template.Root, filepath.FromSlash(template.Index))
+	res := readWebTemplateResponse(indexPath + ".res")
+	if res.Status >= 300 && res.Status < 400 {
+		for k, v := range res.Headers {
+			if strings.EqualFold(k, "location") {
+				if parsed, err := url.Parse(strings.TrimSpace(v)); err == nil {
+					cleaned := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(parsed.Path, "\\", "/")), "/")
+					var candidates []string
+					if cleaned != "" && cleaned != "." {
+						if parsed.RawQuery != "" {
+							candidates = append(candidates, cleaned+"？"+parsed.RawQuery)
+						}
+						candidates = append(candidates, cleaned, path.Join(cleaned, "index.html"))
+					}
+					for _, rel := range candidates {
+						if targetFile, err := containedFile(template.Root, rel); err == nil {
+							if targetRaw, readErr := os.ReadFile(targetFile); readErr == nil {
+								return targetRaw, nil
+							}
+						}
+					}
+				}
+				break
+			}
+		}
+	}
+	return os.ReadFile(indexPath)
 }
 
 func copyWebTemplateHeaders(destination http.Header, source map[string]string, request *http.Request) {

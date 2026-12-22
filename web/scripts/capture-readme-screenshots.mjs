@@ -1,6 +1,6 @@
 // Deterministic 2880x1800 (1440x900 @ 2x) Retina console tour screenshot capture.
 // Builds web/, launches vite preview on 127.0.0.1:0, intercepts /api/v1/**, stubs WS,
-// captures all 25 README screenshots, and strips ancillary PNG chunks for public-assets.py.
+// captures all 27 README screenshots, and strips ancillary PNG chunks for public-assets.py.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -18,6 +18,173 @@ if (process.env.SKIP_WEB_BUILD !== '1') {
   execFileSync('npm', ['run', 'build'], { cwd: webRoot, stdio: 'inherit' });
 }
 await mkdir(outDir, { recursive: true });
+const sangforPortalHTML = await readFile(join(repoRoot, 'honeypot-templates-server/services/sangfor-vpn/root/index.html'), 'utf8');
+const oaPortalHTML = await readFile(join(repoRoot, 'honeypot-templates-server/services/oa/root/index.html'), 'utf8');
+const authAlertZH = '<div role="alert" style="margin:0 0 14px;padding:10px 12px;border-radius:6px;border:1px solid #fca5a5;background:#fef2f2;color:#b91c1c;font-size:13px;line-height:1.45">账号或密码错误，请核对后重新输入。</div>';
+const escapeAttr = (raw) => raw.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const oaCanaryWorkspaceHTML = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>智慧协同办公平台 · 统一安全认证门户</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f5f8;color:#1d2129;font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+.topbar{background:#134e9b;color:#fff;padding:14px 24px;display:flex;align-items:center;justify-content:space-between;gap:16px;box-shadow:0 2px 10px rgba(15,23,42,.12)}
+.brand{display:flex;align-items:center;gap:10px;font-size:16px;font-weight:600;letter-spacing:.2px}
+.badge{font-size:12px;font-weight:500;padding:3px 9px;border-radius:999px;background:rgba(255,255,255,.18);color:#fff}
+.userbar{display:flex;align-items:center;gap:12px;font-size:13px}
+.logout{display:inline-block;padding:5px 12px;border-radius:6px;background:rgba(255,255,255,.16);color:#fff;text-decoration:none;border:1px solid rgba(255,255,255,.28);font-weight:500}
+.shell{max-width:1000px;margin:22px auto;padding:0 20px}
+.tabs{display:flex;gap:8px;margin-bottom:16px;border-bottom:1px solid #dfe5ec;padding-bottom:10px}
+.tab{padding:7px 14px;border-radius:6px;color:#4e5969;text-decoration:none;font-weight:500;background:#fff;border:1px solid #e5e6eb}
+.tab.active{background:#134e9b;color:#fff;border-color:#134e9b}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:16px}
+.kpi{background:#fff;border:1px solid #e5e6eb;border-radius:8px;padding:15px 18px}
+.kpi span{display:block;color:#6b7280;font-size:12px;margin-bottom:4px}
+.kpi strong{font-size:24px;color:#134e9b;font-weight:700}
+.panel{background:#fff;border:1px solid #e5e6eb;border-radius:8px;overflow:hidden}
+.panel-head{padding:13px 18px;border-bottom:1px solid #eef0f4;display:flex;align-items:center;justify-content:space-between}
+.panel-head h2{margin:0;font-size:15px;font-weight:600}
+table{width:100%;border-collapse:collapse}
+th,td{padding:11px 18px;text-align:left;border-bottom:1px solid #f0f2f5;font-size:13px}
+th{background:#f8fafc;color:#4e5969;font-weight:600}
+tr:last-child td{border-bottom:0}
+.pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;background:#ecfdf3;color:#027a48;border:1px solid #abefc6}
+footer{margin-top:14px;color:#6b7280;font-size:12px;text-align:right}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span>智慧协同办公平台 · 统一安全认证门户</span><span class="badge">已认证 · 只读运维视图</span></div>
+  <div class="userbar"><span>fin_ro_2026</span><a class="logout" href="/logout">退出登录</a></div>
+</header>
+<main class="shell">
+  <nav class="tabs"><a class="tab active" href="/?tab=overview">待办审批</a><a class="tab" href="/?tab=nodes">公文文档</a><a class="tab" href="/?tab=audit">登录记录</a></nav>
+  <section class="kpis">
+    <div class="kpi"><span>待办流程</span><strong>12</strong></div>
+    <div class="kpi"><span>本周公文</span><strong>37</strong></div>
+    <div class="kpi"><span>在线成员</span><strong>164</strong></div>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><h2>待办审批</h2></div>
+    <table>
+      <thead><tr><th>事项 / 文档</th><th>所属部门</th><th>更新日期</th><th>状态</th></tr></thead>
+      <tbody>
+        <tr><td><strong>2026 Q4 信息化运维预算复核</strong></td><td>信息中心</td><td>今天 09:40</td><td><span class="pill">待审阅</span></td></tr>
+        <tr><td><strong>内部系统权限季度核查清单</strong></td><td>安全合规部</td><td>昨天 17:15</td><td><span class="pill">流转中</span></td></tr>
+        <tr><td><strong>数据中心例行维护窗口通告</strong></td><td>基础架构部</td><td>2 天前</td><td><span class="pill">已发布</span></td></tr>
+        <tr><td><strong>年度供应商档案归档确认</strong></td><td>综合管理部</td><td>3 天前</td><td><span class="pill">已办结</span></td></tr>
+      </tbody>
+    </table>
+  </section>
+  <footer>当前会话处于只读审计模式，无操作 15 分钟后自动失效</footer>
+</main>
+</body>
+</html>`;
+
+const webPersonaShowcasePageHTML = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Honeynet Web Persona & Canary Workspace</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;width:1440px;height:900px;overflow:hidden;background:linear-gradient(145deg,#0b1120 0%,#111c33 55%,#0f172a 100%);color:#f8fafc;font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;display:flex;flex-direction:column}
+.hdr{padding:18px 28px 14px;border-bottom:1px solid rgba(148,163,184,.18);display:flex;align-items:center;justify-content:space-between;background:rgba(15,23,42,.62)}
+.hdr-left{display:flex;align-items:center;gap:12px}
+.mark{width:34px;height:34px;border-radius:8px;background:linear-gradient(135deg,#e11d48,#f97316);display:grid;place-items:center;font-weight:800;font-size:15px;color:#fff;box-shadow:0 4px 14px rgba(225,29,72,.35)}
+.hdr h1{margin:0;font-size:17px;font-weight:700;letter-spacing:.2px}
+.hdr p{margin:2px 0 0;font-size:12px;color:#94a3b8}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:600;border:1px solid rgba(148,163,184,.28);background:rgba(30,41,59,.75);color:#e2e8f0}
+.chip.purple{border-color:rgba(192,132,252,.45);background:rgba(88,28,135,.38);color:#f3e8ff}
+.chip.green{border-color:rgba(52,211,153,.45);background:rgba(6,78,59,.42);color:#d1fae5}
+.grid{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:22px;padding:20px 28px 22px;align-items:stretch}
+.stage-card{background:rgba(15,23,42,.74);border:1px solid rgba(148,163,184,.22);border-radius:14px;padding:16px;display:flex;flex-direction:column;box-shadow:0 22px 50px rgba(0,0,0,.38)}
+.stage-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:12px}
+.step{display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:700;color:#fff}
+.step i{font-style:normal;width:22px;height:22px;border-radius:6px;background:#2563eb;color:#fff;display:inline-grid;place-items:center;font-size:12px}
+.step.canary i{background:#9333ea}
+.sub{margin:3px 0 0;font-size:12px;color:#94a3b8}
+.tag{font-size:11px;padding:3px 8px;border-radius:6px;background:rgba(37,99,235,.22);border:1px solid rgba(96,165,250,.35);color:#bfdbfe;white-space:nowrap;font-weight:600}
+.tag.canary{background:rgba(147,51,234,.24);border-color:rgba(192,132,252,.42);color:#e9d5ff}
+.browser{flex:1;background:#fff;border-radius:10px;overflow:hidden;border:1px solid rgba(148,163,184,.3);display:flex;flex-direction:column}
+.chrome{height:34px;background:#f1f5f9;border-bottom:1px solid #e2e8f0;padding:0 12px;display:flex;align-items:center;gap:10px}
+.dots{display:flex;gap:5px}
+.dots span{width:9px;height:9px;border-radius:50%}
+.addr{flex:1;background:#fff;border:1px solid #cbd5e1;border-radius:5px;padding:2px 10px;font:11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:#334155;display:flex;justify-content:space-between;align-items:center}
+.addr em{font-style:normal;color:#059669;font-weight:600}
+.viewport{position:relative;flex:1;overflow:hidden;background:#eef4fb}
+.viewport iframe{position:absolute;top:0;left:0;width:1040px;height:812px;border:0;transform:scale(0.618);transform-origin:0 0;pointer-events:none}
+.foot-meta{margin-top:12px;padding:10px 12px;border-radius:8px;background:rgba(30,41,59,.72);border:1px solid rgba(148,163,184,.18);display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:#cbd5e1}
+.foot-meta code{background:rgba(15,23,42,.7);padding:2px 6px;border-radius:4px;color:#93c5fd;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+</style>
+</head>
+<body>
+<header class="hdr">
+  <div class="hdr-left">
+    <div class="mark">HN</div>
+    <div>
+      <h1>内置高拟真离线 Web 诱捕门户 &amp; 染色凭据会话放行工作台</h1>
+      <p>67 套零外链自包含 HTML5+CSS3+SVG 门户 · 普通爆破原位告警留证 · 染色信标命中自动签发只读仿真管理会话</p>
+    </div>
+  </div>
+  <div class="chips">
+    <span class="chip green">Content-Security-Policy: script-src 'none'</span>
+    <span class="chip purple">mTLS 仅同步 SHA-256 摘要（零明文落盘）</span>
+    <span class="chip">v0.31.0</span>
+  </div>
+</header>
+<main class="grid">
+  <section class="stage-card">
+    <div class="stage-head">
+      <div>
+        <div class="step"><i>1</i><span>内置登录门户 · 智慧协同办公平台 (oa)</span></div>
+        <p class="sub">零外部资源、内联 SVG 图形验证码与双栏门户交互；错误口令回显本地化内联提示</p>
+      </div>
+      <span class="tag">POST /login · web.credential</span>
+    </div>
+    <div class="browser">
+      <div class="chrome">
+        <div class="dots"><span style="background:#ef4444"></span><span style="background:#f59e0b"></span><span style="background:#10b981"></span></div>
+        <div class="addr"><span>https://192.0.2.12:20000/</span><em>TLS 1.3 · 离线 CSP</em></div>
+      </div>
+      <div class="viewport">
+        <iframe sandbox="" title="oa-login-portal" srcdoc="${escapeAttr(oaPortalHTML)}"></iframe>
+      </div>
+    </div>
+    <div class="foot-meta">
+      <span>全字段别名识别：<code>username</code> / <code>j_username</code> / <code>svpn_name</code> / <code>pma_username</code></span>
+      <span>67 / 67 门户零外链校验通过</span>
+    </div>
+  </section>
+  <section class="stage-card">
+    <div class="stage-head">
+      <div>
+        <div class="step canary"><i>2</i><span>染色凭据命中放行 · 只读仿真管理工作台</span></div>
+        <p class="sub">匹配 Canary Breadcrumb SHA-256 摘要后签发短期会话，延续同品牌配色与只读业务台账</p>
+      </div>
+      <span class="tag canary">canary_portal_session: true</span>
+    </div>
+    <div class="browser">
+      <div class="chrome">
+        <div class="dots"><span style="background:#ef4444"></span><span style="background:#f59e0b"></span><span style="background:#10b981"></span></div>
+        <div class="addr"><span>https://192.0.2.12:20000/?tab=overview</span><em>Set-Cookie: hn_portal_sid (HttpOnly)</em></div>
+      </div>
+      <div class="viewport" style="background:#f3f5f8">
+        <iframe sandbox="" title="oa-canary-workspace" srcdoc="${escapeAttr(oaCanaryWorkspaceHTML)}"></iframe>
+      </div>
+    </div>
+    <div class="foot-meta">
+      <span>有界会话池：<code>max 256 · TTL 15m · /logout</code></span>
+      <span>实时联动 Patient-Zero 失陷源因果图谱</span>
+    </div>
+  </section>
+</main>
+</body>
+</html>`;
 
 // Keep only IHDR, IDAT, and IEND chunks so scripts/lib/public-assets.py passes.
 function stripAncillaryPngChunks(raw) {
@@ -149,6 +316,7 @@ const domains = [
 
 const allCapabilities = [
   'pot.http', 'pot.https', 'pot.ssh', 'pot.mysql', 'pot.redis', 'pot.smb', 'pot.modbus', 'pot.web-template',
+  'pot.sangfor-vpn', 'pot.oa', 'pot.oa-tongda', 'pot.ruoyi', 'pot.gitlab', 'pot.jenkins',
   'web.ai_defense', 'web.ai_interaction', 'web.ai_chat', 'terminal.ai_interaction',
   'decoy.model.configured', 'control.pot_receipt', 'control.darkip_receipt',
   'darkip.l3_sinkhole', 'darkip.freebind', 'sense.portscan',
@@ -166,7 +334,7 @@ const nodes = [
     status: 'online',
     os: 'linux',
     arch: 'amd64',
-    version: '0.30.0',
+    version: '0.31.0',
     transport_mode: 'relay',
     primary_domain_id: DMZ_DOMAIN_ID,
     primary_domain_name: '互联网边界 DMZ',
@@ -205,7 +373,7 @@ const nodes = [
     status: 'online',
     os: 'darwin',
     arch: 'arm64',
-    version: '0.30.0',
+    version: '0.31.0',
     transport_mode: 'http_proxy',
     primary_domain_id: PROD_DOMAIN_ID,
     primary_domain_name: '生产核心 VLAN 120',
@@ -242,7 +410,7 @@ const nodes = [
     status: 'online',
     os: 'windows',
     arch: 'amd64',
-    version: '0.30.0',
+    version: '0.31.0',
     transport_mode: 'direct',
     primary_domain_id: PROD_DOMAIN_ID,
     primary_domain_name: '生产核心 VLAN 120',
@@ -278,7 +446,7 @@ const nodes = [
     status: 'online',
     os: 'linux',
     arch: 'arm64',
-    version: '0.30.0',
+    version: '0.31.0',
     transport_mode: 'socks5',
     primary_domain_id: OT_DOMAIN_ID,
     primary_domain_name: '工控隔离区 OT',
@@ -309,6 +477,10 @@ const nodes = [
 const nodeMap = new Map(nodes.map((n) => [n.id, n]));
 
 const potServices = [
+  { code: 'sangfor-vpn', name: '深信服 SSL VPN', category: '安全网关', protocol: 'tcp', default_port: 4430, depth: '中交互', capability: 'pot.sangfor-vpn', description: '内置高拟真 深信服 SSL VPN Web 诱捕门户，支持表单凭据捕获与染色凭据会话放行。' },
+  { code: 'oa', name: 'OA 办公系统', category: 'OA系统', protocol: 'tcp', default_port: 8089, depth: '中交互', capability: 'pot.oa', description: '内置高拟真 OA 办公系统 Web 诱捕门户，支持表单凭据捕获与染色凭据会话放行。' },
+  { code: 'oa-tongda', name: '通达 OA', category: 'OA系统', protocol: 'tcp', default_port: 9099, depth: '中交互', capability: 'pot.oa-tongda', description: '内置高拟真 通达 OA Web 诱捕门户，支持表单凭据捕获与染色凭据会话放行。' },
+  { code: 'ruoyi', name: '若依后台管理', category: 'OA系统', protocol: 'tcp', default_port: 8088, depth: '中交互', capability: 'pot.ruoyi', description: '内置高拟真 若依后台管理 Web 诱捕门户，支持算术验证码展示与染色凭据会话放行。' },
   { code: 'https', name: 'Web 门户 (HTTPS)', category: 'Web 服务', protocol: 'tcp', default_port: 443, depth: '中交互', capability: 'pot.https', description: '模拟企业门户与登录接口，支持探测防护与动态业务交互。' },
   { code: 'http', name: 'HTTP 应用服务', category: 'Web 服务', protocol: 'tcp', default_port: 80, depth: '中交互', capability: 'pot.http', description: '通用 HTTP 诱捕服务，支持 WAF 牵引接入与 HMAC 归因校验。' },
   { code: 'ssh', name: 'SSH 远程终端', category: '系统终端', protocol: 'tcp', default_port: 22, depth: '高交互', capability: 'pot.ssh', description: '支持凭据捕获与只读模拟终端会话。' },
@@ -316,7 +488,7 @@ const potServices = [
   { code: 'redis', name: 'Redis 缓存服务', category: '数据库', protocol: 'tcp', default_port: 6379, depth: '中交互', capability: 'pot.redis', description: '模拟 Redis AUTH 与常见键值读取命令。' },
   { code: 'smb', name: 'SMB 文件共享', category: '文件与内网', protocol: 'tcp', default_port: 445, depth: '中交互', capability: 'pot.smb', description: '捕获内网横向移动与共享枚举探测。' },
   { code: 'modbus', name: 'Modbus TCP 网关', category: '工控协议', protocol: 'tcp', default_port: 502, depth: '低交互', capability: 'pot.modbus', description: '模拟 PLC 寄存器读写探测，适用于 OT 隔离区。' },
-  { code: 'web-template', name: '自定义 Web 模板', category: 'Web 服务', protocol: 'tcp', default_port: 8080, depth: '中交互', capability: 'pot.web-template', description: '加载受限静态伪装模板并提供热重载。' },
+  { code: 'web-template', name: '自定义 Web 模板', category: 'Web 服务', protocol: 'tcp', default_port: 8080, depth: '中交互', capability: 'pot.web-template', description: '加载受限静态伪装模板并提供实时沙箱预览与热重载。' },
 ];
 
 const pots = [
@@ -1000,8 +1172,72 @@ const assetMarkers = [
   },
 ];
 
+const studioEnterpriseOAYAML = `name: enterprise-oa-portal
+listen:
+  port: 8089
+pages:
+  - path: /
+    method: GET
+    response:
+      status: 200
+      headers:
+        Content-Type: text/html; charset=utf-8
+      body: |
+        <!doctype html>
+        <html lang="zh-CN">
+        <head>
+        <meta charset="utf-8">
+        <title>企业统一身份认证门户</title>
+        <style>
+        *{box-sizing:border-box}
+        body{margin:0;min-height:100vh;display:grid;place-items:center;background:linear-gradient(135deg,#0f172a,#1e3a8a);font:14px/1.55 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:#1d2129}
+        .card{width:370px;max-width:92vw;background:#fff;border-radius:10px;padding:28px 26px;box-shadow:0 20px 50px rgba(15,23,42,.35)}
+        .brand{display:flex;align-items:center;gap:10px;margin-bottom:16px}
+        .mark{width:34px;height:34px;border-radius:8px;background:#165dff;color:#fff;display:grid;place-items:center;font-weight:700}
+        h1{margin:0;font-size:18px}
+        .sub{margin:2px 0 0;color:#6b7280;font-size:12px}
+        label{display:block;font-size:12px;color:#4e5969;margin:11px 0 5px;font-weight:600}
+        input{width:100%;padding:9px 12px;border:1px solid #d1d5db;border-radius:6px;font-size:14px}
+        button{width:100%;margin-top:16px;padding:10px;border:0;border-radius:6px;background:#165dff;color:#fff;font-weight:600}
+        .foot{margin-top:14px;text-align:center;color:#86909c;font-size:12px}
+        </style>
+        </head>
+        <body>
+        <div class="card">
+          <div class="brand">
+            <div class="mark">OA</div>
+            <div><h1>企业统一身份认证门户</h1><p class="sub">Single Sign-On · 内部办公应用入口</p></div>
+          </div>
+          <form method="post" action="/login">
+            <label>企业工号 / 域账号</label>
+            <input name="username" placeholder="请输入工号或企业邮箱">
+            <label>登录口令</label>
+            <input name="password" type="password" placeholder="请输入访问口令">
+            <button type="submit">安全登录</button>
+          </form>
+          <div class="foot">受控办公网接入 · 会话全程安全审计</div>
+        </div>
+        </body>
+        </html>
+  - path: /login
+    method: POST
+    capture:
+      fields: [username, password]
+      event_type: web.credential
+    response:
+      status: 200
+      headers:
+        Content-Type: text/html; charset=utf-8
+      body: |
+        <!doctype html>
+        <html lang="zh-CN">
+        <head><meta charset="utf-8"><title>企业统一身份认证门户</title></head>
+        <body><div role="alert">账号或密码错误，请核对后重新输入。</div></body>
+        </html>
+`;
+
 const templates = [
-  { id: 'tpl-oa', name: 'enterprise-oa-portal', version: 4, instance_count: 3, updated_at: isoAgo(2 * 86_400_000), yaml: 'name: enterprise-oa-portal\nlisten:\n  port: 8080\npages:\n  - path: /login\n    method: GET' },
+  { id: 'tpl-oa', name: 'enterprise-oa-portal', version: 4, instance_count: 3, updated_at: isoAgo(2 * 86_400_000), yaml: studioEnterpriseOAYAML },
   { id: 'tpl-vpn', name: 'ssl-vpn-gateway', version: 3, instance_count: 2, updated_at: isoAgo(4 * 86_400_000), yaml: 'name: ssl-vpn-gateway\nlisten:\n  port: 443' },
   { id: 'tpl-git', name: 'internal-git-portal', version: 2, instance_count: 2, updated_at: isoAgo(6 * 86_400_000), yaml: 'name: internal-git-portal\nlisten:\n  port: 8088' },
   { id: 'tpl-k8s', name: 'cluster-console-persona', version: 5, instance_count: 1, updated_at: isoAgo(1 * 86_400_000), yaml: 'name: cluster-console-persona\nlisten:\n  port: 8443' },
@@ -1448,17 +1684,21 @@ const server = await preview({
   preview: { host: '127.0.0.1', port: 0, strictPort: true },
 });
 const base = `http://127.0.0.1:${server.httpServer.address().port}`;
-const browser = await chromium.launch({ headless: true, channel: process.env.CHROME_CHANNEL || 'chrome' });
+const browser = await chromium.launch({
+  headless: true,
+  channel: process.env.CHROME_CHANNEL || 'chrome',
+  args: ['--force-device-scale-factor=2', '--disable-site-isolation-trials'],
+});
 
 try {
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
     deviceScaleFactor: 2,
     timezoneId: 'Asia/Shanghai',
-    serviceWorkers: 'block',
   });
 
   await context.addInitScript(() => {
+    if (window !== window.top) return;
     localStorage.setItem('honeynet_token', 'demo-console-token');
     localStorage.setItem('honeynet_user', JSON.stringify({ id: 'admin-1', username: 'secops-admin', display_name: 'SecOps 管理员', role: 'admin' }));
     localStorage.setItem('honeynet_theme', 'light');
@@ -1481,6 +1721,9 @@ try {
       errors.push(`External request blocked: ${url.href}`);
       return route.abort();
     }
+    if (url.pathname === '/__web_persona_portal') {
+      return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: webPersonaShowcasePageHTML });
+    }
     if (!url.pathname.startsWith('/api/')) {
       return route.continue();
     }
@@ -1490,7 +1733,7 @@ try {
     const reply = (data, status = 200) => route.fulfill({ status, json: status < 400 ? { data } : data });
 
     if (path === '/platform/branding') {
-      return reply({ system_name: 'Honeynet', system_version: '0.30.0' });
+      return reply({ system_name: 'Honeynet', system_version: '0.31.0' });
     }
     if (path === '/ai/status') {
       return reply({ enabled: true, configured: true, pi_enabled: true, pi_configured: true, pi_local_only: true });
@@ -1499,7 +1742,7 @@ try {
       return reply({
         nodes: 4, online_nodes: 4, pots: 18, running_pots: 18, unsettled_pots: 0,
         events_24h: 1842, new_alerts: 4, urgent_alerts: 2, aging_alerts: 1,
-        observed_at: new Date(NOW).toISOString(), server_healthy: true, version: '0.30.0',
+        observed_at: new Date(NOW).toISOString(), server_healthy: true, version: '0.31.0',
       });
     }
     if (path === '/dashboard/trends') {
@@ -1675,14 +1918,60 @@ try {
           linux: `curl -fsSL https://console.example.invalid/download/install-agent.sh -o install.sh && sudo sh install.sh ${args}`,
           darwin: `curl -fsSL https://console.example.invalid/download/install-agent-darwin.sh -o install-darwin.sh && sudo sh install-darwin.sh ${args}`,
           windows: `Install-HoneynetAgent -Server 'https://console.example.invalid' -AgentURL 'https://relay-dmz.example.invalid:8443' -NodeID '${node.id}' -Token 'tok_demo_ephemeral_30m' -Domain 'dmz-edge-vlan10' -Proxy 'http://proxy-dmz.example.invalid:3128'`,
-          docker: `docker run -d --name honeynet-agent --restart unless-stopped -e HONEYPOT_IMMUTABLE_RUNTIME=1 -e HTTPS_PROXY='http://proxy-dmz.example.invalid:3128' -v honeynet-agent-state:/var/lib/honeynet-agent honeynet/agent:v0.30.0 ${args} --disable-self-update`,
+          docker: `docker run -d --name honeynet-agent --restart unless-stopped -e HONEYPOT_IMMUTABLE_RUNTIME=1 -e HTTPS_PROXY='http://proxy-dmz.example.invalid:3128' -v honeynet-agent-state:/var/lib/honeynet-agent honeynet/agent:v0.31.0 ${args} --disable-self-update`,
           local_enrollment: false,
         },
       });
     }
 
     if (path === '/pot-services') {
-      return reply({ items: potServices, total: potServices.length, categories: ['Web 服务', '系统终端', '数据库', '文件与内网', '工控协议'] });
+      const cats = ['安全网关', 'OA系统', 'Web 服务', '系统终端', '数据库', '文件与内网', '工控协议'];
+      if (Number(params.page) > 1) {
+        return reply({ items: [], total: 111, categories: cats });
+      }
+      return reply({ items: potServices, total: 111, categories: cats });
+    }
+    if (path === '/pot-services/sangfor-vpn/preview') {
+      return reply({
+        code: 'sangfor-vpn',
+        name: '深信服 SSL VPN',
+        category: '安全网关',
+        protocol: 'tcp',
+        default_port: 4430,
+        is_web: true,
+        https: true,
+        index_path: 'index.html',
+        csp_enforced: true,
+        canary_gated: true,
+        capture_fields: ['svpn_name', 'svpn_password', 'token'],
+        routes: [
+          { method: 'GET', path: '/', status: 200, content_type: 'text/html; charset=utf-8' },
+          { method: 'POST', path: '/login', status: 200, content_type: 'text/html; charset=utf-8' },
+        ],
+        html_preview: sangforPortalHTML,
+        error_preview: sangforPortalHTML.replace('<!--HONEYNET_AUTH_NOTICE-->', authAlertZH),
+      });
+    }
+    if (path === '/pot-services/oa/preview') {
+      return reply({
+        code: 'oa',
+        name: 'OA 办公系统',
+        category: 'OA系统',
+        protocol: 'tcp',
+        default_port: 8089,
+        is_web: true,
+        https: true,
+        index_path: 'index.html',
+        csp_enforced: true,
+        canary_gated: true,
+        capture_fields: ['username', 'password', 'captcha'],
+        routes: [
+          { method: 'GET', path: '/', status: 200, content_type: 'text/html; charset=utf-8' },
+          { method: 'POST', path: '/login', status: 200, content_type: 'text/html; charset=utf-8' },
+        ],
+        html_preview: oaPortalHTML,
+        error_preview: oaPortalHTML.replace('<!--HONEYNET_AUTH_NOTICE-->', authAlertZH),
+      });
     }
     if (path === '/pot-templates') {
       return reply({ items: templates, total: templates.length });
@@ -2024,9 +2313,13 @@ try {
   await page.locator('.asset-markers').getByText('LAB-CLOUD-000108').waitFor();
   await snap('decoys');
 
-  // 13. templates
+  // 13. templates (2-Pane YAML + Live Sandboxed Preview Studio)
   await page.goto(`${base}/templates`);
   await page.getByText('enterprise-oa-portal').first().waitFor();
+  await page.locator('tr').filter({ hasText: 'enterprise-oa-portal' }).getByRole('button', { name: '编辑' }).click();
+  await page.locator('iframe[title="template-live-preview"]').waitFor();
+  await page.getByText('实时沙箱预览', { exact: true }).waitFor();
+  await page.waitForTimeout(300);
   await snap('templates');
 
   // 14. alerts-incidents
@@ -2120,8 +2413,24 @@ try {
   await page.getByText('65000:666').waitFor();
   await snap('steering-bgp');
 
+  // 26. service-preview (Services 780px Sandboxed Web Persona Drawer + Clone button)
+  await page.goto(`${base}/services`);
+  await page.getByText('深信服 SSL VPN').first().waitFor();
+  await page.locator('tr').filter({ hasText: '深信服 SSL VPN' }).getByRole('button', { name: '详情' }).click();
+  await page.locator('iframe[title="web-persona-preview"]').waitFor();
+  await page.getByText('捕获字段: svpn_name').waitFor();
+  await page.getByText('派生为自定义模板').waitFor();
+  await page.waitForTimeout(300);
+  await snap('service-preview');
+
+  // 27. web-persona-portal (Authentic Built-in Web Honeypot Portal + Canary-Gated Read-Only Workspace)
+  await page.goto(`${base}/__web_persona_portal`);
+  await page.getByText('染色凭据命中放行 · 只读仿真管理工作台').waitFor();
+  await page.waitForTimeout(450);
+  await snap('web-persona-portal');
+
   assert.deepEqual(errors, []);
-  console.log('SUCCESS: All 25 Retina 2880x1800 PNGs captured and chunk-sanitized.');
+  console.log('SUCCESS: All 27 Retina 2880x1800 PNGs captured and chunk-sanitized.');
 } finally {
   await browser.close();
   await server.close();

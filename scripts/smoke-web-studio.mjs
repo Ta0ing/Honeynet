@@ -124,8 +124,8 @@ try {
       try { return req.postDataJSON() || {}; } catch { return {}; }
     };
 
-    if (path === '/platform/branding') return reply({ system_name: 'Honeynet', system_version: '0.30.0', copyright: '© Honeynet' });
-    if (path === '/dashboard/summary') return reply({ server_healthy: true, version: '0.30.0', nodes: 1, online_nodes: 1, pots: 1, running_pots: 1, new_alerts: 0 });
+    if (path === '/platform/branding') return reply({ system_name: 'Honeynet', system_version: '0.31.0', copyright: '© Honeynet' });
+    if (path === '/dashboard/summary') return reply({ server_healthy: true, version: '0.31.0', nodes: 1, online_nodes: 1, pots: 1, running_pots: 1, new_alerts: 0 });
     if (path === '/network-domains') return reply({ items: [{ id: '00000000-0000-4000-8300-000000000001', slug: 'default', name: '默认网络域', kind: 'flat', node_count: 1, revision: 1 }], total: 1 });
     if (path === '/nodes') return reply({ items: [{ id: 'node-1', name: 'builtin-node', ip: '127.0.0.1', status: 'online', capabilities: ['pot.oa-tongda', 'pot.ssh', 'pot.web-template'] }], total: 1 });
     if (path === '/pots') return reply({ items: [], total: 0 });
