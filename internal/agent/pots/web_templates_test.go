@@ -1,14 +1,16 @@
 package pots
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -89,6 +91,14 @@ func TestEveryAvailableWebTemplateStartsNatively(t *testing.T) {
 	for code := range available {
 		code := code
 		t.Run(code, func(t *testing.T) {
+			resolved, err := resolveWebTemplate(webTemplateTestRoot(), code)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scheme := "https"
+			if !resolved.Secure {
+				scheme = "http"
+			}
 			service, err := New(code, provider)
 			if err != nil {
 				t.Fatal(err)
@@ -100,12 +110,28 @@ func TestEveryAvailableWebTemplateStartsNatively(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer service.Stop()
-			response, err := client.Get("https://127.0.0.1:" + strconv.Itoa(port) + "/")
+			response, err := client.Get(scheme + "://127.0.0.1:" + strconv.Itoa(port) + "/")
 			if err != nil {
 				t.Fatal(err)
 			}
 			if response.StatusCode == http.StatusNotFound || response.StatusCode >= 500 {
 				t.Fatalf("root returned HTTP %d", response.StatusCode)
+			}
+			// Verify zero synthetic cross-persona CSP fingerprint headers on honeypot ports.
+			if gotCSP := response.Header.Get("Content-Security-Policy"); strings.Contains(gotCSP, "script-src 'none'") {
+				t.Fatalf("%s emitted synthetic CSP header: %q", code, gotCSP)
+			}
+			if gotNosniff := response.Header.Get("X-Content-Type-Options"); gotNosniff != "" {
+				res := readWebTemplateResponse(filepath.Join(resolved.Root, filepath.FromSlash(resolved.Index)) + ".res")
+				hasResHeader := false
+				for k := range res.Headers {
+					if strings.EqualFold(k, "X-Content-Type-Options") {
+						hasResHeader = true
+					}
+				}
+				if !hasResHeader {
+					t.Fatalf("%s emitted synthetic X-Content-Type-Options: %q", code, gotNosniff)
+				}
 			}
 			_, _ = io.Copy(io.Discard, response.Body)
 			_ = response.Body.Close()
@@ -158,8 +184,8 @@ func TestWebTemplateQueryAssetAndResponseMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer service.Stop()
-	path := "/js/codemirror/lib/codemirror.css?v=4.6.6"
-	response, err := webTemplateHTTPClient().Get("https://127.0.0.1:" + strconv.Itoa(port) + path)
+	queryPath := "/js/codemirror/lib/codemirror.css?v=4.6.6"
+	response, err := webTemplateHTTPClient().Get("https://127.0.0.1:" + strconv.Itoa(port) + queryPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,13 +221,12 @@ func TestWebTemplateTemplateCapturesPostedCredentials(t *testing.T) {
 	}
 	body, _ := io.ReadAll(response.Body)
 	_ = response.Body.Close()
-	rawIndex, _ := os.ReadFile(filepath.Join(webTemplateTestRoot(), "oa-tongda", "root", "index.html"))
-	want, injected := injectInlineAuthNotice(rawIndex)
-	if !injected {
-		t.Fatal("expected oa-tongda index to include inline auth notice hook")
-	}
+	want, _ := os.ReadFile(filepath.Join(webTemplateTestRoot(), "oa-tongda", "root", "index.html"))
 	if response.StatusCode != http.StatusOK || string(body) != string(want) {
-		t.Fatalf("unmapped form response = HTTP %d, %d bytes; want inline-error index (%d bytes)", response.StatusCode, len(body), len(want))
+		t.Fatalf("unmapped browser form POST response = HTTP %d (%d bytes), want authentic index (%d bytes)", response.StatusCode, len(body), len(want))
+	}
+	if gotCSP := response.Header.Get("Content-Security-Policy"); gotCSP != "" {
+		t.Fatalf("unexpected synthetic CSP on form POST: %q", gotCSP)
 	}
 	for range 2 {
 		select {
@@ -260,7 +285,7 @@ func TestWebTemplateRedirectQueryAndMethodRoutes(t *testing.T) {
 	}
 }
 
-func TestExtractHTTPAuthUniversalFieldAliases(t *testing.T) {
+func TestExtractHTTPAuthUniversalFieldAliasesAndProtocols(t *testing.T) {
 	cases := []struct {
 		name     string
 		form     url.Values
@@ -278,6 +303,9 @@ func TestExtractHTTPAuthUniversalFieldAliases(t *testing.T) {
 		{"sangfor-vpn-with-otp", url.Values{"svpn_name": {"vpnuser"}, "svpn_password": {"VpnRealSecret!"}, "token": {"654321"}}, "vpnuser", "VpnRealSecret!"},
 		{"zabbix-name-password", url.Values{"name": {"Admin"}, "password": {"zabbix"}}, "Admin", "zabbix"},
 		{"webmin-cpanel", url.Values{"user": {"root"}, "pass": {"syspass"}}, "root", "syspass"},
+		{"confluence-os", url.Values{"os_username": {"confadmin"}, "os_password": {"Conf#2026"}}, "confadmin", "Conf#2026"},
+		{"ac-sangfor-change", url.Values{"changeUserName": {"ac_admin"}, "changePwd": {"AcPass!9"}}, "ac_admin", "AcPass!9"},
+		{"login-name-pwd", url.Values{"login_name": {"auditor"}, "login_pwd": {"Aud1t!"}}, "auditor", "Aud1t!"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -293,29 +321,145 @@ func TestExtractHTTPAuthUniversalFieldAliases(t *testing.T) {
 			}
 		})
 	}
+
+	// Multipart form-data (e.g. RouterOS FormData fetch("/login"))
+	t.Run("multipart-form-data", func(t *testing.T) {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		_ = mw.WriteField("username", "routos_admin")
+		_ = mw.WriteField("password", "WinBox#2026")
+		filePart, _ := mw.CreateFormFile("upload", "ignore.bin")
+		_, _ = filePart.Write([]byte("binary-payload"))
+		_ = mw.Close()
+
+		req, _ := http.NewRequest(http.MethodPost, "https://routos.test/login", bytes.NewReader(buf.Bytes()))
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		values := webRequestValues(req, buf.Bytes())
+		if _, hasUpload := values["upload"]; hasUpload {
+			t.Fatal("file parts must not be buffered as credential form fields")
+		}
+		u, p, _, mech := extractHTTPAuth(req, values)
+		if u != "routos_admin" || p != "WinBox#2026" || mech != "form" {
+			t.Fatalf("multipart extractHTTPAuth() = (%q, %q, %q)", u, p, mech)
+		}
+	})
+
+	// Fallback JSON body parsing even when Content-Type is text/plain or x-www-form-urlencoded (e.g. sangfor-fcg)
+	t.Run("fallback-json-body", func(t *testing.T) {
+		rawJSON := []byte(`  {"opr":"login","username":"fcg_admin","password":"FcgSecret!"} `)
+		req, _ := http.NewRequest(http.MethodPost, "https://fcg.test/login", bytes.NewReader(rawJSON))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+		values := webRequestValues(req, rawJSON)
+		u, p, _, mech := extractHTTPAuth(req, values)
+		if u != "fcg_admin" || p != "FcgSecret!" || mech != "form" {
+			t.Fatalf("fallback JSON extractHTTPAuth() = (%q, %q, %q)", u, p, mech)
+		}
+	})
+
+	// Basic, Bearer, X-API-Key, and X-Auth-Token header extraction
+	t.Run("auth-headers", func(t *testing.T) {
+		basicReq, _ := http.NewRequest(http.MethodGet, "https://tomcat.test/manager/html", nil)
+		basicReq.SetBasicAuth("tomcat", "s3cret")
+		if u, p, _, mech := extractHTTPAuth(basicReq, webRequestValues(basicReq, nil)); u != "tomcat" || p != "s3cret" || mech != "basic" {
+			t.Fatalf("basic = (%q, %q, %q)", u, p, mech)
+		}
+
+		bearerReq, _ := http.NewRequest(http.MethodGet, "https://api.test/v1/me", nil)
+		bearerReq.Header.Set("Authorization", "Bearer cny_jwt_token_123")
+		if _, _, tok, mech := extractHTTPAuth(bearerReq, webRequestValues(bearerReq, nil)); tok != "cny_jwt_token_123" || mech != "bearer" {
+			t.Fatalf("bearer = (%q, %q)", tok, mech)
+		}
+
+		authTokenReq, _ := http.NewRequest(http.MethodGet, "https://api.test/v1/nodes", nil)
+		authTokenReq.Header.Set("X-Auth-Token", "cny_x_auth_tok_456")
+		if _, _, tok, mech := extractHTTPAuth(authTokenReq, webRequestValues(authTokenReq, nil)); tok != "cny_x_auth_tok_456" || mech != "auth_token" {
+			t.Fatalf("x-auth-token = (%q, %q)", tok, mech)
+		}
+	})
 }
 
-func TestWebTemplateCanaryGatedWorkspaceAndInlineAuthError(t *testing.T) {
+func TestInferWebAssetContentTypeMagicBytesAndExtensions(t *testing.T) {
+	pngHead := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
+	jpegHead := []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 'J', 'F', 'I', 'F'}
+	gifHead := []byte("GIF89a\x01\x00\x01\x00")
+	bmpHead := []byte{'B', 'M', 0x36, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x36, 0x00, 0x00, 0x00}
+	icoHead := []byte{0x00, 0x00, 0x01, 0x00, 0x01, 0x00}
+
+	cases := []struct {
+		name     string
+		path     string
+		head     []byte
+		wantPrefix string
+	}{
+		{"png-in-html-captcha", "/root/verify.html", pngHead, "image/png"},
+		{"jpeg-in-jsp-captcha", "/root/displayVerifyCode_sid=123.jsp", jpegHead, "image/jpeg"},
+		{"extensionless-png-captcha", "/root/core/auth/captcha/image/9f13804f", pngHead, "image/png"},
+		{"gif-magic", "/root/code.php", gifHead, "image/gif"},
+		{"bmp-magic", "/root/captcha.asp", bmpHead, "image/bmp"},
+		{"ico-magic", "/root/favicon", icoHead, "image/x-icon"},
+		{"jsp-html", "/root/index.jsp", []byte("<!doctype html><html><body>JSPSpy</body></html>"), "text/html"},
+		{"css-php", "/root/phpmyadmin.css.php？nocache=123", []byte("body{margin:0}"), "text/css"},
+		{"js-php", "/root/js/get_scripts.js.php？v=4.6.6", []byte("var PMA = {};"), "application/javascript"},
+		{"js-jsp", "/root/wps/themes/html/Portal/js.jsp", []byte("/* IBM Portal */\nvar ibm = {};"), "application/javascript"},
+		{"cgi-js", "/root/webapi/entry.cgi", []byte(`_SYNO={"a":1}; function _D(s){return s;}`), "application/javascript"},
+		{"jsi18n", "/root/core/jsi18n", []byte("\n(function(globals){ var django = {}; })(this);"), "application/javascript"},
+		{"woff2", "/root/fonts/element-icons.woff2", []byte("wOF2"), "font/woff2"},
+		{"woff", "/root/fonts/fontawesome.woff", []byte("wOFF"), "font/woff"},
+		{"ttf", "/root/fonts/iconfont.ttf", []byte{0x00, 0x01, 0x00, 0x00}, "font/ttf"},
+		{"eot", "/root/fonts/iconfont.eot", []byte{0x10, 0x00, 0x00, 0x00}, "application/vnd.ms-fontobject"},
+		{"svg", "/root/img/logo.svg", []byte("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"), "image/svg+xml"},
+		{"json", "/root/static/js/first.json", []byte(`{"oemLoginPage":false}`), "application/json"},
+		{"xml", "/root/autodiscover.xml", []byte(`<?xml version="1.0"?><Autodiscover/>`), "application/xml"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := inferWebAssetContentType(tc.path, tc.head)
+			if !strings.HasPrefix(got, tc.wantPrefix) {
+				t.Fatalf("inferWebAssetContentType(%q) = %q, want prefix %q", tc.path, got, tc.wantPrefix)
+			}
+		})
+	}
+}
+
+func TestWebTemplateAuthenticHeadersBlockedMetadataAndXHRVersusFormPOST(t *testing.T) {
 	tempPack := t.TempDir()
-	manifest := `{"oa-tongda":{"https":true,"root":"root","index":"index.html"},"gitlab":{"https":true,"root":"root","index":"index.html"}}`
+	manifest := `{"ruoyi":{"https":true,"root":"root","index":"index.html"}}`
 	if err := os.WriteFile(filepath.Join(tempPack, "config.json"), []byte(manifest), 0644); err != nil {
 		t.Fatal(err)
 	}
-	zhRoot := filepath.Join(tempPack, "oa-tongda", "root")
-	enRoot := filepath.Join(tempPack, "gitlab", "root")
-	if err := os.MkdirAll(zhRoot, 0755); err != nil {
-		t.Fatal(err)
+	root := filepath.Join(tempPack, "ruoyi", "root")
+	for _, sub := range []string{
+		root,
+		filepath.Join(root, "static", "js"),
+		filepath.Join(root, "service", "POST__generateVerifyCode"),
+		filepath.Join(root, "WEB-INF"),
+		filepath.Join(root, "META-INF"),
+	} {
+		if err := os.MkdirAll(sub, 0755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.MkdirAll(enRoot, 0755); err != nil {
-		t.Fatal(err)
+
+	indexHTML := `<!doctype html><html lang="zh"><head><title>若依管理系统</title></head><body><form method="post" action="/login"><input name="username"><input name="password" type="password"></form><script src="static/js/login.js"></script></body></html>`
+	indexRes := `{"status-code":200,"Server":"nginx/1.20.2","X-Powered-By":"RuoYi"}`
+	pngVerify := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde")
+
+	files := map[string][]byte{
+		filepath.Join(root, "index.html"):                                         []byte(indexHTML),
+		filepath.Join(root, "index.html.res"):                                     []byte(indexRes),
+		filepath.Join(root, "index.html.req"):                                     []byte("GET / HTTP/1.1\r\nCookie: secret=1\r\n"),
+		filepath.Join(root, "meta.json"):                                          []byte(`{"target":"10.0.0.1"}`),
+		filepath.Join(root, "WEB-INF", "web.xml"):                                 []byte("<web-app/>"),
+		filepath.Join(root, "META-INF", "MANIFEST.MF"):                            []byte("Manifest-Version: 1.0\n"),
+		filepath.Join(root, "verify.html"):                                        pngVerify,
+		filepath.Join(root, "static", "js", "login.js"):                           []byte("function login(){}"),
+		filepath.Join(root, "service", "POST__generateVerifyCode", "index.html"):  []byte(`{"verify":"ABCD"}`),
+		filepath.Join(root, "service", "POST__generateVerifyCode", "index.html.res"): []byte(`{"status-code":200,"Content-Type":"application/json"}`),
 	}
-	zhIndex := `<!doctype html><html lang="zh-CN"><head><title>通达 OA 统一办公门户</title><style>header{background:#0f766e}</style></head><body><!--HONEYNET_AUTH_NOTICE--><form method="post" action="/login"><input name="operator"><input name="passWord" type="password"><button>登录</button></form></body></html>`
-	enIndex := `<!doctype html><html lang="en"><head><title>GitLab Enterprise Sign in</title><style>.brand{background:#554488}</style></head><body><!--HONEYNET_AUTH_NOTICE--><form method="post" action="/login"><input name="j_username"><input name="j_password" type="password"><button>Sign in</button></form></body></html>`
-	if err := os.WriteFile(filepath.Join(zhRoot, "index.html"), []byte(zhIndex), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(enRoot, "index.html"), []byte(enIndex), 0644); err != nil {
-		t.Fatal(err)
+	for p, content := range files {
+		if err := os.WriteFile(p, content, 0644); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	tlsProv, err := potcert.New(t.TempDir())
@@ -323,285 +467,172 @@ func TestWebTemplateCanaryGatedWorkspaceAndInlineAuthError(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := webTemplateTestProvider{TLSProvider: tlsProv, root: tempPack}
-	canarySecret := "cny_web_9f8e7d6c5b4a3210"
-	canaryHash := sha256HexLower(canarySecret)
-
-	// 1. Chinese portal: CSP, inline error alert, Canary workspace, tab navigation, logout.
-	svcZH, err := New("oa-tongda", provider)
+	svc, err := New("ruoyi", provider)
 	if err != nil {
 		t.Fatal(err)
 	}
-	portZH := freePort(t)
-	eventsZH := make(chan protocol.Event, 32)
-	targetZH := protocol.PotTarget{
-		ID: "pot-zh", Service: "oa-tongda", Port: portZH, DesiredStatus: "running",
-		Config: map[string]any{
-			"bind":                 "127.0.0.1",
-			"canary_secret_hashes": []any{canaryHash},
-		},
+	port := freePort(t)
+	events := make(chan protocol.Event, 32)
+	target := protocol.PotTarget{
+		ID: "pot-ruoyi", Service: "ruoyi", Port: port, DesiredStatus: "running",
+		Config: map[string]any{"bind": "127.0.0.1"},
 	}
-	if err := svcZH.Start(context.Background(), targetZH, func(ev protocol.Event) { eventsZH <- ev }); err != nil {
+	if err := svc.Start(context.Background(), target, func(ev protocol.Event) { events <- ev }); err != nil {
 		t.Fatal(err)
 	}
-	defer svcZH.Stop()
+	defer svc.Stop()
 
 	client := webTemplateHTTPClient()
-	baseZH := "https://127.0.0.1:" + strconv.Itoa(portZH)
+	base := "https://127.0.0.1:" + strconv.Itoa(port)
 
-	// GET / -> strict offline CSP & nosniff
-	resp, err := client.Get(baseZH + "/")
+	// 1. Authentic .res headers preserved; zero synthetic CSP or X-Content-Type-Options.
+	resp, err := client.Get(base + "/")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = io.ReadAll(resp.Body)
+	gotBody, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	if got := resp.Header.Get("Content-Security-Policy"); got != defaultWebTemplateCSP {
-		t.Fatalf("CSP = %q, want %q", got, defaultWebTemplateCSP)
+	if resp.StatusCode != http.StatusOK || string(gotBody) != indexHTML {
+		t.Fatalf("GET / = %d, body mismatch", resp.StatusCode)
 	}
-	if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
-		t.Fatalf("X-Content-Type-Options = %q, want nosniff", got)
+	if resp.Header.Get("Server") != "nginx/1.20.2" || resp.Header.Get("X-Powered-By") != "RuoYi" {
+		t.Fatalf("missing authentic .res headers: %#v", resp.Header)
 	}
-	<-eventsZH // drain GET web.request
+	if resp.Header.Get("Content-Security-Policy") != "" || resp.Header.Get("X-Content-Type-Options") != "" {
+		t.Fatalf("unexpected synthetic security headers on honeypot port: %#v", resp.Header)
+	}
 
-	// Case B: Invalid POST credentials using alias fields -> inline Chinese error alert
-	resp, err = client.PostForm(baseZH+"/login", url.Values{"operator": {"zhangsan"}, "passWord": {"wrongpass"}})
+	// 2. Magic-byte MIME inference serves verify.html (PNG bytes) as image/png.
+	resp, err = client.Get(base + "/verify.html")
 	if err != nil {
 		t.Fatal(err)
 	}
-	bodyBytes, _ := io.ReadAll(resp.Body)
+	gotPNG, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	bodyStr := string(bodyBytes)
-	if resp.StatusCode != http.StatusOK || !strings.Contains(bodyStr, "账号或密码错误，请核对后重新输入。") {
-		t.Fatalf("expected inline Chinese auth alert, status=%d body=%s", resp.StatusCode, bodyStr)
-	}
-	if strings.Contains(bodyStr, webTemplateAuthNoticeMarker) {
-		t.Fatal("marker should be replaced by inline alert")
-	}
-	reqEv := <-eventsZH
-	credEv := <-eventsZH
-	if reqEv.Payload["canary_portal_session"] == true {
-		t.Fatal("invalid login must not be tagged with canary_portal_session")
-	}
-	if credEv.EventType != "web.credential" || credEv.Payload["username"] != "zhangsan" || credEv.Payload["password"] != "wrongpass" {
-		t.Fatalf("unexpected credential event: %#v", credEv)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/png" || !bytes.Equal(gotPNG, pngVerify) {
+		t.Fatalf("GET /verify.html = %d CT=%q len=%d", resp.StatusCode, resp.Header.Get("Content-Type"), len(gotPNG))
 	}
 
-	// Case A: Canary credential match -> Set-Cookie + Chinese OA Workspace matching title & brand color
-	resp, err = client.PostForm(baseZH+"/login", url.Values{"operator": {"canary_ops"}, "passWord": {canarySecret}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	bodyBytes, _ = io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	bodyStr = string(bodyBytes)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("canary login HTTP %d", resp.StatusCode)
-	}
-	var sidCookie *http.Cookie
-	for _, ck := range resp.Cookies() {
-		if ck.Name == portalSessionCookieName {
-			sidCookie = ck
+	// 3. Internal metadata paths (.req, .res, meta.json, WEB-INF, META-INF) are strictly 404-blocked.
+	for _, blocked := range []string{"/index.html.req", "/index.html.res", "/meta.json", "/WEB-INF/web.xml", "/web-inf/web.xml", "/META-INF/MANIFEST.MF"} {
+		resp, err = client.Get(base + blocked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("GET %s = %d, want 404", blocked, resp.StatusCode)
 		}
 	}
-	if sidCookie == nil || sidCookie.Value == "" || !sidCookie.HttpOnly || sidCookie.SameSite != http.SameSiteLaxMode {
-		t.Fatalf("expected HttpOnly SameSite=Lax %s cookie, got %#v", portalSessionCookieName, sidCookie)
-	}
-	if !strings.Contains(bodyStr, "通达 OA 统一办公门户") || !strings.Contains(bodyStr, "#0f766e") || !strings.Contains(bodyStr, "canary_ops") || !strings.Contains(bodyStr, "/logout") {
-		t.Fatalf("workspace HTML missing expected brand/title/user/logout: %s", bodyStr)
-	}
-	reqEv = <-eventsZH
-	credEv = <-eventsZH
-	if reqEv.Payload["canary_portal_session"] != true {
-		t.Fatalf("canary login request missing canary_portal_session=true: %#v", reqEv.Payload)
-	}
-	if credEv.EventType != "web.credential" || credEv.Payload["username"] != "canary_ops" || credEv.Payload["password"] != canarySecret {
-		t.Fatalf("unexpected canary credential event: %#v", credEv)
-	}
 
-	// Follow-up tab navigation with active hn_portal_sid cookie
-	navReq, _ := http.NewRequest(http.MethodGet, baseZH+"/?tab=nodes", nil)
-	navReq.AddCookie(sidCookie)
-	resp, err = client.Do(navReq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bodyBytes, _ = io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(bodyBytes), "公文文档") {
-		t.Fatalf("expected active session workspace tab, status=%d", resp.StatusCode)
-	}
-	reqEv = <-eventsZH
-	if reqEv.Payload["canary_portal_session"] != true {
-		t.Fatalf("follow-up request missing canary_portal_session=true: %#v", reqEv.Payload)
-	}
-
-	// Logout clears cookie and revokes session
-	logoutReq, _ := http.NewRequest(http.MethodGet, baseZH+"/logout", nil)
-	logoutReq.AddCookie(sidCookie)
-	resp, err = client.Do(logoutReq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/" {
-		t.Fatalf("logout response = HTTP %d Location=%q", resp.StatusCode, resp.Header.Get("Location"))
-	}
-	<-eventsZH
-
-	// Reusing revoked cookie returns login form instead of workspace
-	afterReq, _ := http.NewRequest(http.MethodGet, baseZH+"/", nil)
-	afterReq.AddCookie(sidCookie)
-	resp, err = client.Do(afterReq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bodyBytes, _ = io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if !strings.Contains(string(bodyBytes), webTemplateAuthNoticeMarker) {
-		t.Fatal("revoked cookie should return login page, not workspace")
-	}
-
-	// 2. English portal: inline English auth alert
-	svcEN, err := New("gitlab", provider)
-	if err != nil {
-		t.Fatal(err)
-	}
-	portEN := freePort(t)
-	if err := svcEN.Start(context.Background(), protocol.PotTarget{
-		ID: "pot-en", Service: "gitlab", Port: portEN, DesiredStatus: "running",
-		Config: map[string]any{"bind": "127.0.0.1"},
-	}, func(protocol.Event) {}); err != nil {
-		t.Fatal(err)
-	}
-	defer svcEN.Stop()
-
-	resp, err = client.PostForm("https://127.0.0.1:"+strconv.Itoa(portEN)+"/login", url.Values{"j_username": {"dev"}, "j_password": {"bad"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	bodyBytes, _ = io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(bodyBytes), "Invalid username or password. Please try again.") {
-		t.Fatalf("expected inline English auth alert, status=%d body=%s", resp.StatusCode, string(bodyBytes))
-	}
-
-	// 3. Bounded session store capacity & TTL eviction
-	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
-	store := newPortalSessionStore()
-	store.now = func() time.Time { return now }
-	firstTok := store.create("user0")
-	for i := 1; i <= portalSessionMaxEntries; i++ {
-		now = now.Add(time.Second)
-		store.create("user" + strconv.Itoa(i))
-	}
-	if _, ok := store.lookup(firstTok); ok {
-		t.Fatal("oldest session should be evicted once store exceeds max capacity")
-	}
-	lastTok := store.create("fresh")
-	now = now.Add(portalSessionTTL + time.Second)
-	if _, ok := store.lookup(lastTok); ok {
-		t.Fatal("session should expire after 15m TTL")
-	}
-}
-
-type parsedPersonaForm struct {
-	action     string
-	userField  string
-	passField  string
-	extraNames []string
-}
-
-var (
-	reTestFormTag   = regexp.MustCompile(`(?is)<form\b([^>]*)>(.*?)</form>`)
-	reTestInputTag  = regexp.MustCompile(`(?is)<(input|select|textarea)\b([^>]*)>`)
-	reTestTagAttr   = regexp.MustCompile(`(?is)\b(action|method|name|type)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
-)
-
-func parseActualLoginForm(t *testing.T, code, entryURI, doc string) parsedPersonaForm {
-	t.Helper()
-	formMatches := reTestFormTag.FindAllStringSubmatch(doc, -1)
-	if len(formMatches) == 0 {
-		t.Fatalf("%s: entry HTML at %s contains no <form> element", code, entryURI)
-	}
-	attrsRaw := formMatches[0][1]
-	inner := formMatches[0][2]
-	action := ""
-	method := "get"
-	for _, m := range reTestTagAttr.FindAllStringSubmatch(attrsRaw, -1) {
-		val := strings.TrimSpace(firstNonEmptyTestAttr(m[2], m[3], m[4]))
-		switch strings.ToLower(m[1]) {
-		case "action":
-			action = val
-		case "method":
-			method = strings.ToLower(val)
-		}
-	}
-	if method != "post" {
-		t.Fatalf("%s: login form method = %q, want post", code, method)
-	}
-	if action == "" {
-		action = entryURI
-	}
-	if !strings.HasPrefix(action, "/") || strings.HasPrefix(action, "//") {
-		t.Fatalf("%s: login form action %q must be a local path starting with /", code, action)
-	}
-
-	var userField, passField string
-	var extras []string
-	seen := map[string]bool{}
-	for _, im := range reTestInputTag.FindAllStringSubmatch(inner, -1) {
-		tag := strings.ToLower(im[1])
-		var name, typ string
-		for _, am := range reTestTagAttr.FindAllStringSubmatch(im[2], -1) {
-			val := strings.TrimSpace(firstNonEmptyTestAttr(am[2], am[3], am[4]))
-			switch strings.ToLower(am[1]) {
-			case "name":
-				name = val
-			case "type":
-				typ = strings.ToLower(val)
+	drainEvents := func() {
+		for {
+			select {
+			case <-events:
+			default:
+				return
 			}
 		}
-		if name == "" || seen[name] {
-			continue
-		}
-		if tag == "input" {
-			switch typ {
-			case "submit", "button", "reset", "image", "checkbox", "radio", "hidden", "file":
-				continue
+	}
+	drainEvents()
+
+	// 4. Unmatched XHR POST (jQuery $.ajax with X-Requested-With: XMLHttpRequest) returns 200 OK JSON auth error & captures credentials.
+	xhrForm := url.Values{"username": {"ry_admin"}, "password": {"admin123"}, "validateCode": {"8888"}}
+	xhrReq, _ := http.NewRequest(http.MethodPost, base+"/login", strings.NewReader(xhrForm.Encode()))
+	xhrReq.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+	xhrReq.Header.Set("X-Requested-With", "XMLHttpRequest")
+	xhrReq.Header.Set("Accept", "*/*")
+	resp, err = client.Do(xhrReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	xhrBytes, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+		t.Fatalf("XHR POST /login = %d CT=%q body=%s", resp.StatusCode, resp.Header.Get("Content-Type"), string(xhrBytes))
+	}
+	var parsedXHR map[string]any
+	if err := json.Unmarshal(xhrBytes, &parsedXHR); err != nil {
+		t.Fatalf("invalid XHR JSON response: %v (%s)", err, string(xhrBytes))
+	}
+	if parsedXHR["code"] != float64(500) || parsedXHR["status"] != false || parsedXHR["success"] != false || parsedXHR["msg"] != "用户名或密码错误" {
+		t.Fatalf("unexpected XHR JSON fields: %#v", parsedXHR)
+	}
+
+	var sawCred bool
+	for range 2 {
+		ev := <-events
+		if ev.EventType == "web.credential" {
+			sawCred = true
+			if ev.Payload["username"] != "ry_admin" || ev.Payload["password"] != "admin123" {
+				t.Fatalf("unexpected XHR credential payload: %#v", ev.Payload)
 			}
 		}
-		seen[name] = true
-		if tag == "input" && typ == "password" && passField == "" {
-			passField = name
-			continue
-		}
-		if tag == "input" && (typ == "" || typ == "text" || typ == "email") && userField == "" {
-			userField = name
-			continue
-		}
-		extras = append(extras, name)
 	}
-	if userField == "" || passField == "" {
-		t.Fatalf("%s: failed to discover username/password inputs in form (user=%q pass=%q)", code, userField, passField)
+	if !sawCred {
+		t.Fatal("expected web.credential event on XHR POST /login")
 	}
-	return parsedPersonaForm{
-		action:     action,
-		userField:  userField,
-		passField:  passField,
-		extraNames: extras,
+
+	// 5. Explicit POST__ static route remains authoritative over generic XHR JSON fallback.
+	explicitReq, _ := http.NewRequest(http.MethodPost, base+"/service/generateVerifyCode", strings.NewReader("{}"))
+	explicitReq.Header.Set("Content-Type", "application/json")
+	explicitReq.Header.Set("X-Requested-With", "XMLHttpRequest")
+	resp, err = client.Do(explicitReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	explicitBody, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(explicitBody) != `{"verify":"ABCD"}` {
+		t.Fatalf("explicit POST__ route returned %d %q", resp.StatusCode, string(explicitBody))
+	}
+
+	// 6. Standard browser <form method="post"> navigation falls back to serving template Index (+ .res).
+	formReq, _ := http.NewRequest(http.MethodPost, base+"/login", strings.NewReader("username=bob&password=bad"))
+	formReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	formReq.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	resp, err = client.Do(formReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	formBody, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(formBody) != indexHTML || resp.Header.Get("X-Powered-By") != "RuoYi" {
+		t.Fatalf("browser form POST fallback mismatch: status=%d len=%d hdr=%#v", resp.StatusCode, len(formBody), resp.Header)
+	}
+
+	// 7. Multipart POST (e.g. RouterOS fetch FormData) emits web.credential end-to-end on live listener.
+	drainEvents()
+	var mpBuf bytes.Buffer
+	mw := multipart.NewWriter(&mpBuf)
+	_ = mw.WriteField("username", "router_ops")
+	_ = mw.WriteField("password", "MikroTik!88")
+	_ = mw.Close()
+	mpReq, _ := http.NewRequest(http.MethodPost, base+"/login", bytes.NewReader(mpBuf.Bytes()))
+	mpReq.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err = client.Do(mpReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+
+	sawMPCred := false
+	deadline := time.After(time.Second)
+	for !sawMPCred {
+		select {
+		case ev := <-events:
+			if ev.EventType == "web.credential" && ev.Payload["username"] == "router_ops" && ev.Payload["password"] == "MikroTik!88" {
+				sawMPCred = true
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for multipart web.credential event")
+		}
 	}
 }
 
-func firstNonEmptyTestAttr(items ...string) string {
-	for _, item := range items {
-		if item != "" {
-			return item
-		}
-	}
-	return ""
-}
-
-func TestAll67WebPersonasCaptureActualFormFieldsAndCanaryLogin(t *testing.T) {
+func TestAll67WebPersonasServeAuthenticEntryWithoutRetiredMarkers(t *testing.T) {
 	provider := newWebTemplateTestProvider(t)
 	client := webTemplateHTTPClient()
 	available := availableWebTemplates(webTemplateTestRoot())
@@ -632,55 +663,22 @@ func TestAll67WebPersonasCaptureActualFormFieldsAndCanaryLogin(t *testing.T) {
 			if !resolved.Secure {
 				scheme = "http"
 			}
-
-			canarySecret := "cny_v031_" + code + "_9a8b7c"
-			canaryHash := sha256HexLower(canarySecret)
-
 			service, err := New(code, provider)
 			if err != nil {
 				t.Fatal(err)
 			}
 			port := freePort(t)
-			events := make(chan protocol.Event, 32)
 			target := protocol.PotTarget{
 				ID:            "pot-" + code,
 				Service:       code,
 				Port:          port,
 				DesiredStatus: "running",
-				Config: map[string]any{
-					"bind":                 "127.0.0.1",
-					"canary_secret_hashes": []any{canaryHash},
-				},
+				Config:        map[string]any{"bind": "127.0.0.1"},
 			}
-			if err := service.Start(context.Background(), target, func(ev protocol.Event) { events <- ev }); err != nil {
+			if err := service.Start(context.Background(), target, func(protocol.Event) {}); err != nil {
 				t.Fatal(err)
 			}
 			defer service.Stop()
-
-			drainEvents := func() []protocol.Event {
-				var out []protocol.Event
-				for {
-					select {
-					case ev := <-events:
-						out = append(out, ev)
-					default:
-						return out
-					}
-				}
-			}
-			waitCredentialEvent := func(wantType string) protocol.Event {
-				deadline := time.After(2 * time.Second)
-				for {
-					select {
-					case ev := <-events:
-						if ev.EventType == wantType {
-							return ev
-						}
-					case <-deadline:
-						t.Fatalf("%s: timed out waiting for %s event", code, wantType)
-					}
-				}
-			}
 
 			base := scheme + "://127.0.0.1:" + strconv.Itoa(port)
 			entryURI := "/"
@@ -703,117 +701,17 @@ func TestAll67WebPersonasCaptureActualFormFieldsAndCanaryLogin(t *testing.T) {
 			}
 			entryBytes, _ := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				t.Fatalf("%s: entry %s returned HTTP %d", code, entryURI, resp.StatusCode)
+			if resp.StatusCode != http.StatusOK || len(entryBytes) == 0 {
+				t.Fatalf("%s: entry %s returned HTTP %d (%d bytes)", code, entryURI, resp.StatusCode, len(entryBytes))
 			}
-
-			// 1. Assert strict offline CSP, nosniff, and zero retired placeholder markers.
-			if gotCSP := resp.Header.Get("Content-Security-Policy"); gotCSP != defaultWebTemplateCSP {
-				t.Fatalf("%s: CSP = %q, want %q", code, gotCSP, defaultWebTemplateCSP)
-			}
-			if gotNosniff := resp.Header.Get("X-Content-Type-Options"); gotNosniff != "nosniff" {
-				t.Fatalf("%s: X-Content-Type-Options = %q, want nosniff", code, gotNosniff)
+			if gotCSP := resp.Header.Get("Content-Security-Policy"); strings.Contains(gotCSP, "script-src 'none'") {
+				t.Fatalf("%s: emitted synthetic CSP %q", code, gotCSP)
 			}
 			entryHTML := string(entryBytes)
 			for _, marker := range retiredMarkers {
 				if strings.Contains(entryHTML, marker) {
 					t.Fatalf("%s: entry HTML contains retired placeholder marker %q", code, marker)
 				}
-			}
-			if !strings.Contains(entryHTML, webTemplateAuthNoticeMarker) {
-				t.Fatalf("%s: entry HTML at %s is missing %s", code, entryURI, webTemplateAuthNoticeMarker)
-			}
-			drainEvents()
-
-			// 2. Parse actual form action + input field names and submit wrong password
-			// (populating every auxiliary OTP/captcha/select field to verify field precedence).
-			formSpec := parseActualLoginForm(t, code, entryURI, entryHTML)
-			wrongUser := "audit_" + code
-			wrongPass := "bad_pass_" + code
-			wrongValues := url.Values{
-				formSpec.userField: {wrongUser},
-				formSpec.passField: {wrongPass},
-			}
-			for _, extra := range formSpec.extraNames {
-				wrongValues.Set(extra, "654321")
-			}
-
-			resp, err = client.PostForm(base+formSpec.action, wrongValues)
-			if err != nil {
-				t.Fatalf("%s: POST %s failed: %v", code, formSpec.action, err)
-			}
-			errBodyBytes, _ := io.ReadAll(resp.Body)
-			_ = resp.Body.Close()
-			errBody := string(errBodyBytes)
-			if resp.StatusCode != http.StatusOK {
-				t.Fatalf("%s: wrong-password POST %s returned HTTP %d", code, formSpec.action, resp.StatusCode)
-			}
-			if !strings.Contains(errBody, `role="alert"`) || (!strings.Contains(errBody, "账号或密码错误") && !strings.Contains(errBody, "Invalid username or password")) {
-				t.Fatalf("%s: wrong-password POST %s did not render inline auth error alert", code, formSpec.action)
-			}
-			if strings.Contains(errBody, webTemplateAuthNoticeMarker) {
-				t.Fatalf("%s: auth notice marker remained unreplaced on wrong-password POST", code)
-			}
-			for _, ck := range resp.Cookies() {
-				if ck.Name == portalSessionCookieName && ck.Value != "" {
-					t.Fatalf("%s: wrong-password POST must not issue %s cookie", code, portalSessionCookieName)
-				}
-			}
-			reqEv := waitCredentialEvent("web.request")
-			if reqEv.Payload["canary_portal_session"] == true {
-				t.Fatalf("%s: wrong-password request falsely tagged canary_portal_session", code)
-			}
-			credEv := waitCredentialEvent("web.credential")
-			if credEv.Payload["username"] != wrongUser || credEv.Payload["password"] != wrongPass {
-				t.Fatalf("%s (fields %s/%s, extras=%v): captured credential = (%v, %v), want (%q, %q)",
-					code, formSpec.userField, formSpec.passField, formSpec.extraNames,
-					credEv.Payload["username"], credEv.Payload["password"], wrongUser, wrongPass)
-			}
-			drainEvents()
-
-			// 3. Submit matching Canary password using actual form fields -> 200 OK + Set-Cookie + authenticated workspace!
-			canaryUser := "canary_" + code
-			canaryValues := url.Values{
-				formSpec.userField: {canaryUser},
-				formSpec.passField: {canarySecret},
-			}
-			for _, extra := range formSpec.extraNames {
-				canaryValues.Set(extra, "654321")
-			}
-
-			resp, err = client.PostForm(base+formSpec.action, canaryValues)
-			if err != nil {
-				t.Fatalf("%s: Canary POST %s failed: %v", code, formSpec.action, err)
-			}
-			wsBytes, _ := io.ReadAll(resp.Body)
-			_ = resp.Body.Close()
-			wsHTML := string(wsBytes)
-			if resp.StatusCode != http.StatusOK {
-				t.Fatalf("%s: Canary POST %s returned HTTP %d", code, formSpec.action, resp.StatusCode)
-			}
-			if gotCSP := resp.Header.Get("Content-Security-Policy"); gotCSP != defaultWebTemplateCSP {
-				t.Fatalf("%s: workspace CSP = %q, want %q", code, gotCSP, defaultWebTemplateCSP)
-			}
-			var sidCookie *http.Cookie
-			for _, ck := range resp.Cookies() {
-				if ck.Name == portalSessionCookieName {
-					sidCookie = ck
-				}
-			}
-			if sidCookie == nil || sidCookie.Value == "" || !sidCookie.HttpOnly || sidCookie.SameSite != http.SameSiteLaxMode {
-				t.Fatalf("%s: expected HttpOnly SameSite=Lax %s cookie, got %#v", code, portalSessionCookieName, sidCookie)
-			}
-			if !strings.Contains(wsHTML, canaryUser) || !strings.Contains(wsHTML, "/logout") || strings.Contains(wsHTML, webTemplateAuthNoticeMarker) {
-				t.Fatalf("%s: Canary workspace HTML missing authenticated user/logout markers", code)
-			}
-			reqEv = waitCredentialEvent("web.request")
-			if reqEv.Payload["canary_portal_session"] != true {
-				t.Fatalf("%s: Canary login request missing canary_portal_session=true", code)
-			}
-			credEv = waitCredentialEvent("web.credential")
-			if credEv.Payload["username"] != canaryUser || credEv.Payload["password"] != canarySecret {
-				t.Fatalf("%s: Canary credential event = (%v, %v), want (%q, %q)",
-					code, credEv.Payload["username"], credEv.Payload["password"], canaryUser, canarySecret)
 			}
 		})
 	}

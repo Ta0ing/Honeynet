@@ -1,6 +1,7 @@
 package pots
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,8 @@ import (
 
 	"github.com/honeynet/honeynet/internal/agent/protocol"
 )
+
+const unmatchedWebMutationJSON = `{"code":500,"status":false,"success":false,"msg":"用户名或密码错误","message":"Invalid username or password"}`
 
 // This list mirrors every static Web entry in
 // honeypot-templates-server/services/config.json. The configuration file and
@@ -176,9 +179,6 @@ type WebTemplateService struct {
 	templateRoot string
 	tlsProvider  TLSProvider
 	template     resolvedWebTemplate
-	canaryHashes map[string]struct{}
-	sessions     *portalSessionStore
-	brandMeta    portalBrandMeta
 }
 
 func (s *WebTemplateService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
@@ -197,13 +197,6 @@ func (s *WebTemplateService) Start(ctx context.Context, target protocol.PotTarge
 		}
 	}
 	s.template = template
-	s.canaryHashes = parseCanarySecretHashes(target.Config)
-	s.sessions = newPortalSessionStore()
-	if indexRaw, readErr := loadWebTemplateBrandBytes(template); readErr == nil {
-		s.brandMeta = extractPortalBrandMeta(s.code, indexRaw)
-	} else {
-		s.brandMeta = portalBrandMeta{Title: s.code + " Console", BrandColor: "#165dff"}
-	}
 	s.traction = newTractionResolver(target.Config)
 	defense := newAIDefense(target.Config)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -211,32 +204,6 @@ func (s *WebTemplateService) Start(ctx context.Context, target protocol.PotTarge
 	})
 	s.startHTTP(ctx, listener, handler, 128<<10)
 	return nil
-}
-
-func (s *WebTemplateService) matchesCanarySecret(password, token string) bool {
-	if len(s.canaryHashes) == 0 {
-		return false
-	}
-	if password != "" {
-		if _, ok := s.canaryHashes[sha256HexLower(password)]; ok {
-			return true
-		}
-	}
-	if token != "" {
-		if _, ok := s.canaryHashes[sha256HexLower(token)]; ok {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *WebTemplateService) activePortalSession(r *http.Request) (string, portalSession, bool) {
-	cookie, err := r.Cookie(portalSessionCookieName)
-	if err != nil || cookie == nil || strings.TrimSpace(cookie.Value) == "" {
-		return "", portalSession{}, false
-	}
-	sess, ok := s.sessions.lookup(cookie.Value)
-	return cookie.Value, sess, ok
 }
 
 func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink Sink, defense *aiDefense) {
@@ -275,12 +242,6 @@ func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink
 		attachAuthAttempt(payload, scheme, mechanism, username, password, extras)
 	}
 
-	canaryMatch := s.matchesCanarySecret(password, token)
-	cookieToken, activeSess, hasActiveSess := s.activePortalSession(r)
-	if canaryMatch || hasActiveSess {
-		payload["canary_portal_session"] = true
-	}
-
 	sink(protocol.NewEvent("web.request", endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context())), payload, "http", s.code, "web-template"))
 
 	if username != "" || password != "" {
@@ -288,7 +249,11 @@ func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink
 			"username": username, "password": password, "mechanism": mechanism, "path": r.URL.Path,
 			"template_code": s.code, "template_source": "honeypot-templates-server",
 		}
-		attachAuthAttempt(credPayload, scheme, mechanism, username, password, map[string]any{"path": r.URL.Path})
+		extras := map[string]any{"path": r.URL.Path}
+		if token != "" {
+			extras["token"] = token
+		}
+		attachAuthAttempt(credPayload, scheme, mechanism, username, password, extras)
 		sink(protocol.NewEvent("web.credential", endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context())), credPayload, "credential", s.code, "web-template"))
 	}
 
@@ -296,82 +261,42 @@ func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink
 		return
 	}
 
-	// Logout clears any ephemeral Canary portal session and returns to login.
-	if r.URL.Path == "/logout" && (hasActiveSess || cookieToken != "") {
-		s.sessions.revoke(cookieToken)
-		clearPortalSessionCookie(w)
-		applyWebTemplateSecurityHeaders(w.Header())
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Location", "/")
-		w.WriteHeader(http.StatusFound)
-		return
-	}
-
-	// Case A: Canary credential match or active Canary portal session -> render
-	// category-matched read-only authenticated admin workspace.
-	if canaryMatch || hasActiveSess {
-		portalUser := activeSess.username
-		if canaryMatch {
-			portalUser = username
-			if strings.TrimSpace(portalUser) == "" {
-				portalUser = "operator"
-			}
-			newToken := s.sessions.create(portalUser)
-			setPortalSessionCookie(w, newToken)
-		}
-		workspaceHTML := renderCanaryPortalWorkspace(s.code, s.brandMeta, portalUser, r.URL.Query().Get("tab"))
-		applyWebTemplateSecurityHeaders(w.Header())
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Length", strconv.Itoa(len(workspaceHTML)))
-		w.WriteHeader(http.StatusOK)
-		if r.Method != http.MethodHead {
-			_, _ = io.WriteString(w, workspaceHTML)
-		}
-		return
-	}
-
-	asset, explicitMethodMatch, err := s.resolveRequestAsset(r)
+	asset, matched, err := s.resolveRequestAsset(r)
 	if err != nil {
+		if !matched && r.Method != http.MethodGet && r.Method != http.MethodHead && isXHRJSONRequest(r) {
+			writeUnmatchedXHRJSON(w, r)
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}
-	response := readWebTemplateResponse(asset + ".res")
-	copyWebTemplateHeaders(w.Header(), response.Headers, r)
-	applyWebTemplateSecurityHeaders(w.Header())
-
-	// Case B: Non-Canary credential POST that did not match an explicit POST__ static
-	// route -> if index contains <!--HONEYNET_AUTH_NOTICE-->, inject native inline alert.
-	if r.Method == http.MethodPost && (username != "" || password != "") && !explicitMethodMatch {
-		if indexBytes, readErr := os.ReadFile(asset); readErr == nil {
-			if rendered, injected := injectInlineAuthNotice(indexBytes); injected {
-				if w.Header().Get("Content-Type") == "" {
-					w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				}
-				w.Header().Set("Cache-Control", "no-store")
-				w.Header().Set("Content-Length", strconv.Itoa(len(rendered)))
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write(rendered)
-				return
-			}
-		}
+	if !matched && r.Method != http.MethodGet && r.Method != http.MethodHead && isXHRJSONRequest(r) {
+		writeUnmatchedXHRJSON(w, r)
+		return
 	}
 
-	if w.Header().Get("Content-Type") == "" {
-		extensionPath := strings.SplitN(filepath.ToSlash(asset), "？", 2)[0]
-		contentType := mime.TypeByExtension(filepath.Ext(extensionPath))
-		if contentType == "" {
-			contentType = "application/octet-stream"
-		}
-		w.Header().Set("Content-Type", contentType)
-	}
 	file, err := os.Open(asset)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	defer file.Close()
-	if info, err := file.Stat(); err == nil {
+
+	info, statErr := file.Stat()
+	var headBuf [512]byte
+	n, readErr := io.ReadFull(file, headBuf[:])
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		http.NotFound(w, r)
+		return
+	}
+	head := headBuf[:n]
+
+	response := readWebTemplateResponse(asset + ".res")
+	copyWebTemplateHeaders(w.Header(), response.Headers, r)
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", inferWebAssetContentType(asset, head))
+	}
+	if statErr == nil {
 		w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 	}
 	status := response.Status
@@ -380,58 +305,115 @@ func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink
 	}
 	w.WriteHeader(status)
 	if r.Method != http.MethodHead {
+		if len(head) > 0 {
+			_, _ = w.Write(head)
+		}
 		_, _ = io.Copy(w, file)
 	}
 }
 
+func isXHRJSONRequest(r *http.Request) bool {
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Requested-With")), "XMLHttpRequest") {
+		return true
+	}
+	accept := strings.ToLower(r.Header.Get("Accept"))
+	if strings.Contains(accept, "text/html") {
+		return false
+	}
+	contentType := strings.ToLower(r.Header.Get("Content-Type"))
+	return strings.Contains(accept, "application/json") || strings.Contains(contentType, "application/json")
+}
+
+func writeUnmatchedXHRJSON(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(unmatchedWebMutationJSON)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = io.WriteString(w, unmatchedWebMutationJSON)
+	}
+}
+
+func isBlockedWebTemplatePath(rawPath string) bool {
+	if strings.ContainsRune(rawPath, '\x00') {
+		return true
+	}
+	normalized := strings.ReplaceAll(rawPath, "\\", "/")
+	cleaned := path.Clean("/" + normalized)
+	lower := strings.ToLower(cleaned)
+	if strings.HasSuffix(lower, ".req") || strings.HasSuffix(lower, ".res") {
+		return true
+	}
+	for part := range strings.SplitSeq(strings.Trim(cleaned, "/"), "/") {
+		switch strings.ToLower(part) {
+		case "meta.json", "web-inf", "meta-inf":
+			return true
+		}
+	}
+	return false
+}
+
 func (s *WebTemplateService) resolveRequestAsset(r *http.Request) (string, bool, error) {
 	requestPath := strings.ReplaceAll(r.URL.Path, "\\", "/")
-	if strings.ContainsRune(requestPath, '\x00') || strings.HasSuffix(requestPath, ".req") || strings.HasSuffix(requestPath, ".res") {
+	if isBlockedWebTemplatePath(requestPath) {
 		return "", false, os.ErrNotExist
 	}
 	cleaned := strings.TrimPrefix(path.Clean("/"+requestPath), "/")
-	type assetCandidate struct {
-		rel            string
-		explicitMethod bool
-	}
-	candidates := make([]assetCandidate, 0, 6)
+	isRead := r.Method == http.MethodGet || r.Method == http.MethodHead
+	xhrJSON := !isRead && isXHRJSONRequest(r)
+
+	var candidates []string
 	if cleaned == "." || cleaned == "" {
-		candidates = append(candidates, assetCandidate{rel: s.template.Index})
-	} else {
-		if r.URL.RawQuery != "" {
-			candidates = append(candidates, assetCandidate{rel: cleaned + "？" + r.URL.RawQuery})
+		if isRead {
+			candidates = append(candidates, s.template.Index)
 		}
+	} else {
 		base := path.Base(cleaned)
 		directory := path.Dir(cleaned)
+		if isRead && r.URL.RawQuery != "" {
+			for _, qCand := range queryAssetCandidates(cleaned, directory, base, r.URL.RawQuery) {
+				if !isBlockedWebTemplatePath(qCand) {
+					candidates = append(candidates, qCand)
+				}
+			}
+		}
 		methodPath := path.Join(directory, r.Method+"__"+base, "index.html")
-		candidates = append(candidates,
-			assetCandidate{rel: methodPath, explicitMethod: true},
-			assetCandidate{rel: cleaned},
-		)
+		candidates = append(candidates, methodPath)
+		if isRead || !xhrJSON {
+			candidates = append(candidates, cleaned)
+		}
 	}
 	for _, candidate := range candidates {
-		resolved, err := containedFile(s.template.Root, candidate.rel)
-		if err == nil {
-			return resolved, candidate.explicitMethod, nil
+		if resolved, err := containedFile(s.template.Root, candidate); err == nil {
+			return resolved, true, nil
 		}
-		resolved, err = containedFile(s.template.Root, path.Join(candidate.rel, "index.html"))
-		if err == nil {
-			return resolved, candidate.explicitMethod, nil
+		if resolved, err := containedFile(s.template.Root, path.Join(candidate, "index.html")); err == nil {
+			return resolved, true, nil
 		}
 	}
 	// Web templates frequently post credentials or bootstrap requests to a
 	// dynamic endpoint without shipping a matching static response. Keep any
-	// explicit METHOD__ route authoritative, then preserve the decoy page for
-	// unmatched mutations instead of navigating the visitor to a bare 404.
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+	// explicit METHOD__ route authoritative, return structured JSON on unmatched
+	// XHR/JSON mutations, and preserve the decoy index page for browser form POSTs.
+	if !isRead {
 		resolved, err := containedFile(s.template.Root, s.template.Index)
 		return resolved, false, err
 	}
 	return "", false, os.ErrNotExist
 }
 
+func queryAssetCandidates(cleaned, directory, base, rawQuery string) []string {
+	out := make([]string, 0, 4)
+	out = append(out, cleaned+"？"+rawQuery)
+	if ext := path.Ext(base); ext != "" {
+		stem := strings.TrimSuffix(base, ext)
+		out = append(out, path.Join(directory, stem+"_"+rawQuery+ext))
+	}
+	out = append(out, cleaned+"_"+rawQuery, path.Join(cleaned, rawQuery+".html"))
+	return out
+}
+
 func containedFile(root, candidate string) (string, error) {
-	if !safeRelative(candidate) {
+	if !safeRelative(candidate) || isBlockedWebTemplatePath(candidate) {
 		return "", os.ErrPermission
 	}
 	resolved := filepath.Join(root, filepath.FromSlash(candidate))
@@ -443,11 +425,118 @@ func containedFile(root, candidate string) (string, error) {
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
 		return "", os.ErrPermission
 	}
+	if isBlockedWebTemplatePath(filepath.ToSlash(relative)) {
+		return "", os.ErrPermission
+	}
 	info, err := os.Stat(resolved)
 	if err != nil || info.IsDir() {
 		return "", os.ErrNotExist
 	}
 	return resolved, nil
+}
+
+func inferWebAssetContentType(assetPath string, head []byte) string {
+	if ct := detectBinaryImageMagic(head); ct != "" {
+		return ct
+	}
+	cleanPath := strings.SplitN(filepath.ToSlash(assetPath), "？", 2)[0]
+	cleanPath = strings.SplitN(cleanPath, "?", 2)[0]
+	baseName := strings.ToLower(path.Base(cleanPath))
+	ext := strings.ToLower(path.Ext(baseName))
+
+	switch {
+	case strings.HasSuffix(baseName, ".css.php"), strings.HasSuffix(baseName, ".css.jsp"):
+		return "text/css; charset=utf-8"
+	case strings.HasSuffix(baseName, ".js.php"), strings.HasSuffix(baseName, ".js.jsp"), baseName == "js.jsp", ext == ".csp" && strings.HasPrefix(baseName, "js"):
+		return "application/javascript; charset=utf-8"
+	case (ext == ".cgi" || strings.Contains(baseName, "jsi18n")) && headLooksLikeJS(head):
+		return "application/javascript; charset=utf-8"
+	}
+
+	switch ext {
+	case ".html", ".htm", ".xhtml", ".jsp", ".jspx", ".php", ".asp", ".aspx":
+		return "text/html; charset=utf-8"
+	case ".css":
+		return "text/css; charset=utf-8"
+	case ".js", ".mjs":
+		return "application/javascript; charset=utf-8"
+	case ".json":
+		return "application/json; charset=utf-8"
+	case ".svg":
+		return "image/svg+xml"
+	case ".ico":
+		return "image/x-icon"
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	case ".bmp":
+		return "image/bmp"
+	case ".woff":
+		return "font/woff"
+	case ".woff2":
+		return "font/woff2"
+	case ".ttf":
+		return "font/ttf"
+	case ".otf":
+		return "font/otf"
+	case ".eot":
+		return "application/vnd.ms-fontobject"
+	case ".xml":
+		return "application/xml; charset=utf-8"
+	case ".txt":
+		return "text/plain; charset=utf-8"
+	}
+
+	if ext == "" && headLooksLikeJS(head) {
+		return "application/javascript; charset=utf-8"
+	}
+	if ext != "" {
+		if ct := mime.TypeByExtension(ext); ct != "" {
+			return ct
+		}
+	}
+	if len(head) > 0 {
+		return http.DetectContentType(head)
+	}
+	return "application/octet-stream"
+}
+
+func detectBinaryImageMagic(head []byte) string {
+	switch {
+	case len(head) >= 8 && bytes.Equal(head[:8], []byte("\x89PNG\r\n\x1a\n")):
+		return "image/png"
+	case len(head) >= 3 && head[0] == 0xff && head[1] == 0xd8 && head[2] == 0xff:
+		return "image/jpeg"
+	case len(head) >= 6 && (bytes.Equal(head[:6], []byte("GIF87a")) || bytes.Equal(head[:6], []byte("GIF89a"))):
+		return "image/gif"
+	case len(head) >= 4 && bytes.Equal(head[:4], []byte{0x00, 0x00, 0x01, 0x00}):
+		return "image/x-icon"
+	case len(head) >= 12 && bytes.Equal(head[:4], []byte("RIFF")) && bytes.Equal(head[8:12], []byte("WEBP")):
+		return "image/webp"
+	case len(head) >= 6 && head[0] == 'B' && head[1] == 'M' && (len(head) < 10 || (head[6] == 0 && head[7] == 0 && head[8] == 0 && head[9] == 0)) && bytes.IndexByte(head[:min(len(head), 14)], 0) >= 0:
+		return "image/bmp"
+	default:
+		return ""
+	}
+}
+
+func headLooksLikeJS(head []byte) bool {
+	trimmed := bytes.TrimSpace(head)
+	if len(trimmed) == 0 || trimmed[0] == '<' {
+		return false
+	}
+	sample := string(trimmed)
+	for _, prefix := range []string{"(function", "!function", "function ", "function(", "var ", "let ", "const ", "window.", "/*", "//", `"use strict"`, `'use strict'`} {
+		if strings.HasPrefix(sample, prefix) {
+			return true
+		}
+	}
+	return strings.Contains(sample, "function ") || strings.Contains(sample, "function(") || strings.Contains(sample, "=>{")
 }
 
 type webTemplateResponse struct {
@@ -474,36 +563,6 @@ func readWebTemplateResponse(file string) webTemplateResponse {
 		result.Headers[key] = text
 	}
 	return result
-}
-
-func loadWebTemplateBrandBytes(template resolvedWebTemplate) ([]byte, error) {
-	indexPath := filepath.Join(template.Root, filepath.FromSlash(template.Index))
-	res := readWebTemplateResponse(indexPath + ".res")
-	if res.Status >= 300 && res.Status < 400 {
-		for k, v := range res.Headers {
-			if strings.EqualFold(k, "location") {
-				if parsed, err := url.Parse(strings.TrimSpace(v)); err == nil {
-					cleaned := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(parsed.Path, "\\", "/")), "/")
-					var candidates []string
-					if cleaned != "" && cleaned != "." {
-						if parsed.RawQuery != "" {
-							candidates = append(candidates, cleaned+"？"+parsed.RawQuery)
-						}
-						candidates = append(candidates, cleaned, path.Join(cleaned, "index.html"))
-					}
-					for _, rel := range candidates {
-						if targetFile, err := containedFile(template.Root, rel); err == nil {
-							if targetRaw, readErr := os.ReadFile(targetFile); readErr == nil {
-								return targetRaw, nil
-							}
-						}
-					}
-				}
-				break
-			}
-		}
-	}
-	return os.ReadFile(indexPath)
 }
 
 func copyWebTemplateHeaders(destination http.Header, source map[string]string, request *http.Request) {

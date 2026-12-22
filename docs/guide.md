@@ -199,10 +199,11 @@ HTTPS、SMTPS、IMAPS、POP3S 与 LDAPS 复用对应协议的事件类型。Agen
 
 ### Web 资源与自定义模板
 
-v0.31.0 保留静态服务代码和路由约定。所有 67 套随包内置 Web 门户均使用项目原创的高拟真零外链离线样本（自包含 HTML5 + CSS3 + 内联 SVG），与真实业务系统隔离。样本不包含历史产品网页、真实会话、原始请求、可执行附件或第三方外联登录表单。目录中的产品名称用于标识模拟场景，相关商标归各自权利人所有。
+所有 67 套随包内置 Web 蜜罐服务均以生产级多资源静态站点目录运行（包含完整 HTML、CSS、JavaScript、字体、图形验证码及多路由页面），与真实业务系统严格隔离，并已剔除第三方统计外联、可执行载荷与采集痕迹。目录中的产品名称用于标识模拟场景，相关商标归各自权利人所有。
 
-- **离线 CSP 与交互式登录闭环**：内置 Web 诱捕门户默认启用严格离线 `Content-Security-Policy`（`script-src 'none'; form-action 'self'; frame-ancestors 'self'`）与 `X-Content-Type-Options: nosniff`。Agent 自动识别全部 67 套门户的产品原生表单凭据字段别名（`username`/`j_username`/`svpn_name`/`pma_username`/`luci_username`/`log`/`user`/`name`/`operator` 等，且显式口令字段优先于动态令牌 `token`）并归入 `web.credential` 与 `auth_attempt`。当访客提交普通错误凭据时，内置门户返回中/英文内联错误提示；当访客携带由控制台下发哈希摘要的**染色凭据（Canary Breadcrumb）**登录时（Server 仅经 mTLS 通道同步 SHA-256 摘要，不传递明文），门户签发短期 `HttpOnly` 会话 Cookie（`hn_portal_sid`，最多 256 个并发会话、15 分钟 TTL），并呈现与门户标题、语言及配色一致的只读仿真管理控制台（支持标签切换与 `/logout` 登出），同时在 `web.request` 事件中标记 `canary_portal_session: true`。
-- **控制台沙箱预览与一键派生**：在「蜜网 → 服务管理」打开任意内置 Web 服务详情抽屉，可通过零脚本执行沙箱（`<iframe sandbox="">`）切换预览「默认登录门户」与「认证失败回显」，核对暴露路由与凭据捕获字段，并可点击「派生为自定义模板」一键生成包含 `GET /`、`GET /login` 与 `POST /login` 的多路由自定义模板，随后在「自定义 Web 蜜罐」双栏编辑器中边改 YAML 边实时预览，保存后自动经 mTLS 热重载到关联实例。
+- **原始响应头还原与智能 MIME 推断**：诱捕监听端口仅输出 `.res` 元数据定义的真实响应头与状态码（不注入跨服务一致的合成 `Content-Security-Policy` 或 `X-Content-Type-Options` 指纹）。当 `.res` 未显式指定 `Content-Type` 时，引擎自动结合文件头魔数（精准还原扩展名为 `.html`/`.jsp` 或无扩展名的 PNG/JPEG/GIF/BMP/ICO 验证码）与内置确定性 Web 扩展名表推断 MIME，并对 `.req`、`.res`、`meta.json`、`/WEB-INF/` 与 `/META-INF/` 统一返回 `404`。
+- **多协议凭据捕获与自然登录反馈**：Agent 自动解析 URL 查询参数、`application/x-www-form-urlencoded`、`multipart/form-data`、`application/json`（含原始 `{...}` 请求体）、HTTP Basic/Bearer、`X-API-Key` 与 `X-Auth-Token`，识别各类产品原生账户/口令字段别名（`username`/`j_username`/`svpn_name`/`pma_username`/`luci_username`/`os_username`/`changeUserName`/`login_name` 等，且显式口令字段优先于动态令牌 `token`）并输出 `web.request`（含 `auth_attempt`）与 `web.credential`。Server 端接收事件后直接通过 `attributeCanaryOnIngest` 完成染色信标（Canary Breadcrumb）Patient-Zero 失陷源溯源，无需向蜜罐节点下发凭据摘要或伪造会话工作台；对于未命中显式 `METHOD__` 静态路由的 XHR/JSON `POST` 请求返回结构化 JSON 认证失败响应，普通浏览器表单提交则自然回退至入口页面。
+- **控制台多资源沙箱预览与一键派生**：在「蜜网 → 服务管理」打开任意内置 Web 服务详情抽屉，Server 会签发 10 分钟有效、绑定当前服务代码的路径前缀 HMAC-SHA256 票据（`/api/v1/pot-services/:code/preview-site/:ticket/*filepath`），通过独立不透明源 `<iframe sandbox="allow-scripts" referrerPolicy="no-referrer">` 与预览专用离线 CSP（`connect-src 'self'`、`X-Frame-Options: SAMEORIGIN`）完整加载多资源样式、字体、图片与脚本；中小型门户可点击「派生为自定义模板」一键生成多路由 YAML 并在「自定义 Web 蜜罐」双栏编辑器中实时预览（多 MB 级大型前端单页应用会提示直接作为内置服务部署运行）。
 
 源码中的 `honeypot-templates-server/services` 对应全量包的 `templates/web/services`。Agent 检查目录与入口后才上报能力。资源寻址支持普通文件、用全角 `？` 表示查询串的文件名，以及 `METHOD__接口名/index.html`。同名 `.res` 可提供状态码及允许的响应头。
 

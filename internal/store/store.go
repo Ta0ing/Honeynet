@@ -446,7 +446,7 @@ func seedPotServices(db *gorm.DB) error {
 	for _, seed := range potServiceSeeds() {
 		description := fmt.Sprintf("模拟 %s 的低交互蜜罐服务", seed.name)
 		if webTemplateCatalogCodes[seed.code] {
-			description = fmt.Sprintf("内置高拟真 %s Web 诱捕门户，支持表单凭据捕获与染色凭据会话放行", seed.name)
+			description = fmt.Sprintf("内置高拟真 %s Web 诱捕门户，完整还原真实响应头与多协议凭据捕获", seed.name)
 		}
 		item := PotService{Code: seed.code, Name: seed.name, Category: seed.category, Protocol: seed.protocol, DefaultPort: seed.port, Depth: seed.depth, Description: description, ConfigSchema: potServiceSchema(seed.code)}
 		if err := db.Where("code = ?", item.Code).Assign(item).FirstOrCreate(&item).Error; err != nil {
@@ -454,9 +454,9 @@ func seedPotServices(db *gorm.DB) error {
 		}
 	}
 	var legacy []PotService
-	if err := db.Where("description LIKE ?", "直接使用 honeypot-templates-server%").Find(&legacy).Error; err == nil {
+	if err := db.Where("description LIKE ? OR description LIKE ?", "直接使用 honeypot-templates-server%", "%染色凭据会话放行%").Find(&legacy).Error; err == nil {
 		for _, row := range legacy {
-			clean := fmt.Sprintf("内置高拟真 %s Web 诱捕门户，支持表单凭据捕获与染色凭据会话放行", row.Name)
+			clean := fmt.Sprintf("内置高拟真 %s Web 诱捕门户，完整还原真实响应头与多协议凭据捕获", row.Name)
 			if err := db.Model(&PotService{}).Where("code = ?", row.Code).Update("description", clean).Error; err != nil {
 				return err
 			}

@@ -68,7 +68,6 @@ func (g *AgentGateway) sendPotApplyLocked(client *agentConnection) error {
 			}
 			wireTarget := potProtocolTarget(pot).WireTarget()
 			injectWireTractionConfig(tx, pot, &wireTarget)
-			injectWireCanaryHashes(tx, pot, &wireTarget)
 			command.Pots = append(command.Pots, wireTarget)
 		}
 		return nil

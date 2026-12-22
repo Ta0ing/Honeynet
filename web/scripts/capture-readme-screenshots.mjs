@@ -3,8 +3,8 @@
 // captures all 27 README screenshots, and strips ancillary PNG chunks for public-assets.py.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { dirname, extname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
@@ -18,77 +18,147 @@ if (process.env.SKIP_WEB_BUILD !== '1') {
   execFileSync('npm', ['run', 'build'], { cwd: webRoot, stdio: 'inherit' });
 }
 await mkdir(outDir, { recursive: true });
+
+const TRANSPARENT_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+  'base64',
+);
+const PREVIEW_SANDBOX_CSP = "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; font-src 'self' data:; frame-src 'self'; frame-ancestors 'self'; form-action 'self'; object-src 'none'";
+
+function inferLocalPersonaMime(filePath, buf) {
+  if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.length >= 6 && (buf.subarray(0, 6).toString('ascii') === 'GIF87a' || buf.subarray(0, 6).toString('ascii') === 'GIF89a')) return 'image/gif';
+  const clean = filePath.split('？')[0].split('?')[0].toLowerCase();
+  if (clean.endsWith('.css.php') || clean.endsWith('.css')) return 'text/css; charset=utf-8';
+  if (clean.endsWith('.js.php') || clean.endsWith('js.jsp') || clean.endsWith('.js') || clean.endsWith('.mjs') || clean.endsWith('.csp')) return 'application/javascript; charset=utf-8';
+  const ext = extname(clean);
+  switch (ext) {
+    case '.html': case '.htm': case '.xhtml': case '.jsp': case '.php': return 'text/html; charset=utf-8';
+    case '.json': return 'application/json; charset=utf-8';
+    case '.svg': return 'image/svg+xml';
+    case '.ico': return 'image/x-icon';
+    case '.png': return 'image/png';
+    case '.jpg': case '.jpeg': return 'image/jpeg';
+    case '.gif': return 'image/gif';
+    case '.woff': return 'font/woff';
+    case '.woff2': return 'font/woff2';
+    case '.ttf': return 'font/ttf';
+    case '.eot': return 'application/vnd.ms-fontobject';
+    default: return 'application/octet-stream';
+  }
+}
+
+function neutralizePreviewJS(src) {
+  return src
+    .replace(/\b([A-Za-z_$][\w$]*)\.top\.location\b/g, '$1.self.location')
+    .replace(/\b([A-Za-z_$][\w$]*)\.parent\.location\b/g, '$1.self.location')
+    .replace(/\bwindow\.parent\.document\b/g, 'window.self.document')
+    .replace(/\b(?:top|parent)\.location(?:\.href)?\s*!==?\s*(?:window\.|self\.)?location(?:\.href)?\b/g, 'false')
+    .replace(/\b(?:self|window)\s*(?:!==|!=)\s*(?:window\.)?top\b/g, 'false')
+    .replace(/\b(?:window\.)?top\s*(?:!==|!=)\s*(?:self|window)\b/g, 'false')
+    .replace(/\bwindow\.top\b/g, 'window.self')
+    .replace(/\btop\.location\b/g, 'self.location')
+    .replace(/\bparent\.location\b/g, 'self.location')
+    .replace(/\btop\.frames\b/g, 'self.frames');
+}
+
+function rewritePreviewCSS(src, prefix) {
+  return src.replace(/url\(\s*(["']?)(\/[^*)\s"'][^)\s"']*)\s*(["']?)\s*\)/gi, (m, q1, p, q2) => {
+    if (p.startsWith('//') || p.startsWith(prefix + '/')) return m;
+    return `url(${q1}${prefix}${p}${q2})`;
+  });
+}
+
+function transformPreviewHTML(src, prefix) {
+  const shim = `<script>(function(P){try{window.localStorage.getItem("_")}catch(e){var mk=function(){var s=Object.create(null);return{getItem:function(k){return Object.prototype.hasOwnProperty.call(s,k)?s[k]:null},setItem:function(k,v){s[k]=String(v)},removeItem:function(k){delete s[k]},clear:function(){s=Object.create(null)},key:function(i){return Object.keys(s)[i]||null},get length(){return Object.keys(s).length}}};try{Object.defineProperty(window,"localStorage",{value:mk(),configurable:true});Object.defineProperty(window,"sessionStorage",{value:mk(),configurable:true})}catch(_){}}try{if(window.history){var ps=history.pushState,rs=history.replaceState;history.pushState=function(){try{return ps.apply(this,arguments)}catch(_){}};history.replaceState=function(){try{return rs.apply(this,arguments)}catch(_){}}}}catch(_){}var rw=function(u){return typeof u==="string"&&u.length>0&&u.charCodeAt(0)===47&&u.charCodeAt(1)!==47&&u.indexOf(P)!==0?P+u:u};if(window.fetch){var of=window.fetch;window.fetch=function(i,init){return of.call(this,typeof i==="string"?rw(i):i,init)}}if(window.XMLHttpRequest){var oo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(){if(arguments.length>1)arguments[1]=rw(arguments[1]);return oo.apply(this,arguments)}}})(${JSON.stringify(prefix)});</script>`;
+  let out = src
+    .replace(/\b(href|src|action|poster|background|data-src)(\s*=\s*)(["'])(\/[^"']*)\3/gi, (m, attr, eq, q, p) => {
+      if (p.startsWith('//') || p.startsWith(prefix + '/') || p === prefix) return m;
+      return `${attr}${eq}${q}${prefix}${p}${q}`;
+    })
+    .replace(/\b(href|src|action|poster|background)(\s*=\s*)(\/[^\s>"']+)/gi, (m, attr, eq, p) => {
+      if (p === '/>' || p.startsWith('//') || p.startsWith(prefix + '/')) return m;
+      return `${attr}${eq}${prefix}${p}`;
+    });
+  out = rewritePreviewCSS(out, prefix);
+  out = neutralizePreviewJS(out);
+  if (/<head(?:\s[^>]*)?>/i.test(out)) {
+    return out.replace(/<head(?:\s[^>]*)?>/i, (tag) => tag + shim);
+  }
+  return shim + out;
+}
+
+async function serveLocalPersonaAsset(route, url, code, prefix) {
+  const rootDir = resolve(repoRoot, 'honeypot-templates-server/services', code, 'root');
+  const rawRel = url.pathname.slice(prefix.length) || '/index.html';
+  const cleaned = posix.normalize('/' + rawRel).replace(/^\/+/, '') || 'index.html';
+  const rawQuery = url.search ? url.search.slice(1) : '';
+  const dirPart = posix.dirname(cleaned);
+  const basePart = posix.basename(cleaned);
+  const extPart = posix.extname(basePart);
+  const stemPart = extPart ? basePart.slice(0, -extPart.length) : basePart;
+
+  const candidates = [];
+  if (rawQuery) {
+    candidates.push(`${cleaned}？${rawQuery}`);
+    if (extPart) candidates.push(posix.join(dirPart, `${stemPart}_${rawQuery}${extPart}`));
+    candidates.push(`${cleaned}_${rawQuery}`);
+  }
+  candidates.push(cleaned, posix.join(cleaned, 'index.html'));
+
+  const headers = {
+    'X-Frame-Options': 'SAMEORIGIN',
+    'Content-Security-Policy': PREVIEW_SANDBOX_CSP,
+    'Access-Control-Allow-Origin': '*',
+    'Referrer-Policy': 'no-referrer',
+    'Cache-Control': 'private, no-store',
+  };
+
+  for (const rel of candidates) {
+    const abs = resolve(rootDir, rel);
+    if (!abs.startsWith(rootDir + '/')) continue;
+    try {
+      const info = await stat(abs);
+      if (!info.isFile()) continue;
+      const buf = await readFile(abs);
+      const ct = inferLocalPersonaMime(abs, buf);
+      if (ct.startsWith('text/html') && !ct.startsWith('image/')) {
+        return route.fulfill({ status: 200, headers, contentType: ct, body: transformPreviewHTML(buf.toString('utf8'), prefix) });
+      }
+      if (ct.startsWith('text/css')) {
+        return route.fulfill({ status: 200, headers, contentType: ct, body: rewritePreviewCSS(buf.toString('utf8'), prefix) });
+      }
+      if (ct.includes('javascript')) {
+        return route.fulfill({ status: 200, headers, contentType: ct, body: neutralizePreviewJS(buf.toString('utf8')) });
+      }
+      return route.fulfill({ status: 200, headers, contentType: ct, body: buf });
+    } catch {
+      // try next candidate
+    }
+  }
+
+  const lower = cleaned.toLowerCase();
+  if (lower.endsWith('.js') || lower.endsWith('.csp')) {
+    return route.fulfill({ status: 200, headers, contentType: 'application/javascript; charset=utf-8', body: '/* offline preview stub */' });
+  }
+  if (lower.endsWith('.css')) {
+    return route.fulfill({ status: 200, headers, contentType: 'text/css; charset=utf-8', body: '/* offline preview stub */' });
+  }
+  if (lower.endsWith('.json')) {
+    return route.fulfill({ status: 200, headers, contentType: 'application/json; charset=utf-8', body: '{}' });
+  }
+  return route.fulfill({ status: 200, headers, contentType: 'image/png', body: TRANSPARENT_PNG });
+}
+
+const ruoyiPortalHTML = await readFile(join(repoRoot, 'honeypot-templates-server/services/ruoyi/root/index.html'), 'utf8');
 const sangforPortalHTML = await readFile(join(repoRoot, 'honeypot-templates-server/services/sangfor-vpn/root/index.html'), 'utf8');
-const oaPortalHTML = await readFile(join(repoRoot, 'honeypot-templates-server/services/oa/root/index.html'), 'utf8');
-const authAlertZH = '<div role="alert" style="margin:0 0 14px;padding:10px 12px;border-radius:6px;border:1px solid #fca5a5;background:#fef2f2;color:#b91c1c;font-size:13px;line-height:1.45">账号或密码错误，请核对后重新输入。</div>';
-const escapeAttr = (raw) => raw.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const oaCanaryWorkspaceHTML = `<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>智慧协同办公平台 · 统一安全认证门户</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;background:#f3f5f8;color:#1d2129;font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
-.topbar{background:#134e9b;color:#fff;padding:14px 24px;display:flex;align-items:center;justify-content:space-between;gap:16px;box-shadow:0 2px 10px rgba(15,23,42,.12)}
-.brand{display:flex;align-items:center;gap:10px;font-size:16px;font-weight:600;letter-spacing:.2px}
-.badge{font-size:12px;font-weight:500;padding:3px 9px;border-radius:999px;background:rgba(255,255,255,.18);color:#fff}
-.userbar{display:flex;align-items:center;gap:12px;font-size:13px}
-.logout{display:inline-block;padding:5px 12px;border-radius:6px;background:rgba(255,255,255,.16);color:#fff;text-decoration:none;border:1px solid rgba(255,255,255,.28);font-weight:500}
-.shell{max-width:1000px;margin:22px auto;padding:0 20px}
-.tabs{display:flex;gap:8px;margin-bottom:16px;border-bottom:1px solid #dfe5ec;padding-bottom:10px}
-.tab{padding:7px 14px;border-radius:6px;color:#4e5969;text-decoration:none;font-weight:500;background:#fff;border:1px solid #e5e6eb}
-.tab.active{background:#134e9b;color:#fff;border-color:#134e9b}
-.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:16px}
-.kpi{background:#fff;border:1px solid #e5e6eb;border-radius:8px;padding:15px 18px}
-.kpi span{display:block;color:#6b7280;font-size:12px;margin-bottom:4px}
-.kpi strong{font-size:24px;color:#134e9b;font-weight:700}
-.panel{background:#fff;border:1px solid #e5e6eb;border-radius:8px;overflow:hidden}
-.panel-head{padding:13px 18px;border-bottom:1px solid #eef0f4;display:flex;align-items:center;justify-content:space-between}
-.panel-head h2{margin:0;font-size:15px;font-weight:600}
-table{width:100%;border-collapse:collapse}
-th,td{padding:11px 18px;text-align:left;border-bottom:1px solid #f0f2f5;font-size:13px}
-th{background:#f8fafc;color:#4e5969;font-weight:600}
-tr:last-child td{border-bottom:0}
-.pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;background:#ecfdf3;color:#027a48;border:1px solid #abefc6}
-footer{margin-top:14px;color:#6b7280;font-size:12px;text-align:right}
-</style>
-</head>
-<body>
-<header class="topbar">
-  <div class="brand"><span>智慧协同办公平台 · 统一安全认证门户</span><span class="badge">已认证 · 只读运维视图</span></div>
-  <div class="userbar"><span>fin_ro_2026</span><a class="logout" href="/logout">退出登录</a></div>
-</header>
-<main class="shell">
-  <nav class="tabs"><a class="tab active" href="/?tab=overview">待办审批</a><a class="tab" href="/?tab=nodes">公文文档</a><a class="tab" href="/?tab=audit">登录记录</a></nav>
-  <section class="kpis">
-    <div class="kpi"><span>待办流程</span><strong>12</strong></div>
-    <div class="kpi"><span>本周公文</span><strong>37</strong></div>
-    <div class="kpi"><span>在线成员</span><strong>164</strong></div>
-  </section>
-  <section class="panel">
-    <div class="panel-head"><h2>待办审批</h2></div>
-    <table>
-      <thead><tr><th>事项 / 文档</th><th>所属部门</th><th>更新日期</th><th>状态</th></tr></thead>
-      <tbody>
-        <tr><td><strong>2026 Q4 信息化运维预算复核</strong></td><td>信息中心</td><td>今天 09:40</td><td><span class="pill">待审阅</span></td></tr>
-        <tr><td><strong>内部系统权限季度核查清单</strong></td><td>安全合规部</td><td>昨天 17:15</td><td><span class="pill">流转中</span></td></tr>
-        <tr><td><strong>数据中心例行维护窗口通告</strong></td><td>基础架构部</td><td>2 天前</td><td><span class="pill">已发布</span></td></tr>
-        <tr><td><strong>年度供应商档案归档确认</strong></td><td>综合管理部</td><td>3 天前</td><td><span class="pill">已办结</span></td></tr>
-      </tbody>
-    </table>
-  </section>
-  <footer>当前会话处于只读审计模式，无操作 15 分钟后自动失效</footer>
-</main>
-</body>
-</html>`;
 
 const webPersonaShowcasePageHTML = `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>Honeynet Web Persona & Canary Workspace</title>
+<title>Honeynet Production Web Honeypot Personas</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;width:1440px;height:900px;overflow:hidden;background:linear-gradient(145deg,#0b1120 0%,#111c33 55%,#0f172a 100%);color:#f8fafc;font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;display:flex;flex-direction:column}
@@ -106,10 +176,10 @@ body{margin:0;width:1440px;height:900px;overflow:hidden;background:linear-gradie
 .stage-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:12px}
 .step{display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:700;color:#fff}
 .step i{font-style:normal;width:22px;height:22px;border-radius:6px;background:#2563eb;color:#fff;display:inline-grid;place-items:center;font-size:12px}
-.step.canary i{background:#9333ea}
+.step.vpn i{background:#0d9488}
 .sub{margin:3px 0 0;font-size:12px;color:#94a3b8}
 .tag{font-size:11px;padding:3px 8px;border-radius:6px;background:rgba(37,99,235,.22);border:1px solid rgba(96,165,250,.35);color:#bfdbfe;white-space:nowrap;font-weight:600}
-.tag.canary{background:rgba(147,51,234,.24);border-color:rgba(192,132,252,.42);color:#e9d5ff}
+.tag.vpn{background:rgba(13,148,136,.24);border-color:rgba(45,212,191,.42);color:#ccfbf1}
 .browser{flex:1;background:#fff;border-radius:10px;overflow:hidden;border:1px solid rgba(148,163,184,.3);display:flex;flex-direction:column}
 .chrome{height:34px;background:#f1f5f9;border-bottom:1px solid #e2e8f0;padding:0 12px;display:flex;align-items:center;gap:10px}
 .dots{display:flex;gap:5px}
@@ -127,13 +197,13 @@ body{margin:0;width:1440px;height:900px;overflow:hidden;background:linear-gradie
   <div class="hdr-left">
     <div class="mark">HN</div>
     <div>
-      <h1>内置高拟真离线 Web 诱捕门户 &amp; 染色凭据会话放行工作台</h1>
-      <p>67 套零外链自包含 HTML5+CSS3+SVG 门户 · 普通爆破原位告警留证 · 染色信标命中自动签发只读仿真管理会话</p>
+      <h1>67 套生产级高拟真 Web 蜜罐门户 · 原始响应头与静态资源零失真还原</h1>
+      <p>完整多资源目录（HTML / CSS / JS / 字体 / 图形验证码）· 零合成 CSP 指纹 · 多协议凭据提取联动 Server 端染色溯源</p>
     </div>
   </div>
   <div class="chips">
-    <span class="chip green">Content-Security-Policy: script-src 'none'</span>
-    <span class="chip purple">mTLS 仅同步 SHA-256 摘要（零明文落盘）</span>
+    <span class="chip green">.res 原始响应头 &amp; 魔数 MIME 推断</span>
+    <span class="chip purple">Form / JSON / Multipart / Basic / Bearer 捕获</span>
     <span class="chip">v0.31.0</span>
   </div>
 </header>
@@ -141,45 +211,45 @@ body{margin:0;width:1440px;height:900px;overflow:hidden;background:linear-gradie
   <section class="stage-card">
     <div class="stage-head">
       <div>
-        <div class="step"><i>1</i><span>内置登录门户 · 智慧协同办公平台 (oa)</span></div>
-        <p class="sub">零外部资源、内联 SVG 图形验证码与双栏门户交互；错误口令回显本地化内联提示</p>
+        <div class="step"><i>1</i><span>生产级后台管理门户 · 若依管理系统 (ruoyi)</span></div>
+        <p class="sub">完整加载 Bootstrap / FontAwesome / Layer 样式脚本与背景视觉，XHR POST 自然返回认证失败提示</p>
       </div>
       <span class="tag">POST /login · web.credential</span>
     </div>
     <div class="browser">
       <div class="chrome">
         <div class="dots"><span style="background:#ef4444"></span><span style="background:#f59e0b"></span><span style="background:#10b981"></span></div>
-        <div class="addr"><span>https://192.0.2.12:20000/</span><em>TLS 1.3 · 离线 CSP</em></div>
+        <div class="addr"><span>https://192.0.2.12:9213/</span><em>TLS 1.3 · 原始响应头</em></div>
       </div>
       <div class="viewport">
-        <iframe sandbox="" title="oa-login-portal" srcdoc="${escapeAttr(oaPortalHTML)}"></iframe>
+        <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="ruoyi-login-portal" src="/__persona_site/ruoyi/index.html"></iframe>
       </div>
     </div>
     <div class="foot-meta">
-      <span>全字段别名识别：<code>username</code> / <code>j_username</code> / <code>svpn_name</code> / <code>pma_username</code></span>
-      <span>67 / 67 门户零外链校验通过</span>
+      <span>多资源静态包：<code>30 项 CSS / JS / 字体 / 背景图</code></span>
+      <span>元数据隔离：<code>.req / .res / meta.json / WEB-INF -&gt; 404</code></span>
     </div>
   </section>
   <section class="stage-card">
     <div class="stage-head">
       <div>
-        <div class="step canary"><i>2</i><span>染色凭据命中放行 · 只读仿真管理工作台</span></div>
-        <p class="sub">匹配 Canary Breadcrumb SHA-256 摘要后签发短期会话，延续同品牌配色与只读业务台账</p>
+        <div class="step vpn"><i>2</i><span>企业级安全接入网关 · 深信服 SSL VPN (sangfor-vpn)</span></div>
+        <p class="sub">支持带查询参数版本化资源寻址与真实网关界面还原，口令提交实时联动 Patient-Zero 失陷源溯源</p>
       </div>
-      <span class="tag canary">canary_portal_session: true</span>
+      <span class="tag vpn">HTTPS/9091 · auth_attempt</span>
     </div>
     <div class="browser">
       <div class="chrome">
         <div class="dots"><span style="background:#ef4444"></span><span style="background:#f59e0b"></span><span style="background:#10b981"></span></div>
-        <div class="addr"><span>https://192.0.2.12:20000/?tab=overview</span><em>Set-Cookie: hn_portal_sid (HttpOnly)</em></div>
+        <div class="addr"><span>https://192.0.2.12:9091/</span><em>TLS 1.3 · 零合成头指纹</em></div>
       </div>
       <div class="viewport" style="background:#f3f5f8">
-        <iframe sandbox="" title="oa-canary-workspace" srcdoc="${escapeAttr(oaCanaryWorkspaceHTML)}"></iframe>
+        <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="sangfor-vpn-portal" src="/__persona_site/sangfor-vpn/index.html"></iframe>
       </div>
     </div>
     <div class="foot-meta">
-      <span>有界会话池：<code>max 256 · TTL 15m · /logout</code></span>
-      <span>实时联动 Patient-Zero 失陷源因果图谱</span>
+      <span>全字段别名识别：<code>username</code> / <code>svpn_name</code> / <code>j_username</code> / <code>os_username</code></span>
+      <span>Server 端摄取实时匹配 Canary Breadcrumb 摘要</span>
     </div>
   </section>
 </main>
@@ -477,10 +547,10 @@ const nodes = [
 const nodeMap = new Map(nodes.map((n) => [n.id, n]));
 
 const potServices = [
-  { code: 'sangfor-vpn', name: '深信服 SSL VPN', category: '安全网关', protocol: 'tcp', default_port: 4430, depth: '中交互', capability: 'pot.sangfor-vpn', description: '内置高拟真 深信服 SSL VPN Web 诱捕门户，支持表单凭据捕获与染色凭据会话放行。' },
-  { code: 'oa', name: 'OA 办公系统', category: 'OA系统', protocol: 'tcp', default_port: 8089, depth: '中交互', capability: 'pot.oa', description: '内置高拟真 OA 办公系统 Web 诱捕门户，支持表单凭据捕获与染色凭据会话放行。' },
-  { code: 'oa-tongda', name: '通达 OA', category: 'OA系统', protocol: 'tcp', default_port: 9099, depth: '中交互', capability: 'pot.oa-tongda', description: '内置高拟真 通达 OA Web 诱捕门户，支持表单凭据捕获与染色凭据会话放行。' },
-  { code: 'ruoyi', name: '若依后台管理', category: 'OA系统', protocol: 'tcp', default_port: 8088, depth: '中交互', capability: 'pot.ruoyi', description: '内置高拟真 若依后台管理 Web 诱捕门户，支持算术验证码展示与染色凭据会话放行。' },
+  { code: 'ruoyi', name: '若依管理系统', category: 'OA系统', protocol: 'tcp', default_port: 9213, depth: '中交互', capability: 'pot.ruoyi', description: '内置高拟真 若依管理系统 Web 诱捕门户，完整还原真实响应头与多协议凭据捕获。' },
+  { code: 'sangfor-vpn', name: '深信服 SSL VPN', category: '安全网关', protocol: 'tcp', default_port: 9091, depth: '中交互', capability: 'pot.sangfor-vpn', description: '内置高拟真 深信服 SSL VPN Web 诱捕门户，完整还原真实响应头与多协议凭据捕获。' },
+  { code: 'oa', name: 'OA 办公系统', category: 'OA系统', protocol: 'tcp', default_port: 8089, depth: '中交互', capability: 'pot.oa', description: '内置高拟真 OA 办公系统 Web 诱捕门户，完整还原真实响应头与多协议凭据捕获。' },
+  { code: 'oa-tongda', name: '通达 OA', category: 'OA系统', protocol: 'tcp', default_port: 9099, depth: '中交互', capability: 'pot.oa-tongda', description: '内置高拟真 通达 OA Web 诱捕门户，完整还原真实响应头与多协议凭据捕获。' },
   { code: 'https', name: 'Web 门户 (HTTPS)', category: 'Web 服务', protocol: 'tcp', default_port: 443, depth: '中交互', capability: 'pot.https', description: '模拟企业门户与登录接口，支持探测防护与动态业务交互。' },
   { code: 'http', name: 'HTTP 应用服务', category: 'Web 服务', protocol: 'tcp', default_port: 80, depth: '中交互', capability: 'pot.http', description: '通用 HTTP 诱捕服务，支持 WAF 牵引接入与 HMAC 归因校验。' },
   { code: 'ssh', name: 'SSH 远程终端', category: '系统终端', protocol: 'tcp', default_port: 22, depth: '高交互', capability: 'pot.ssh', description: '支持凭据捕获与只读模拟终端会话。' },
@@ -1724,6 +1794,16 @@ try {
     if (url.pathname === '/__web_persona_portal') {
       return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: webPersonaShowcasePageHTML });
     }
+    const personaSiteMatch = url.pathname.match(/^\/__persona_site\/([^/]+)(\/.*)?$/);
+    if (personaSiteMatch) {
+      const code = decodeURIComponent(personaSiteMatch[1]);
+      return serveLocalPersonaAsset(route, url, code, `/__persona_site/${personaSiteMatch[1]}`);
+    }
+    const previewSiteMatch = url.pathname.match(/^\/api\/v1\/pot-services\/([^/]+)\/preview-site\/([^/]+)(\/.*)?$/);
+    if (previewSiteMatch) {
+      const code = decodeURIComponent(previewSiteMatch[1]);
+      return serveLocalPersonaAsset(route, url, code, `/api/v1/pot-services/${previewSiteMatch[1]}/preview-site/${previewSiteMatch[2]}`);
+    }
     if (!url.pathname.startsWith('/api/')) {
       return route.continue();
     }
@@ -1931,46 +2011,46 @@ try {
       }
       return reply({ items: potServices, total: 111, categories: cats });
     }
+    if (path === '/pot-services/ruoyi/preview') {
+      return reply({
+        code: 'ruoyi',
+        name: '若依管理系统',
+        category: 'OA系统',
+        protocol: 'tcp',
+        default_port: 9213,
+        is_web: true,
+        https: true,
+        entry_path: 'index.html',
+        index_path: 'index.html',
+        preview_url: '/api/v1/pot-services/ruoyi/preview-site/1999999999.0123456789abcdef0123456789abcdef/index.html',
+        asset_count: 30,
+        capture_fields: ['username', 'password', 'validateCode'],
+        routes: [
+          { method: 'GET', path: '/', status: 200, content_type: 'text/html; charset=utf-8' },
+          { method: 'POST', path: '/login', status: 200, content_type: 'application/json; charset=utf-8' },
+        ],
+        html_preview: ruoyiPortalHTML,
+      });
+    }
     if (path === '/pot-services/sangfor-vpn/preview') {
       return reply({
         code: 'sangfor-vpn',
         name: '深信服 SSL VPN',
         category: '安全网关',
         protocol: 'tcp',
-        default_port: 4430,
+        default_port: 9091,
         is_web: true,
         https: true,
+        entry_path: 'index.html',
         index_path: 'index.html',
-        csp_enforced: true,
-        canary_gated: true,
-        capture_fields: ['svpn_name', 'svpn_password', 'token'],
+        preview_url: '/api/v1/pot-services/sangfor-vpn/preview-site/1999999999.0123456789abcdef0123456789abcdef/index.html',
+        asset_count: 87,
+        capture_fields: ['username', 'password'],
         routes: [
           { method: 'GET', path: '/', status: 200, content_type: 'text/html; charset=utf-8' },
           { method: 'POST', path: '/login', status: 200, content_type: 'text/html; charset=utf-8' },
         ],
         html_preview: sangforPortalHTML,
-        error_preview: sangforPortalHTML.replace('<!--HONEYNET_AUTH_NOTICE-->', authAlertZH),
-      });
-    }
-    if (path === '/pot-services/oa/preview') {
-      return reply({
-        code: 'oa',
-        name: 'OA 办公系统',
-        category: 'OA系统',
-        protocol: 'tcp',
-        default_port: 8089,
-        is_web: true,
-        https: true,
-        index_path: 'index.html',
-        csp_enforced: true,
-        canary_gated: true,
-        capture_fields: ['username', 'password', 'captcha'],
-        routes: [
-          { method: 'GET', path: '/', status: 200, content_type: 'text/html; charset=utf-8' },
-          { method: 'POST', path: '/login', status: 200, content_type: 'text/html; charset=utf-8' },
-        ],
-        html_preview: oaPortalHTML,
-        error_preview: oaPortalHTML.replace('<!--HONEYNET_AUTH_NOTICE-->', authAlertZH),
       });
     }
     if (path === '/pot-templates') {
@@ -2413,20 +2493,21 @@ try {
   await page.getByText('65000:666').waitFor();
   await snap('steering-bgp');
 
-  // 26. service-preview (Services 780px Sandboxed Web Persona Drawer + Clone button)
+  // 26. service-preview (Services 780px Multi-Asset Sandboxed Web Persona Drawer + Clone button)
   await page.goto(`${base}/services`);
-  await page.getByText('深信服 SSL VPN').first().waitFor();
-  await page.locator('tr').filter({ hasText: '深信服 SSL VPN' }).getByRole('button', { name: '详情' }).click();
+  await page.getByText('若依管理系统').first().waitFor();
+  await page.locator('tr').filter({ hasText: '若依管理系统' }).getByRole('button', { name: '详情' }).click();
   await page.locator('iframe[title="web-persona-preview"]').waitFor();
-  await page.getByText('捕获字段: svpn_name').waitFor();
+  await page.getByText('生产级原始页面资源').waitFor();
+  await page.getByText('静态资源: 30 项').waitFor();
   await page.getByText('派生为自定义模板').waitFor();
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(500);
   await snap('service-preview');
 
-  // 27. web-persona-portal (Authentic Built-in Web Honeypot Portal + Canary-Gated Read-Only Workspace)
+  // 27. web-persona-portal (Authentic Production Web Honeypot Portals: RuoYi & Sangfor SSL VPN side-by-side)
   await page.goto(`${base}/__web_persona_portal`);
-  await page.getByText('染色凭据命中放行 · 只读仿真管理工作台').waitFor();
-  await page.waitForTimeout(450);
+  await page.getByText('67 套生产级高拟真 Web 蜜罐门户 · 原始响应头与静态资源零失真还原').waitFor();
+  await page.waitForTimeout(650);
   await snap('web-persona-portal');
 
   assert.deepEqual(errors, []);

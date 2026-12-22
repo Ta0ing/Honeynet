@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Alert, Button, Drawer, Form, Input, InputNumber, Message, Modal, Radio, Select, Space, Spin, Table, Tag, Typography,
 } from '@arco-design/web-react';
-import { IconCopy, IconEye, IconPlayArrow, IconPlus, IconSearch } from '@arco-design/web-react/icon';
+import { IconCopy, IconEye, IconPlayArrow, IconPlus, IconRefresh, IconSearch } from '@arco-design/web-react/icon';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api, errorMessage } from '../api';
@@ -26,7 +26,7 @@ export default function Services() {
   const [category, setCategory] = useState('');
   const [keyword, setKeyword] = useState('');
   const [selected, setSelected] = useState<any>();
-  const [previewMode, setPreviewMode] = useState<'default' | 'error'>('default');
+  const [previewKey, setPreviewKey] = useState(0);
   const [deployVisible, setDeployVisible] = useState(false);
   const [selectedNodeID, setSelectedNodeID] = useState('');
   const [selectedServiceCode, setSelectedServiceCode] = useState('');
@@ -48,7 +48,7 @@ export default function Services() {
   });
 
   useEffect(() => {
-    setPreviewMode('default');
+    setPreviewKey(0);
   }, [selected?.code]);
 
   const serviceItems = allServices.data?.items || [];
@@ -70,9 +70,7 @@ export default function Services() {
   }, [pots.data]);
 
   const isWebSelected = Boolean(selected && (preview.data?.is_web ?? isBrowserService(selected.code)));
-  const activeHTML = previewMode === 'error'
-    ? (preview.data?.error_preview || preview.data?.html_preview || '')
-    : (preview.data?.html_preview || '');
+  const entryPath = preview.data?.entry_path || preview.data?.index_path || '';
 
   const closeDeploy = () => {
     setDeployVisible(false);
@@ -153,6 +151,11 @@ export default function Services() {
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
+  const refreshPreview = () => {
+    setPreviewKey((current) => current + 1);
+    preview.refetch();
+  };
+
   const columns: any[] = [
     { title: '服务名称', dataIndex: 'name', render: (value: string, row: any) => <div><Typography.Text bold>{value}</Typography.Text><br /><Typography.Text type="secondary">{row.code}</Typography.Text></div> },
     { title: '大类 / 协议', render: (_: any, row: any) => <Space direction="vertical" size={2}><Tag color="arcoblue">{row.category}</Tag><Typography.Text type="secondary">{row.protocol?.toUpperCase()}</Typography.Text></Space> },
@@ -204,8 +207,9 @@ export default function Services() {
             <Space size={8} wrap>
               <Tag color="arcoblue">{selected.category}</Tag>
               <Tag color={selected.depth === '高交互' ? 'red' : selected.depth === '中交互' ? 'orange' : 'green'}>{selected.depth || '低交互'}</Tag>
-              {preview.data?.is_web && preview.data?.canary_gated && <Tag color="purple">染色凭据会话放行</Tag>}
-              {preview.data?.is_web && preview.data?.csp_enforced && <Tag color="green">离线 CSP 隔离</Tag>}
+              {isWebSelected && <Tag color="green">生产级原始页面资源</Tag>}
+              {isWebSelected && <Tag color="cyan">原始响应头还原</Tag>}
+              {isWebSelected && <Tag color="purple">多协议凭据捕获</Tag>}
             </Space>
             <Typography.Title heading={4}>{selected.name}</Typography.Title>
             <Typography.Text code>{selected.code}</Typography.Text>
@@ -224,37 +228,44 @@ export default function Services() {
                     {`${preview.data?.https === false ? 'http' : 'https'}://<节点地址>:${selected.default_port}/`}
                   </div>
                 </div>
-                <Radio.Group
-                  type="button"
-                  size="small"
-                  value={previewMode}
-                  onChange={(value) => setPreviewMode(value)}
-                >
-                  <Radio value="default">默认登录门户</Radio>
-                  <Radio value="error">认证失败回显</Radio>
-                </Radio.Group>
+                <Button size="small" icon={<IconRefresh />} loading={preview.isFetching} onClick={refreshPreview}>
+                  刷新预览
+                </Button>
               </div>
               <div className="web-preview-stage">
                 {preview.isLoading ? (
-                  <div style={{ height: 420, display: 'grid', placeItems: 'center' }}><Spin tip="正在加载门户沙箱预览..." /></div>
+                  <div style={{ height: 420, display: 'grid', placeItems: 'center' }}><Spin tip="正在加载多资源沙箱预览..." /></div>
                 ) : preview.isError ? (
                   <Alert type="warning" content={errorMessage(preview.error)} />
+                ) : preview.data?.preview_url ? (
+                  <iframe
+                    key={`${selected.code}-${previewKey}`}
+                    title="web-persona-preview"
+                    sandbox="allow-scripts"
+                    referrerPolicy="no-referrer"
+                    src={preview.data.preview_url}
+                    style={{ width: '100%', height: 420, border: 0, borderRadius: 6, background: '#fff', display: 'block' }}
+                  />
                 ) : (
                   <iframe
+                    key={`${selected.code}-srcdoc-${previewKey}`}
                     title="web-persona-preview"
                     sandbox=""
-                    srcDoc={activeHTML}
+                    srcDoc={preview.data?.html_preview || ''}
                     style={{ width: '100%', height: 420, border: 0, borderRadius: 6, background: '#fff', display: 'block' }}
                   />
                 )}
               </div>
               {preview.data?.is_web && (
                 <div className="web-preview-meta">
-                  <Tag size="small" color="gray">sandbox=&quot;&quot; 零脚本执行</Tag>
+                  <Tag size="small" color="gray">独立源沙箱隔离</Tag>
+                  {typeof preview.data.asset_count === 'number' && preview.data.asset_count > 0 && (
+                    <Tag size="small" color="green">静态资源: {preview.data.asset_count} 项</Tag>
+                  )}
                   {(preview.data.capture_fields || []).map((field: string) => (
                     <Tag key={field} size="small" color="arcoblue">捕获字段: {field}</Tag>
                   ))}
-                  {preview.data.index_path && <Tag size="small" color="cyan">入口: {preview.data.index_path}</Tag>}
+                  {entryPath && <Tag size="small" color="cyan">入口: {entryPath}</Tag>}
                 </div>
               )}
             </div>

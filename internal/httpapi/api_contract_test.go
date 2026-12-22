@@ -48,6 +48,9 @@ func TestFrontendAPIRoutesMatchRegisteredServerContract(t *testing.T) {
 		{http.MethodPost, "/api/v1/steering/bgp/peers/:id/resync"},
 		{http.MethodPost, "/api/v1/steering/bgp/peers/:id/withdraw-all"},
 		{http.MethodGet, "/api/v1/pot-services/:code/preview"},
+		{http.MethodGet, "/api/v1/pot-services/:code/preview-site/:ticket/*filepath"},
+		{http.MethodHead, "/api/v1/pot-services/:code/preview-site/:ticket/*filepath"},
+		{http.MethodPost, "/api/v1/pot-services/:code/preview-site/:ticket/*filepath"},
 		{http.MethodPost, "/api/v1/pot-services/:code/clone-template"},
 	}
 	for _, req := range requiredV030Routes {

@@ -42,6 +42,13 @@ func (api *API) consoleRouter() *gin.Engine {
 	v1.GET("/platform/oem", api.platformOEM)
 	v1.GET("/platform/assets/:kind", api.servePlatformOEMLogo)
 	v1.GET("/platform/oem/logos/:kind", api.servePlatformOEMLogo)
+	// Sandboxed multi-asset Web service preview routes use a short-lived,
+	// service-scoped HMAC capability ticket in the URL path so opaque-origin
+	// iframes can load relative CSS/JS/font/image sub-assets without cookies or
+	// exposing the operator Bearer JWT.
+	v1.GET("/pot-services/:code/preview-site/:ticket/*filepath", api.servePotServicePreviewSite)
+	v1.HEAD("/pot-services/:code/preview-site/:ticket/*filepath", api.servePotServicePreviewSite)
+	v1.POST("/pot-services/:code/preview-site/:ticket/*filepath", limitRequestBody(64<<10), api.servePotServicePreviewSite)
 	authed := v1.Group("")
 	authed.Use(api.tokens.Middleware(), api.audit())
 	authed.GET("/auth/profile", api.profile)

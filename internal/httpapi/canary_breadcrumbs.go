@@ -874,7 +874,6 @@ func (a *API) createCanaryBreadcrumb(c *gin.Context) {
 	if autoDecoy != nil && a.agents != nil {
 		_ = a.agents.SendDecoyApply(autoDecoy.NodeID)
 	}
-	a.syncCanaryPotsForBreadcrumb(bc)
 	views := a.presentCanaryBreadcrumbs(db, []store.CanaryBreadcrumb{bc})
 	setAuditChange(c, "canary_breadcrumb", bc.ID, nil, gin.H{"token_kind": bc.TokenKind, "source_node_id": bc.SourceNodeID, "decoy_id": bc.DecoyID})
 	created(c, gin.H{
@@ -926,7 +925,6 @@ func (a *API) revokeCanaryBreadcrumb(c *gin.Context) {
 	}
 	_ = db.First(&bc, "id = ?", id).Error
 	a.invalidateCanaryCache()
-	a.syncCanaryPotsForBreadcrumb(bc)
 	setAuditChange(c, "canary_breadcrumb", id, gin.H{"status": "active"}, gin.H{"status": "revoked", "reason": reason})
 	views := a.presentCanaryBreadcrumbs(db, []store.CanaryBreadcrumb{bc})
 	ok(c, views[0])
@@ -961,7 +959,6 @@ func (a *API) deleteCanaryBreadcrumb(c *gin.Context) {
 		return
 	}
 	a.invalidateCanaryCache()
-	a.syncCanaryPotsForBreadcrumb(bc)
 	setAuditChange(c, "canary_breadcrumb", id, gin.H{"name": bc.Name, "status": bc.Status}, nil)
 	okEmpty(c)
 }

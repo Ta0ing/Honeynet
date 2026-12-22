@@ -83,7 +83,7 @@ func (s *httpListener) startHTTP(ctx context.Context, listener net.Listener, han
 		Handler:           http.MaxBytesHandler(guarded, limit),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      20 * time.Second,
+		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       30 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 		BaseContext:       func(net.Listener) context.Context { return base },

@@ -1,11 +1,20 @@
 package pots
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"strings"
+)
+
+const (
+	maxMultipartFormParts      = 64
+	maxMultipartFieldValueSize = 4 << 10
 )
 
 func webRequestValues(r *http.Request, raw []byte) map[string][]string {
@@ -13,7 +22,8 @@ func webRequestValues(r *http.Request, raw []byte) map[string][]string {
 	for key, entries := range r.URL.Query() {
 		values[key] = append([]string(nil), entries...)
 	}
-	contentType := strings.ToLower(r.Header.Get("Content-Type"))
+	rawContentType := r.Header.Get("Content-Type")
+	contentType := strings.ToLower(rawContentType)
 	if strings.Contains(contentType, "application/x-www-form-urlencoded") {
 		if parsed, err := url.ParseQuery(string(raw)); err == nil {
 			for key, entries := range parsed {
@@ -21,9 +31,32 @@ func webRequestValues(r *http.Request, raw []byte) map[string][]string {
 			}
 		}
 	}
-	if strings.Contains(contentType, "application/json") && len(raw) > 0 {
+	if strings.Contains(contentType, "multipart/form-data") && len(raw) > 0 {
+		if mediaType, params, err := mime.ParseMediaType(rawContentType); err == nil && strings.EqualFold(mediaType, "multipart/form-data") {
+			if boundary := params["boundary"]; boundary != "" {
+				reader := multipart.NewReader(bytes.NewReader(raw), boundary)
+				for range maxMultipartFormParts {
+					part, partErr := reader.NextPart()
+					if partErr != nil {
+						break
+					}
+					name := part.FormName()
+					isFile := part.FileName() != ""
+					if name == "" || isFile {
+						_ = part.Close()
+						continue
+					}
+					fieldBytes, _ := io.ReadAll(io.LimitReader(part, maxMultipartFieldValueSize))
+					_ = part.Close()
+					values[name] = append(values[name], string(fieldBytes))
+				}
+			}
+		}
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) > 0 && (strings.Contains(contentType, "application/json") || trimmed[0] == '{') {
 		var document any
-		if json.Unmarshal(raw, &document) == nil {
+		if json.Unmarshal(trimmed, &document) == nil {
 			collectWebJSONValues(values, document)
 		}
 	}
@@ -62,6 +95,7 @@ var (
 	httpPasswordFields = []string{
 		"password", "pass", "passwd", "pwd", "passWord",
 		"j_password", "pma_password", "luci_password", "svpn_password",
+		"os_password", "changePwd", "login_pwd",
 		"userPassword", "userpassword", "login_password", "admin_password",
 		"txtPassword", "user[password]", "user_password", "PASSWORD",
 		"pw", "UNAME_PASSWORD",
@@ -70,9 +104,10 @@ var (
 	httpUsernameFields = []string{
 		"username", "user", "login", "email", "account", "userName",
 		"j_username", "pma_username", "luci_username", "log", "uid", "operator",
+		"os_username", "changeUserName", "login_name",
 		"userid", "user_id", "loginName", "loginid", "login_username", "user_name",
 		"principal", "accessKey", "admin_name", "svpn_name", "txtUserName",
-		"user[login]", "user_login", "UNAME", "un",
+		"user[login]", "user_login", "UNAME", "un", "phone", "mobile",
 	}
 )
 
@@ -86,7 +121,8 @@ func hasAnyWebField(values map[string][]string, keys ...string) bool {
 }
 
 // extractHTTPAuth extracts normalized credentials from HTTP Basic Auth,
-// form/query/JSON fields, Authorization: Bearer tokens, and X-API-Key headers.
+// form/query/multipart/JSON fields, Authorization: Bearer tokens, X-API-Key,
+// and X-Auth-Token headers.
 func extractHTTPAuth(r *http.Request, values map[string][]string) (username, password, token, mechanism string) {
 	if u, p, ok := r.BasicAuth(); ok {
 		return u, p, "", "basic"
@@ -100,6 +136,11 @@ func extractHTTPAuth(r *http.Request, values map[string][]string) (username, pas
 	if headerToken == "" {
 		if apiKey := strings.TrimSpace(r.Header.Get("X-API-Key")); apiKey != "" {
 			headerToken, headerMech = apiKey, "api_key"
+		}
+	}
+	if headerToken == "" {
+		if authTok := strings.TrimSpace(r.Header.Get("X-Auth-Token")); authTok != "" {
+			headerToken, headerMech = authTok, "auth_token"
 		}
 	}
 	password = first(values, httpPasswordFields...)
