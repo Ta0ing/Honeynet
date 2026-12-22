@@ -3,9 +3,12 @@ package store
 import (
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/honeynet/honeynet/internal/agent/pots"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 func TestAIDefenseServiceSchema(t *testing.T) {
@@ -70,5 +73,39 @@ func TestGeneratedWebProfilesAreNotCurrentCatalogServices(t *testing.T) {
 		if !IsCurrentPotService(code) {
 			t.Errorf("Web resource Web service %q is missing", code)
 		}
+	}
+}
+
+func TestSeedPotServicesCleansLegacyDescriptionsAndUpgradesWebDepth(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file::memory:?cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&PotService{}); err != nil {
+		t.Fatal(err)
+	}
+	legacy := PotService{
+		Code: "legacy-web", Name: "旧版 Web 门户", Category: "Web服务器", Protocol: "tcp",
+		DefaultPort: 8088, Depth: "低交互", Description: "直接使用 honeypot-templates-server 原始资源模拟 旧版 Web 门户",
+	}
+	if err := db.Create(&legacy).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := seedPotServices(db); err != nil {
+		t.Fatal(err)
+	}
+	var refreshedLegacy PotService
+	if err := db.First(&refreshedLegacy, "code = ?", "legacy-web").Error; err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(refreshedLegacy.Description, "honeypot-templates-server") {
+		t.Fatalf("legacy description was not cleaned: %q", refreshedLegacy.Description)
+	}
+	var oa PotService
+	if err := db.First(&oa, "code = ?", "oa-tongda").Error; err != nil {
+		t.Fatal(err)
+	}
+	if oa.Depth != "中交互" || strings.Contains(oa.Description, "honeypot-templates-server") {
+		t.Fatalf("unexpected seeded oa-tongda: depth=%q desc=%q", oa.Depth, oa.Description)
 	}
 }

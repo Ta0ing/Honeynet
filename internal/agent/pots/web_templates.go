@@ -176,6 +176,9 @@ type WebTemplateService struct {
 	templateRoot string
 	tlsProvider  TLSProvider
 	template     resolvedWebTemplate
+	canaryHashes map[string]struct{}
+	sessions     *portalSessionStore
+	brandMeta    portalBrandMeta
 }
 
 func (s *WebTemplateService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
@@ -194,6 +197,13 @@ func (s *WebTemplateService) Start(ctx context.Context, target protocol.PotTarge
 		}
 	}
 	s.template = template
+	s.canaryHashes = parseCanarySecretHashes(target.Config)
+	s.sessions = newPortalSessionStore()
+	if indexRaw, readErr := os.ReadFile(filepath.Join(template.Root, filepath.FromSlash(template.Index))); readErr == nil {
+		s.brandMeta = extractPortalBrandMeta(s.code, indexRaw)
+	} else {
+		s.brandMeta = portalBrandMeta{Title: s.code + " Console", BrandColor: "#165dff"}
+	}
 	s.traction = newTractionResolver(target.Config)
 	defense := newAIDefense(target.Config)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -201,6 +211,32 @@ func (s *WebTemplateService) Start(ctx context.Context, target protocol.PotTarge
 	})
 	s.startHTTP(ctx, listener, handler, 128<<10)
 	return nil
+}
+
+func (s *WebTemplateService) matchesCanarySecret(password, token string) bool {
+	if len(s.canaryHashes) == 0 {
+		return false
+	}
+	if password != "" {
+		if _, ok := s.canaryHashes[sha256HexLower(password)]; ok {
+			return true
+		}
+	}
+	if token != "" {
+		if _, ok := s.canaryHashes[sha256HexLower(token)]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *WebTemplateService) activePortalSession(r *http.Request) (string, portalSession, bool) {
+	cookie, err := r.Cookie(portalSessionCookieName)
+	if err != nil || cookie == nil || strings.TrimSpace(cookie.Value) == "" {
+		return "", portalSession{}, false
+	}
+	sess, ok := s.sessions.lookup(cookie.Value)
+	return cookie.Value, sess, ok
 }
 
 func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink Sink, defense *aiDefense) {
@@ -238,6 +274,13 @@ func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink
 		}
 		attachAuthAttempt(payload, scheme, mechanism, username, password, extras)
 	}
+
+	canaryMatch := s.matchesCanarySecret(password, token)
+	cookieToken, activeSess, hasActiveSess := s.activePortalSession(r)
+	if canaryMatch || hasActiveSess {
+		payload["canary_portal_session"] = true
+	}
+
 	sink(protocol.NewEvent("web.request", endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context())), payload, "http", s.code, "web-template"))
 
 	if username != "" || password != "" {
@@ -252,13 +295,68 @@ func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink
 	if defense.limit(w, r, raw, sink) {
 		return
 	}
-	asset, err := s.resolveRequestAsset(r)
+
+	// Logout clears any ephemeral Canary portal session and returns to login.
+	if r.URL.Path == "/logout" && (hasActiveSess || cookieToken != "") {
+		s.sessions.revoke(cookieToken)
+		clearPortalSessionCookie(w)
+		applyWebTemplateSecurityHeaders(w.Header())
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Location", "/")
+		w.WriteHeader(http.StatusFound)
+		return
+	}
+
+	// Case A: Canary credential match or active Canary portal session -> render
+	// category-matched read-only authenticated admin workspace.
+	if canaryMatch || hasActiveSess {
+		portalUser := activeSess.username
+		if canaryMatch {
+			portalUser = username
+			if strings.TrimSpace(portalUser) == "" {
+				portalUser = "operator"
+			}
+			newToken := s.sessions.create(portalUser)
+			setPortalSessionCookie(w, newToken)
+		}
+		workspaceHTML := renderCanaryPortalWorkspace(s.code, s.brandMeta, portalUser, r.URL.Query().Get("tab"))
+		applyWebTemplateSecurityHeaders(w.Header())
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Length", strconv.Itoa(len(workspaceHTML)))
+		w.WriteHeader(http.StatusOK)
+		if r.Method != http.MethodHead {
+			_, _ = io.WriteString(w, workspaceHTML)
+		}
+		return
+	}
+
+	asset, explicitMethodMatch, err := s.resolveRequestAsset(r)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	response := readWebTemplateResponse(asset + ".res")
 	copyWebTemplateHeaders(w.Header(), response.Headers, r)
+	applyWebTemplateSecurityHeaders(w.Header())
+
+	// Case B: Non-Canary credential POST that did not match an explicit POST__ static
+	// route -> if index contains <!--HONEYNET_AUTH_NOTICE-->, inject native inline alert.
+	if r.Method == http.MethodPost && (username != "" || password != "") && !explicitMethodMatch {
+		if indexBytes, readErr := os.ReadFile(asset); readErr == nil {
+			if rendered, injected := injectInlineAuthNotice(indexBytes); injected {
+				if w.Header().Get("Content-Type") == "" {
+					w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				}
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("Content-Length", strconv.Itoa(len(rendered)))
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write(rendered)
+				return
+			}
+		}
+	}
+
 	if w.Header().Get("Content-Type") == "" {
 		extensionPath := strings.SplitN(filepath.ToSlash(asset), "？", 2)[0]
 		contentType := mime.TypeByExtension(filepath.Ext(extensionPath))
@@ -286,32 +384,39 @@ func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink
 	}
 }
 
-func (s *WebTemplateService) resolveRequestAsset(r *http.Request) (string, error) {
+func (s *WebTemplateService) resolveRequestAsset(r *http.Request) (string, bool, error) {
 	requestPath := strings.ReplaceAll(r.URL.Path, "\\", "/")
 	if strings.ContainsRune(requestPath, '\x00') || strings.HasSuffix(requestPath, ".req") || strings.HasSuffix(requestPath, ".res") {
-		return "", os.ErrNotExist
+		return "", false, os.ErrNotExist
 	}
 	cleaned := strings.TrimPrefix(path.Clean("/"+requestPath), "/")
-	candidates := make([]string, 0, 6)
+	type assetCandidate struct {
+		rel            string
+		explicitMethod bool
+	}
+	candidates := make([]assetCandidate, 0, 6)
 	if cleaned == "." || cleaned == "" {
-		candidates = append(candidates, s.template.Index)
+		candidates = append(candidates, assetCandidate{rel: s.template.Index})
 	} else {
 		if r.URL.RawQuery != "" {
-			candidates = append(candidates, cleaned+"？"+r.URL.RawQuery)
+			candidates = append(candidates, assetCandidate{rel: cleaned + "？" + r.URL.RawQuery})
 		}
 		base := path.Base(cleaned)
 		directory := path.Dir(cleaned)
 		methodPath := path.Join(directory, r.Method+"__"+base, "index.html")
-		candidates = append(candidates, methodPath, cleaned)
+		candidates = append(candidates,
+			assetCandidate{rel: methodPath, explicitMethod: true},
+			assetCandidate{rel: cleaned},
+		)
 	}
 	for _, candidate := range candidates {
-		resolved, err := containedFile(s.template.Root, candidate)
+		resolved, err := containedFile(s.template.Root, candidate.rel)
 		if err == nil {
-			return resolved, nil
+			return resolved, candidate.explicitMethod, nil
 		}
-		resolved, err = containedFile(s.template.Root, path.Join(candidate, "index.html"))
+		resolved, err = containedFile(s.template.Root, path.Join(candidate.rel, "index.html"))
 		if err == nil {
-			return resolved, nil
+			return resolved, candidate.explicitMethod, nil
 		}
 	}
 	// Web templates frequently post credentials or bootstrap requests to a
@@ -319,9 +424,10 @@ func (s *WebTemplateService) resolveRequestAsset(r *http.Request) (string, error
 	// explicit METHOD__ route authoritative, then preserve the decoy page for
 	// unmatched mutations instead of navigating the visitor to a bare 404.
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		return containedFile(s.template.Root, s.template.Index)
+		resolved, err := containedFile(s.template.Root, s.template.Index)
+		return resolved, false, err
 	}
-	return "", os.ErrNotExist
+	return "", false, os.ErrNotExist
 }
 
 func containedFile(root, candidate string) (string, error) {

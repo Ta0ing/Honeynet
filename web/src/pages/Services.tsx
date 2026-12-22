@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Button, Drawer, Form, Input, InputNumber, Message, Modal, Radio, Select, Space, Table, Tag, Typography,
+  Alert, Button, Drawer, Form, Input, InputNumber, Message, Modal, Radio, Select, Space, Spin, Table, Tag, Typography,
 } from '@arco-design/web-react';
-import { IconEye, IconPlayArrow, IconPlus, IconSearch } from '@arco-design/web-react/icon';
+import { IconCopy, IconEye, IconPlayArrow, IconPlus, IconSearch } from '@arco-design/web-react/icon';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api, errorMessage } from '../api';
@@ -26,6 +26,7 @@ export default function Services() {
   const [category, setCategory] = useState('');
   const [keyword, setKeyword] = useState('');
   const [selected, setSelected] = useState<any>();
+  const [previewMode, setPreviewMode] = useState<'default' | 'error'>('default');
   const [deployVisible, setDeployVisible] = useState(false);
   const [selectedNodeID, setSelectedNodeID] = useState('');
   const [selectedServiceCode, setSelectedServiceCode] = useState('');
@@ -38,6 +39,17 @@ export default function Services() {
   const pots = useQuery<any>({ queryKey: ['pots', 'service-counts'], queryFn: () => api.get('/pots?page_size=100'), refetchInterval: deployVisible ? 2_000 : 10_000 });
   const nodes = useQuery<any>({ queryKey: ['nodes', 'deploy-options'], queryFn: () => api.get('/nodes?page_size=200'), refetchInterval: 15_000 });
   const templates = useQuery<any>({ queryKey: ['templates', 'deploy-options'], queryFn: () => api.get('/pot-templates?page_size=200') });
+
+  const preview = useQuery<any>({
+    queryKey: ['services', 'preview', selected?.code],
+    queryFn: () => api.get(`/pot-services/${selected.code}/preview`),
+    enabled: Boolean(selected?.code),
+    retry: false,
+  });
+
+  useEffect(() => {
+    setPreviewMode('default');
+  }, [selected?.code]);
 
   const serviceItems = allServices.data?.items || [];
   const selectedNode = (nodes.data?.items || []).find((node: any) => node.id === selectedNodeID);
@@ -56,6 +68,11 @@ export default function Services() {
     });
     return result;
   }, [pots.data]);
+
+  const isWebSelected = Boolean(selected && (preview.data?.is_web ?? isBrowserService(selected.code)));
+  const activeHTML = previewMode === 'error'
+    ? (preview.data?.error_preview || preview.data?.html_preview || '')
+    : (preview.data?.html_preview || '');
 
   const closeDeploy = () => {
     setDeployVisible(false);
@@ -93,6 +110,17 @@ export default function Services() {
       closeDeploy();
       queryClient.invalidateQueries({ queryKey: ['pots'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+    onError: (error) => Message.error(errorMessage(error)),
+  });
+
+  const cloneTemplate = useMutation({
+    mutationFn: (code: string) => api.post(`/pot-services/${code}/clone-template`, {}),
+    onSuccess: (item: any) => {
+      Message.success(`已派生自定义模板「${item.name}」，正在打开编辑器`);
+      setSelected(undefined);
+      queryClient.invalidateQueries({ queryKey: ['templates'] });
+      navigate(`/templates?edit=${encodeURIComponent(item.id)}`);
     },
     onError: (error) => Message.error(errorMessage(error)),
   });
@@ -142,13 +170,137 @@ export default function Services() {
   }));
 
   return <>
-    <PageHeader title="服务管理" description={`统一管理 Agent 原生服务与 honeypot-templates-server 资源，当前共 ${query.data?.total || 0} 种服务`} extra={<Space><Button onClick={() => navigate('/pots')}>蜜罐实例</Button>{role !== 'viewer' && <Button type="primary" icon={<IconPlus />} onClick={() => openDeploy()}>部署服务</Button>}</Space>} />
+    <PageHeader
+      title="服务管理"
+      description={`统一管理多协议仿真服务与高拟真 Web 诱捕门户，支持界面沙箱预览、一键部署与派生定制（当前共 ${query.data?.total || 0} 种服务）`}
+      extra={<Space><Button onClick={() => navigate('/pots')}>蜜罐实例</Button>{role !== 'viewer' && <Button type="primary" icon={<IconPlus />} onClick={() => openDeploy()}>部署服务</Button>}</Space>}
+    />
     <div className="service-category-bar"><Radio.Group type="button" value={category} onChange={setCategory}><Radio value="">全部服务</Radio>{categories.map((item: string) => <Radio key={item} value={item}>{item}</Radio>)}</Radio.Group></div>
     <div className="filter-bar"><Input allowClear prefix={<IconSearch />} placeholder="搜索服务名称或代码" value={keyword} onChange={setKeyword} style={{ width: 320 }} /><Typography.Text type="secondary">{query.data?.total || 0} 项服务</Typography.Text></div>
     <div className="table-panel"><Table rowKey="code" loading={query.isLoading} data={query.data?.items || []} columns={columns} pagination={{ pageSize: 20 }} scroll={{ x: 1260 }} /></div>
 
-    <Drawer width={520} title="蜜罐服务详情" visible={!!selected} onCancel={() => setSelected(undefined)} footer={<Space style={{ width: '100%', justifyContent: 'flex-end' }}><Button onClick={() => setSelected(undefined)}>关闭</Button><Button type="primary" disabled={role === 'viewer'} onClick={() => { const service = selected; setSelected(undefined); openDeploy(service); }}>部署到节点</Button>{selected && runningByService.has(selected.code) && <Button icon={<IconPlayArrow />} onClick={() => openRunning(selected.code)}>打开运行实例</Button>}</Space>}>
-      {selected && <div className="service-detail"><div className="service-hero"><Tag color="arcoblue">{selected.category}</Tag><Typography.Title heading={4}>{selected.name}</Typography.Title><Typography.Text code>{selected.code}</Typography.Text></div><Detail label="协议 / 默认端口" value={`${selected.protocol?.toUpperCase()} / ${selected.default_port}`} /><Detail label="交互类型" value={selected.depth} /><Detail label="Agent 能力标识" value={selected.capability} /><Detail label="已部署实例" value={`${counts.get(selected.code) || 0} 个`} /><Typography.Title heading={6}>服务说明</Typography.Title><Typography.Paragraph>{selected.description || '暂无说明'}</Typography.Paragraph></div>}
+    <Drawer
+      width={isWebSelected ? 780 : 520}
+      style={{ maxWidth: '100vw' }}
+      title="蜜罐服务详情"
+      visible={!!selected}
+      onCancel={() => setSelected(undefined)}
+      footer={
+        <Space style={{ width: '100%', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+          <Button onClick={() => setSelected(undefined)}>关闭</Button>
+          {selected && isWebSelected && selected.code !== 'web-template' && role !== 'viewer' && (
+            <Button icon={<IconCopy />} loading={cloneTemplate.isPending} onClick={() => cloneTemplate.mutate(selected.code)}>
+              派生为自定义模板
+            </Button>
+          )}
+          <Button type="primary" disabled={role === 'viewer'} onClick={() => { const service = selected; setSelected(undefined); openDeploy(service); }}>部署到节点</Button>
+          {selected && runningByService.has(selected.code) && <Button icon={<IconPlayArrow />} onClick={() => openRunning(selected.code)}>打开运行实例</Button>}
+        </Space>
+      }
+    >
+      {selected && (
+        <div className="service-detail">
+          <div className="service-hero">
+            <Space size={8} wrap>
+              <Tag color="arcoblue">{selected.category}</Tag>
+              <Tag color={selected.depth === '高交互' ? 'red' : selected.depth === '中交互' ? 'orange' : 'green'}>{selected.depth || '低交互'}</Tag>
+              {preview.data?.is_web && preview.data?.canary_gated && <Tag color="purple">染色凭据会话放行</Tag>}
+              {preview.data?.is_web && preview.data?.csp_enforced && <Tag color="green">离线 CSP 隔离</Tag>}
+            </Space>
+            <Typography.Title heading={4}>{selected.name}</Typography.Title>
+            <Typography.Text code>{selected.code}</Typography.Text>
+          </div>
+
+          {isWebSelected && (
+            <div className="web-preview-frame">
+              <div className="web-preview-bar">
+                <div className="web-preview-chrome">
+                  <span className="web-preview-dots" aria-hidden="true">
+                    <i style={{ background: '#f53f3f' }} />
+                    <i style={{ background: '#ff7d00' }} />
+                    <i style={{ background: '#00b42a' }} />
+                  </span>
+                  <div className="web-preview-url">
+                    {`${preview.data?.https === false ? 'http' : 'https'}://<节点地址>:${selected.default_port}/`}
+                  </div>
+                </div>
+                <Radio.Group
+                  type="button"
+                  size="small"
+                  value={previewMode}
+                  onChange={(value) => setPreviewMode(value)}
+                >
+                  <Radio value="default">默认登录门户</Radio>
+                  <Radio value="error">认证失败回显</Radio>
+                </Radio.Group>
+              </div>
+              <div className="web-preview-stage">
+                {preview.isLoading ? (
+                  <div style={{ height: 420, display: 'grid', placeItems: 'center' }}><Spin tip="正在加载门户沙箱预览..." /></div>
+                ) : preview.isError ? (
+                  <Alert type="warning" content={errorMessage(preview.error)} />
+                ) : (
+                  <iframe
+                    title="web-persona-preview"
+                    sandbox=""
+                    srcDoc={activeHTML}
+                    style={{ width: '100%', height: 420, border: 0, borderRadius: 6, background: '#fff', display: 'block' }}
+                  />
+                )}
+              </div>
+              {preview.data?.is_web && (
+                <div className="web-preview-meta">
+                  <Tag size="small" color="gray">sandbox=&quot;&quot; 零脚本执行</Tag>
+                  {(preview.data.capture_fields || []).map((field: string) => (
+                    <Tag key={field} size="small" color="arcoblue">捕获字段: {field}</Tag>
+                  ))}
+                  {preview.data.index_path && <Tag size="small" color="cyan">入口: {preview.data.index_path}</Tag>}
+                </div>
+              )}
+            </div>
+          )}
+
+          <Detail label="协议 / 默认端口" value={`${selected.protocol?.toUpperCase()} / ${selected.default_port}`} />
+          <Detail label="交互类型" value={selected.depth} />
+          <Detail label="Agent 能力标识" value={selected.capability} />
+          <Detail label="已部署实例" value={`${counts.get(selected.code) || 0} 个`} />
+
+          {preview.data?.is_web && Array.isArray(preview.data.routes) && preview.data.routes.length > 0 && (
+            <>
+              <Typography.Title heading={6}>暴露路由与捕获入口</Typography.Title>
+              <div className="service-route-list">
+                {preview.data.routes.map((route: any, idx: number) => (
+                  <div key={`${route.method}-${route.path}-${idx}`} className="service-route-item">
+                    <Space size={8}>
+                      <Tag size="small" color={route.method === 'POST' ? 'orangered' : 'arcoblue'}>{route.method}</Tag>
+                      <Typography.Text code>{route.path}</Typography.Text>
+                    </Space>
+                    <Space size={6}>
+                      <Tag size="small" color="green">HTTP {route.status || 200}</Tag>
+                      <Typography.Text type="secondary">{route.content_type || 'text/html'}</Typography.Text>
+                    </Space>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {preview.data && !preview.data.is_web && (
+            <>
+              <Typography.Title heading={6}>协议握手样本</Typography.Title>
+              <pre className="service-banner-box">{preview.data.sample_banner || '—'}</pre>
+              {Array.isArray(preview.data.capabilities) && preview.data.capabilities.length > 0 && (
+                <Space wrap size={6} style={{ marginBottom: 8 }}>
+                  {preview.data.capabilities.map((cap: string) => <Tag key={cap} color="arcoblue">{cap}</Tag>)}
+                </Space>
+              )}
+            </>
+          )}
+
+          <Typography.Title heading={6}>服务说明</Typography.Title>
+          <Typography.Paragraph>{selected.description || '暂无说明'}</Typography.Paragraph>
+        </div>
+      )}
     </Drawer>
 
     <Modal title={selectedService ? `部署 ${selectedService.name}` : '部署蜜罐服务'} visible={deployVisible} onCancel={closeDeploy} onOk={() => form.validate().then(deploy.mutate)} confirmLoading={deploy.isPending} okText="部署并启动" style={{ width: 620, maxWidth: 'calc(100vw - 24px)' }}>

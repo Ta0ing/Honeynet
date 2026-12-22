@@ -96,10 +96,10 @@ func (s *TemplateHTTPService) handle(w http.ResponseWriter, request *http.Reques
 			}
 			u, p, tok, mech := authUser, authPass, authToken, authMech
 			if u == "" {
-				u = first(values, "username", "user", "login", "email")
+				u = first(values, httpUsernameFields...)
 			}
 			if p == "" {
-				p = first(values, "password", "pass", "passwd", "pwd")
+				p = first(values, httpPasswordFields...)
 			}
 			if mech == "" {
 				mech = "form"

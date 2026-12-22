@@ -55,6 +55,23 @@ func webCredentials(r *http.Request, values map[string][]string) (string, string
 	return u, p, m
 }
 
+var (
+	httpPasswordFields = []string{
+		"password", "pass", "passwd", "pwd", "passWord",
+		"j_password", "pma_password", "luci_password", "secret",
+		"token", "SecretID", "userPassword", "userpassword", "login_password",
+		"secretKey", "admin_password", "svpn_password", "txtPassword",
+		"user[password]", "user_password", "PASSWORD", "pw", "UNAME_PASSWORD",
+	}
+	httpUsernameFields = []string{
+		"username", "user", "login", "email", "account", "userName",
+		"j_username", "pma_username", "luci_username", "log", "uid", "operator",
+		"userid", "user_id", "loginName", "loginid", "login_username", "user_name",
+		"principal", "accessKey", "admin_name", "svpn_name", "txtUserName",
+		"user[login]", "user_login", "UNAME", "un",
+	}
+)
+
 // extractHTTPAuth extracts normalized credentials from HTTP Basic Auth,
 // form/query/JSON fields, Authorization: Bearer tokens, and X-API-Key headers.
 func extractHTTPAuth(r *http.Request, values map[string][]string) (username, password, token, mechanism string) {
@@ -72,8 +89,8 @@ func extractHTTPAuth(r *http.Request, values map[string][]string) (username, pas
 			headerToken, headerMech = apiKey, "api_key"
 		}
 	}
-	password = first(values, "password", "pass", "passwd", "pwd", "token", "SecretID", "passWord", "userPassword", "userpassword", "login_password", "secretKey", "admin_password", "svpn_password", "j_password", "txtPassword", "pma_password", "user[password]", "user_password", "PASSWORD", "pw", "UNAME_PASSWORD")
-	username = first(values, "username", "user", "login", "email", "account", "userid", "user_id", "userName", "loginName", "loginid", "login_username", "user_name", "principal", "accessKey", "admin_name", "svpn_name", "j_username", "txtUserName", "pma_username", "user[login]", "user_login", "UNAME", "un")
+	password = first(values, httpPasswordFields...)
+	username = first(values, httpUsernameFields...)
 	if username == "" && password != "" {
 		username = first(values, "name")
 	}

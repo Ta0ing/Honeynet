@@ -81,6 +81,8 @@ func (api *API) consoleRouter() *gin.Engine {
 	authed.POST("/nodes/:id/token", requireRoles("admin", "operator"), api.rotateNodeToken)
 	authed.POST("/nodes/:id/install", requireRoles("admin", "operator"), api.nodeInstall)
 	authed.GET("/pot-services", api.listPotServices)
+	authed.GET("/pot-services/:code/preview", api.previewPotService)
+	authed.POST("/pot-services/:code/clone-template", requireRoles("admin", "operator"), limitRequestBody(16<<10), api.clonePotServiceTemplate)
 	authed.GET("/pots", api.listPots)
 	authed.GET("/pots/:id", api.getPot)
 	authed.POST("/pots", requireRoles("admin", "operator"), api.createPot)

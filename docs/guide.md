@@ -201,6 +201,9 @@ HTTPS、SMTPS、IMAPS、POP3S 与 LDAPS 复用对应协议的事件类型。Agen
 
 v0.30.0 保留静态服务代码和路由约定。所有随包页面都使用项目原创的只读合成样本，与真实业务系统隔离。样本不包含历史产品网页、真实会话、原始请求、可执行附件或第三方登录表单。目录中的产品名称用于标识模拟场景，相关商标归各自权利人所有。
 
+- **离线 CSP 与交互式登录闭环**：内置 Web 诱捕门户默认启用严格离线 `Content-Security-Policy`（`script-src 'none'; form-action 'self'; frame-ancestors 'self'`）与 `X-Content-Type-Options: nosniff`。Agent 自动识别多产品常见表单凭据字段别名（`username`/`j_username`/`pma_username`/`luci_username`/`operator` 等）并归入 `web.credential` 与 `auth_attempt`。当访客提交普通错误凭据时，内置门户返回中/英文内联错误提示；当访客携带由控制台下发哈希摘要的**染色凭据（Canary Breadcrumb）**登录时（Server 仅经 mTLS 通道同步 SHA-256 摘要，不传递明文），门户签发短期 `HttpOnly` 会话 Cookie（`hn_portal_sid`，最多 256 个并发会话、15 分钟 TTL），并呈现与门户标题、语言及配色一致的只读仿真管理控制台（支持标签切换与 `/logout` 登出），同时在 `web.request` 事件中标记 `canary_portal_session: true`。
+- **控制台沙箱预览与一键派生**：在「蜜网 → 服务管理」打开任意内置 Web 服务详情抽屉，可通过零脚本执行沙箱（`<iframe sandbox="">`）切换预览「默认登录门户」与「认证失败回显」，核对暴露路由与凭据捕获字段，并可点击「派生为自定义模板」一键生成包含 `GET /`、`GET /login` 与 `POST /login` 的多路由自定义模板，随后在「自定义 Web 蜜罐」双栏编辑器中边改 YAML 边实时预览，保存后自动经 mTLS 热重载到关联实例。
+
 源码中的 `honeypot-templates-server/services` 对应全量包的 `templates/web/services`。Agent 检查目录与入口后才上报能力。资源寻址支持普通文件、用全角 `？` 表示查询串的文件名，以及 `METHOD__接口名/index.html`。同名 `.res` 可提供状态码及允许的响应头。
 
 页面只读，来访请求仍会触发事件采集。自定义模板、旧节点保留的资源、历史事件和备份请分别检查。尤其要核对[敏感数据的展示策略](#规则与敏感数据)，避免把真实访问记录混入公开样本。

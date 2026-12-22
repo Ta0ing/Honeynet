@@ -21,7 +21,7 @@ await run(process.execPath, ['web/scripts/smoke-intel.mjs'], { CONSOLE_SCREENSHO
 const server = await preview({ configFile: false, preview: { host: '127.0.0.1', port: 0, strictPort: true } });
 try {
   const base = 'http://127.0.0.1:' + server.httpServer.address().port;
-  for (const name of ['console-iteration', 'interaction', 'alert-evidence', 'alert-context', 'event-insights', 'source-activity', 'screen', 'node-focus', 'node-assets', 'pi-briefing', 'followups', 'incidents', 'coverage-scopes', 'asset-markers', 'soar', 'steering', 'v030-evolution']) {
+  for (const name of ['console-iteration', 'interaction', 'alert-evidence', 'alert-context', 'event-insights', 'source-activity', 'screen', 'node-focus', 'node-assets', 'pi-briefing', 'followups', 'incidents', 'coverage-scopes', 'asset-markers', 'soar', 'steering', 'v030-evolution', 'web-studio']) {
     console.log('Testing ' + name);
     await run(process.execPath, ['scripts/smoke-' + name + '.mjs'], {
       CONSOLE_URL: base,
