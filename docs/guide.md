@@ -6,7 +6,7 @@
 | --- | --- |
 | 面向新装环境一键部署或查用户操作 | [软件安装指南](软件安装指南.md) · [用户手册](用户手册.md) · [产品白皮书](产品白皮书.md) |
 | 用合成数据验证事件投递和回滚 | [隔离演示与排障](isolated-demo.md) · [贡献指南](../CONTRIBUTING.md) |
-| 在空白主机上试运行 | [准备数据库](#准备数据库) → [Linux 单机试运行](../README.md#linux-单机试运行) 或 [Windows 安装](#windows-安装) → [证书与登录](#证书与登录) |
+| 在空白主机上试运行 | [准备数据库](#准备数据库) → [Linux 单机试运行](#linux-单机试运行) 或 [Windows 安装](#windows-安装) → [证书与登录](#证书与登录) |
 | 部署多节点与边缘投射环境 | [规划网络](#规划网络) → [网络域与多平台节点](#网络域与多平台节点) → [接入远程节点](#接入远程节点) |
 | 部署诱捕、克隆门户与主动响应 | [创建蜜罐](#创建蜜罐) → [流量牵引与空闲 IP 迁移](#流量牵引与空闲-ip-迁移) → [交互与探测防护](#交互与探测防护) |
 | 调查攻击事件、画像与交接 | [值班排查](#值班排查) · [投递异常](#投递异常) · [Pi 运营简报](#pi-运营简报) · [通知与处置](#通知与处置) |
@@ -45,7 +45,7 @@ MySQL 保存账号、节点、实例、规则、告警、处置、攻击事件�
 | 蜜罐与沙箱服务 | 每个实例独立设置 | Agent 直接监听指定的 TCP 或 UDP 端口（`sandbox` 角色可另配置 `--sandbox-listen` 接收 `edge_lite` 直连隧道）。选择已授权的地址，避开真实系统服务。 |
 | ClickHouse | TCP 8123、9000 | 随包部署时两个端口默认仅绑定本机地址，供管理端访问。 |
 
-[首页示例](../README.md#linux-单机试运行)将两个管理端口都限制到 `127.0.0.1`，远程节点无法接入。分布式安装请提前选好管理网地址和证书名称。节点需要能访问下载地址和网关。控制台可经反向代理提供 HTTPS，网关仍独立验证节点身份。
+[下方示例](#linux-单机试运行)将两个管理端口都限制到 `127.0.0.1`，远程节点无法接入。分布式安装请提前选好管理网地址和证书名称。节点需要能访问下载地址和网关。控制台可经反向代理提供 HTTPS，网关仍独立验证节点身份。
 
 IPv6 监听地址写作 `[::]:8443`，URL 写作 `https://[2001:db8::10]:8443`。实例的 `config.bind` 使用地址本身，例如 `::1`。通配地址可能覆盖多个接口，保存前检查实际监听范围。
 
@@ -55,7 +55,7 @@ IPv6 监听地址写作 `[::]:8443`，URL 写作 `https://[2001:db8::10]:8443`�
 
 `scripts/install-server.sh` 固化了 **8 阶段幂等状态机账本**（`/var/lib/honeynet/install-state.json`，`0600` 权限）：`verify-archive` → `preflight` → `pre-upgrade-check` → `pre-upgrade-backup` → `clickhouse-runtime` → `stage-files` → `converge-services` → `post-boot-verify`。全新 Linux 主机推荐使用 `scripts/one-click-deploy.sh`（自动初始化数据库、探测空闲端口、校验端口冲突与 MySQL 认证探针并默认启用 `honeynet-backup.timer` 与每周日 `honeynet-verify-backup.timer`）；安全卸载支持 `scripts/uninstall-server.sh`（`--help` / `--dry-run` / `--purge-data` / `--yes`）。同机部署的 Agent 单元保留 `ReadWritePaths=/etc/honeynet` 以保障原子 `os.Rename`，并叠加 `InaccessiblePaths=-/etc/honeynet/server.yaml` 阻断读取或覆盖服务端主配置。
 
-- **单机试运行**时，按[首页命令](../README.md#linux-单机试运行)校验、解压、安装和验收。`--local-builtin` 只影响首次创建的五个实例。它们监听 `127.0.0.1` 上的 HTTP 18080、SSH 18022、Telnet 18023、MySQL 21306 和 Redis 24379。后续新建实例仍需自己选择绑定地址。
+- **单机试运行**时，按[Linux 单机试运行](#linux-单机试运行)校验、解压、安装和验收。`--local-builtin` 只影响首次创建的五个实例。它们监听 `127.0.0.1` 上的 HTTP 18080、SSH 18022、Telnet 18023、MySQL 21306 和 Redis 24379。后续新建实例仍需自己选择绑定地址。
 - 需要**单独部署管理端**时，在全量包安装命令中加 `--server-only`，保留下载资源并跳过本机 Agent。精简的 Server-only 包会自动跳过本机 Agent。若主机已有独立 Agent，请保留其服务与状态目录。
 - **本机直接提供蜜罐**时，注意端口冲突。省略 `--local-builtin` 时，新建的五个实例使用原服务端口 80、22、23、3306 和 6379，默认绑定 `0.0.0.0`。同机 SSH、MySQL 等服务可能已占用这些端口。请先排查冲突及暴露范围。
 - **ClickHouse 部署模式（`--clickhouse-mode`）**：支持 `--clickhouse-mode auto|native|docker|skip`（默认 `auto`）。`auto` 优先检测宿主机已安装的原生 `clickhouse-server` / `clickhouse-client`（免 Docker），若不存在再检测 Docker Engine 与 Compose v2；无分析库需求或使用自管兼容模式时可指定 `--clickhouse-mode skip`（兼容旧参数 `--skip-clickhouse`）。此参数只跳过安装器的部署步骤，已有 `analytics.yaml` 配置仍会生效。
@@ -139,6 +139,32 @@ sudo honeynet-server activate --node-ip 192.0.2.10 \
 - **CAS 主备租约与失守自退让**：BGP Speaker 与灰度升级控制器通过 `server_leases` 执行 `15s` TTL / `5s` 续租的原子抢占；一旦数据库出错或续租失败，`TryAcquireOrRenewLease` 立即执行自退让（`setLeader(key, false)`），`reconcileDomainBGPPeers` 亦受 `IsLeader` 门控并保证状态机启停幂等，杜绝双主脑裂。
 - **跨副本指令与广播同步**：蜜罐配置、Dark-IP、边缘路由、主动响应（含 `response.kill_switch`）等控制指令在目标节点驻留于其他副本时写入 `server_command_outbox`（`250ms` 轮询投递）；`Hub.Broadcast` 统一经 `console_broadcast_log` 带防环标记跨副本扇出。
 
+### Linux 单机试运行
+
+在全新的 Linux `amd64` 隔离主机上准备 MySQL 8 空库，确认具备 `systemd`、`sudo`、`bash`、`tar`、`sha256sum`、`curl` 与 `python3`（建议 3.11+，且支持 TLS 1.3），将全量包 `honeynet-server-1.1.0-linux-amd64.tar.gz` 及同名 `.sha256` 校验文件置于同一空目录后执行（控制台、网关与 5 个初始蜜罐均约束在 `127.0.0.1` 回环地址；请妥善保存终端首次输出的初始 `admin` 口令）：
+
+```bash
+(
+  set -eu
+  archive=honeynet-server-1.1.0-linux-amd64.tar.gz
+  sha256sum --check "$archive.sha256"
+  tar -xzf "$archive"
+  cd "${archive%.tar.gz}"
+  sudo bash -c '
+    set -eu
+    read -r -s -p "MySQL DSN " HONEYPOT_DATABASE_DSN
+    echo
+    export HONEYPOT_DATABASE_DSN
+    exec ./scripts/install-server.sh --local-builtin --clickhouse-mode skip \
+      --console-tls --listen 127.0.0.1:8080 --public-url https://127.0.0.1:8080 \
+      --agent-listen 127.0.0.1:8443 --agent-public-url https://127.0.0.1:8443
+  '
+  sudo python3 scripts/check-first-boot.py --version 1.1.0 --console-port 8080
+)
+```
+
+自检输出 `PASS` 后，按[证书与登录](#证书与登录)仅信任 `/var/lib/honeynet/pki/ca.crt` 公有证书，登录 `https://127.0.0.1:8080` 并访问 `http://127.0.0.1:18080/`，即可在「威胁分析 → 原始日志」核对首条捕获记录。
+
 ### 证书与登录
 
 1. 使用 `--console-tls` 时，安装器默认采用 Honeynet CA 签发的控制台证书。通过受信任的管理通道核对 CA 指纹，只把 CA **公有证书** `/var/lib/honeynet/pki/ca.crt` 导入管理员浏览器或系统信任库。私钥保留在原主机。不要跳过证书校验。
@@ -218,6 +244,21 @@ sudo docker compose --project-name honeynet-analytics \
 - **`--role edge_lite`（边缘零驻留 L4 投射）**：用于生产或 DMZ 边缘宿主机。安装器自动跳过 104 MiB `templates/web` 资源包，部署专用 `systemd` 单元 `honeynet-edge-agent.service`（运行账号 `User=honeynet-edge`，配置置于 `0700` `/etc/honeynet-edge/agent.json`，绝不触碰 `/etc/honeynet` 权限），进程启动时若未显式传入 `--edge-file-decoys` 即通过 `AllThreadsSyscall` 跨全线程永久剥离文件读取/属主类内核权限，仅保留 `CAP_NET_BIND_SERVICE` / `CAP_NET_ADMIN` / `CAP_NET_RAW`。通过控制台或 `POST /api/v1/nodes/:id/edge-routes` 下发 `cmd.edge.apply`（经 `BuildProtectedSet` 校验），将端口绑定或 Dark-IP TPROXY 捕获的原始 TCP/UDP 字节流经 SPIFFE mTLS 1.3 隧道（直连 `direct_sandbox` 或经 `:8443` `Upgrade: honeynet-tunnel-v1` `server_brokered`）无损投射至 `sandbox` 节点，并在事件中记录 `ingress_mode: "edge_forward"`（`edge_node_id`、`edge_route_id`、`orig_dst_port`）与原始 `JA3`/`HASSH`。
 - **`--role sandbox`（隔离沙箱接收端）**：部署于隔离诱捕区。注册与证书续期时签发带 `ExtKeyUsageServerAuth` 与 `spiffe://honeynet/sandbox/<id>` 的沙箱证书，支持通过 `--sandbox-listen <host:port>` 与 `--allowed-edge-nodes <id1,id2>` 接收 `edge_lite` 投射的流量；`WebBundle` 默认缓存至 `<state-dir>/web-bundles`（或 `--web-bundle-dir`）。
 - **分段追加队列（`--segmented-queue`，默认 `true`）**：Agent 默认启用追加式分段环形队列（`4 MiB × 16 = 64 MiB` 硬上限、CRC32C 帧校验、`64 B` `cursor.bin` + `acks.log`），启动时一次性迁移旧版 `pending-events.json`；确需退回旧格式时可显式传入 `--segmented-queue=false`。
+
+- **不可变 Docker 容器节点**：通过 [`deploy/docker/Dockerfile.agent`](../deploy/docker/Dockerfile.agent) 构建镜像，挂载 `/var/lib/honeynet-agent` 状态卷并以 `--disable-self-update` 运行，适配容器编排与只读根文件系统。
+- **零密钥 mTLS 透传中继与代理接入**：隔离 DMZ / VLAN / OT 网段可由同一 `honeynet-agent` 二进制启动无状态透传中继（不持有私钥/证书、不卸载 TLS），并配合 `--domain` 与 `--proxy` 完成节点注册：
+
+```bash
+# 在 DMZ 边界跳板机启动零密钥 TLS 1.3 mTLS 透传中继（支持 auto / tcp / connect 模式与源 CIDR 白名单）
+honeynet-agent relay --listen 0.0.0.0:8443 --upstream 192.0.2.10:8443 --mode auto --allow-cidrs 198.51.100.0/24
+
+# 隔离网段节点显式指定所属网络域与 HTTP(S)/SOCKS5 代理完成首次注册
+honeynet-agent --config /etc/honeynet/agent.json \
+  --server https://honeynet.example.invalid:8080 \
+  --agent-url https://relay.example.invalid:8443 \
+  --ca-sha256 "<CA_SHA256>" --node-id "<NODE_ID>" --registration-token "<TOKEN>" \
+  --domain dmz-vlan10 --proxy socks5://198.51.100.2:1080
+```
 
 Linux 安装器可从下列环境变量取得注册信息，变量只应在本次安装进程中提供。管理员在解压后的独立包目录以 root 运行 `./scripts/install-agent.sh [--role ...]`。不要在内置节点所在主机上重复安装独立 Agent。
 
@@ -325,7 +366,7 @@ Agent 在本地观察模型接口、智能体发现、提示操纵及工具协�
 
 ### 流量牵引与空闲 IP 迁移
 
-在「蜜罐与防御 → 流量牵引」统一管理 WAF 攻击牵引、空闲 IP 迁移、BGP 动态宣告与封禁与响应：
+在「蜜罐与防御 → 流量牵引」统一管理 WAF 攻击牵引、空闲 IP 迁移、BGP 动态宣告与封禁与响应（完整契约见[多网络域与流量牵引控制契约](reviews/2026-12-21-traffic-steering-and-domains.md)）：
 
 - **WAF 牵引**：配置 OpenResty / Nginx / 雷池 SafeLine / Envoy 连接器后，在「接入代码」抽屉获取带签名头与 `hn_tract_sid` 会话粘滞 Cookie 的配置片段及 Pull/Webhook 地址。Agent 在取证前先校验可信代理 CIDR 与 HMAC 时间戳签名，再归因为 `waf_traction` 并剥离签名头。可使用「紧急熔断（Kill-Switch）」清空下发集合并吊销活跃租约。
 - **空闲 IP 迁移与全端口兜底**：通过「候选空闲 IP 预览」按网段计算排除受保护地址、已知活跃资产与域内被动观测存活主机（`passively_observed_host`）后的安全候选集（零主动扫描）。支持 L3 黑洞路由、多厂商 PBR（华为/H3C/Cisco/VyOS/Linux，前置受保护地址旁路与 SHA-256 回执）及 L2 RFC 5227 `<50ms` 冲突让位；Linux Agent 在 `RT_TABLE_LOCAL (255)` 写入 `proto 190` 路由并可选 `darkip.catchall` 全端口 TCP/UDP（`<=2 KiB` 零反射放大）兜底。
@@ -531,7 +572,7 @@ make release-agents VERSION=1.1.0
 | --- | --- | --- |
 | 常规检查 | `make test` | 脚本语法、Go 单元测试和前端 TypeScript 检查 |
 | 静态分析与竞态 | `go vet ./...`、`go test -race ./cmd/... ./internal/...` | 使用支持竞态检测的平台 |
-| 发布与安装脚本 | `make test-release` | 检查打包内容（含 `003`、`VERSION`/`SHA256SUMS`、`honeynet-edge-agent.service`）、目标架构、校验文件与隔离安装用例 |
+| 发布与安装脚本 | `make test-release`、`make test-agent-cross` | 检查打包内容（含 `003`、`VERSION`/`SHA256SUMS`、`honeynet-edge-agent.service`）、10 平台交叉编译、校验文件与隔离安装用例 |
 | 控制台 | `npm --prefix web run test:operations` | 构建前端，使用本机 Chrome 和隔离服务。可通过 `CHROME_CHANNEL` 选择可用通道 |
 | 数据迁移与升级 | `./scripts/test-migration-rehearsal.sh`、`WITH_CLICKHOUSE=1 ./scripts/test-linux-upgrade.sh` | 需本机 Docker 和脚本指定的数据库镜像 |
 | 节点覆盖与通知 | `make test-coverage`、`make test-soar` | 分别核对多节点隔离环境与本机签名通知 |
