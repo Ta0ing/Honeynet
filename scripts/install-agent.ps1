@@ -5,8 +5,10 @@ param(
   [Parameter(Mandatory = $true, ParameterSetName = 'Install')][string]$CASHA256,
   [Parameter(Mandatory = $true, ParameterSetName = 'Install')][string]$NodeID,
   [Parameter(Mandatory = $true, ParameterSetName = 'Install')][string]$Token,
+  [Parameter(ParameterSetName = 'Install')][ValidateSet('full', 'edge_lite', 'sandbox')][string]$Role = 'full',
   [Parameter(ParameterSetName = 'Install')][switch]$NoStart,
-  [Parameter(Mandatory = $true, ParameterSetName = 'Validate')][switch]$ValidateOnly
+  [Parameter(Mandatory = $true, ParameterSetName = 'Validate')][switch]$ValidateOnly,
+  [Parameter(ParameterSetName = 'Validate')][ValidateSet('full', 'edge_lite', 'sandbox')][string]$ValidateRole = 'full'
 )
 
 $ErrorActionPreference = "Stop"
@@ -23,10 +25,15 @@ function Remove-HoneynetAgentService {
   throw "Timed out deleting HoneynetAgent"
 }
 
+$effectiveRole = if ($PSCmdlet.ParameterSetName -eq 'Validate') { $ValidateRole } else { $Role }
 $packageRoot = Split-Path -Parent $PSScriptRoot
 $sourceBin = Join-Path $packageRoot "bin\honeynet-agent.exe"
 $sourceTemplates = Join-Path $packageRoot "templates\web\services"
-foreach ($required in @($sourceBin, (Join-Path $sourceTemplates "config.json"))) {
+$requiredFiles = @($sourceBin)
+if ($effectiveRole -ne 'edge_lite') {
+  $requiredFiles += (Join-Path $sourceTemplates "config.json")
+}
+foreach ($required in $requiredFiles) {
   if (-not (Test-Path $required -PathType Leaf)) { throw "Incomplete Agent package: missing $required" }
 }
 
@@ -56,12 +63,20 @@ $templateBase = Join-Path $prefix "templates\web"
 $templateRoot = Join-Path $templateBase "services"
 
 Remove-HoneynetAgentService
-New-Item -ItemType Directory -Force -Path $prefix, $dataDir, $stateDir, $templateBase | Out-Null
+if ($effectiveRole -eq 'edge_lite') {
+  New-Item -ItemType Directory -Force -Path $prefix, $dataDir, $stateDir | Out-Null
+} else {
+  New-Item -ItemType Directory -Force -Path $prefix, $dataDir, $stateDir, $templateBase | Out-Null
+}
 Copy-Item -Force $sourceBin $bin
-if (Test-Path $templateRoot) { Remove-Item -Recurse -Force $templateRoot }
-Copy-Item -Recurse -Force $sourceTemplates $templateRoot
-
-& $bin --config $config --server $Server --agent-url $AgentURL --ca-sha256 $CASHA256 --node-id $NodeID --registration-token $Token --force-enroll --state-dir $stateDir --template-root $templateRoot --init-only
+if ($effectiveRole -eq 'edge_lite') {
+  # edge_lite performs pure L4 projection with zero local protocol pots or web packs.
+  & $bin --config $config --server $Server --agent-url $AgentURL --ca-sha256 $CASHA256 --node-id $NodeID --registration-token $Token --role $effectiveRole --force-enroll --state-dir $stateDir --init-only
+} else {
+  if (Test-Path $templateRoot) { Remove-Item -Recurse -Force $templateRoot }
+  Copy-Item -Recurse -Force $sourceTemplates $templateRoot
+  & $bin --config $config --server $Server --agent-url $AgentURL --ca-sha256 $CASHA256 --node-id $NodeID --registration-token $Token --role $effectiveRole --force-enroll --state-dir $stateDir --template-root $templateRoot --init-only
+}
 if ($LASTEXITCODE -ne 0) { throw "Failed to initialize Honeynet Agent" }
 & $bin --config $config --enroll-only
 if ($LASTEXITCODE -ne 0) { throw "Failed to enroll Honeynet Agent with the IPv4/IPv6 gateway" }
@@ -76,5 +91,5 @@ if (-not $NoStart) {
   if ($LASTEXITCODE -ne 0) { throw "Failed to start HoneynetAgent" }
 }
 
-Write-Host "Honeynet Agent installed for node $NodeID"
+Write-Host "Honeynet Agent installed for node $NodeID (role=$effectiveRole)"
 Write-Host "Status: Get-Service HoneynetAgent"

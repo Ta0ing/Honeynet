@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/honeynet/honeynet/internal/agent/protocol"
 	"github.com/honeynet/honeynet/internal/analytics"
 	"github.com/honeynet/honeynet/internal/store"
+	"gorm.io/datatypes"
 )
 
 func (a *API) listEvents(c *gin.Context) {
@@ -52,12 +54,17 @@ func (a *API) listEvents(c *gin.Context) {
 	}
 	ingressMode := strings.TrimSpace(c.Query("ingress_mode"))
 	switch ingressMode {
-	case "", protocol.IngressDirect, protocol.IngressWAFTraction, protocol.IngressDarkIPMigration:
+	case "", protocol.IngressDirect, protocol.IngressWAFTraction, protocol.IngressDarkIPMigration, protocol.IngressEdgeForward:
 	default:
 		fail(c, 400, "INVALID_INGRESS_MODE", "无效的流量入口类型筛选")
 		return
 	}
 	domainFilter := queryDomainFilter(c)
+	episodeFilter := strings.TrimSpace(c.Query("episode_id"))
+	clientFPFilter := strings.TrimSpace(c.Query("client_fp"))
+	stackHintFilter := strings.TrimSpace(c.Query("stack_hint"))
+	artifactSHAFilter := strings.ToLower(strings.TrimSpace(c.Query("artifact_sha256")))
+	actorClassFilter := strings.TrimSpace(c.Query("actor_class"))
 	canaryOnly := c.Query("canary_only") == "1" || strings.EqualFold(c.Query("canary_only"), "true")
 	breadcrumbFilter := strings.TrimSpace(c.Query("breadcrumb_id"))
 	hasArtifacts := c.Query("has_artifacts") == "1" || strings.EqualFold(c.Query("has_artifacts"), "true")
@@ -67,7 +74,15 @@ func (a *API) listEvents(c *gin.Context) {
 			RiskLevel: risk,
 			EventType: c.Query("event_type"), EventClass: c.Query("event_class"), DecoyID: c.Query("decoy_id"),
 			SourceIP: source, ExactSourceIP: exactSource, ExactTargetIP: c.Query("dst_ip"),
-			From: from, To: to, Cursor: pagination.Cursor, CursorMode: pagination.CursorMode,
+			EpisodeID:          episodeFilter,
+			IngressMode:        ingressMode,
+			NetworkDomainID:    domainFilter,
+			ClientFP:           clientFPFilter,
+			StackHint:          stackHintFilter,
+			CanaryBreadcrumbID: breadcrumbFilter,
+			ArtifactSHA256:     artifactSHAFilter,
+			ActorClass:         actorClassFilter,
+			From:               from, To: to, Cursor: pagination.Cursor, CursorMode: pagination.CursorMode,
 			SkipTotal: !pagination.IncludeTotal, Limit: s, Offset: (p - 1) * s,
 		}
 		var (
@@ -77,7 +92,7 @@ func (a *API) listEvents(c *gin.Context) {
 			nextCursor *analytics.Cursor
 			err        error
 		)
-		if ingressMode != "" || domainFilter != "" || canaryOnly || breadcrumbFilter != "" || hasArtifacts {
+		if canaryOnly || hasArtifacts {
 			items, total, hasMore, nextCursor, err = a.listAnalyticsEventsFiltered(c.Request.Context(), baseFilter, pagination, analyticsEventPostFilter{
 				ingressMode:  ingressMode,
 				domainID:     domainFilter,
@@ -92,6 +107,9 @@ func (a *API) listEvents(c *gin.Context) {
 				items = make([]store.AttackEvent, 0, len(result.Items))
 				for _, event := range result.Items {
 					item := analytics.ToAttackEvent(event)
+					if event.EpisodeID != "" && readEpisodeIDFromPayload(item.Payload) == "" {
+						item.Payload = datatypes.JSON(attachEpisodeIDToPayload(json.RawMessage(item.Payload), event.EpisodeID))
+					}
 					normalizeEventDetections(&item)
 					items = append(items, item)
 				}
@@ -131,6 +149,21 @@ func (a *API) listEvents(c *gin.Context) {
 	q = filterEventProvenanceSQL(q, a.db, ingressMode, domainFilter)
 	if canaryOnly {
 		q = q.Where("tags LIKE ?", store.LikePattern(`"`+protocol.TagCanaryPivot+`"`))
+	}
+	if episodeFilter != "" {
+		q = q.Where("payload LIKE ?", store.LikePattern(episodeFilter))
+	}
+	if clientFPFilter != "" {
+		q = q.Where("payload LIKE ?", store.LikePattern(clientFPFilter))
+	}
+	if stackHintFilter != "" {
+		q = q.Where("payload LIKE ?", store.LikePattern(stackHintFilter))
+	}
+	if artifactSHAFilter != "" {
+		q = q.Where("payload LIKE ?", store.LikePattern(artifactSHAFilter))
+	}
+	if actorClassFilter != "" {
+		q = q.Where("payload LIKE ?", store.LikePattern(actorClassFilter))
 	}
 	if breadcrumbFilter != "" {
 		q = q.Where("payload LIKE ?", store.LikePattern(breadcrumbFilter))

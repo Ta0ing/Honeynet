@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Button, Empty, Form, Input, Message, Modal, Popconfirm, Radio, Space, Table, Tag, Typography,
+  Button, Empty, Form, Input, Message, Modal, Popconfirm, Radio, Space, Table, Tabs, Tag, Typography,
 } from '@arco-design/web-react';
-import { IconDelete, IconEdit, IconPlus } from '@arco-design/web-react/icon';
+import { IconDelete, IconEdit, IconLink, IconPlus } from '@arco-design/web-react/icon';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { api, errorMessage, formatTime } from '../api';
 import PageHeader from '../components/PageHeader';
+import WebBundlePanel from '../components/WebBundlePanel';
 import { useAuth } from '../store';
 
 const example = `name: enterprise-sso-portal
@@ -341,6 +342,11 @@ export default function Templates() {
     queryKey: ['templates'],
     queryFn: () => api.get('/pot-templates?page_size=200'),
   });
+  const bundlesSummary = useQuery<{ total: number }>({
+    queryKey: ['web-bundles', 'templates-hero'],
+    queryFn: ({ signal }) => api.get('/web-bundles', { params: { page: 1, page_size: 1 }, signal }),
+    retry: false,
+  });
 
   const save = useMutation({
     mutationFn: (value: any) => (editing ? api.put(`/pot-templates/${editing.id}`, value) : api.post('/pot-templates', value)),
@@ -407,15 +413,73 @@ export default function Templates() {
     },
   ];
 
+  const activeTab = searchParams.get('tab') === 'bundles' ? 'bundles' : 'yaml';
+  const switchTab = (next: string) => {
+    const updated = new URLSearchParams(searchParams);
+    if (next === 'bundles') updated.set('tab', 'bundles');
+    else updated.delete('tab');
+    setSearchParams(updated, { replace: true });
+  };
+
   return <>
     <PageHeader
-      title="自定义 Web 蜜罐"
-      description="使用受限 YAML 描述路由、静态响应和捕获字段，支持实时沙箱预览；更新后自动通过 mTLS 热重载到关联实例"
-      extra={role !== 'viewer' && <Button type="primary" icon={<IconPlus />} onClick={() => open()}>新建模板</Button>}
+      title="蜜罐模板"
+      description="克隆内网真实登录页或编写 YAML 模板，用于生成高拟真 Web 蜜罐页面。"
+      extra={activeTab === 'yaml' && role !== 'viewer' ? <Button type="primary" icon={<IconPlus />} onClick={() => open()}>新建模板</Button> : undefined}
     />
-    <div className="table-panel">
-      <Table rowKey="id" loading={query.isLoading} data={query.data?.items || []} columns={columns} pagination={false} />
-    </div>
+    <section className="hero-action-banner" data-tour="templates-clone" aria-label="网页门户克隆">
+      <div className="hero-action-copy">
+        <div className="hero-action-title">
+          <strong>网页门户克隆</strong>
+          <Tag size="small" color="arcoblue">自动清理外链</Tag>
+          <Tag size="small" color="green">
+            克隆页面包 {bundlesSummary.isError ? '—' : (bundlesSummary.data?.total ?? '…')}
+          </Tag>
+        </div>
+        <p>输入内网登录页地址或导入离线 .har/.zip 包，自动清理外部链接并识别账号密码表单字段。</p>
+      </div>
+      <div className="hero-action-buttons">
+        {activeTab !== 'bundles' ? (
+          <Button type="primary" icon={<IconLink />} onClick={() => switchTab('bundles')}>
+            打开网页门户克隆
+          </Button>
+        ) : (
+          <Button onClick={() => switchTab('yaml')}>返回 YAML 页面模板</Button>
+        )}
+        {role !== 'viewer' && (
+          <Button icon={<IconPlus />} onClick={() => open()}>
+            新建 YAML 模板
+          </Button>
+        )}
+      </div>
+    </section>
+    <Tabs activeTab={activeTab} onChange={switchTab} className="view-tabs">
+      <Tabs.TabPane key="yaml" title="YAML 页面模板" />
+      <Tabs.TabPane key="bundles" title="网页门户克隆" />
+    </Tabs>
+    {activeTab === 'bundles' ? <WebBundlePanel /> : <div className="table-panel">
+      <Table
+        rowKey="id"
+        loading={query.isLoading}
+        data={query.data?.items || []}
+        columns={columns}
+        pagination={false}
+        scroll={{ x: 760 }}
+        noDataElement={
+          <Empty
+            description={
+              <Space direction="vertical" size={8} align="center">
+                <span>暂无自定义 Web 模板</span>
+                <Space wrap>
+                  {role !== 'viewer' && <Button size="small" type="primary" icon={<IconPlus />} onClick={() => open()}>新建模板</Button>}
+                  <Button size="small" icon={<IconLink />} onClick={() => switchTab('bundles')}>打开网页门户克隆</Button>
+                </Space>
+              </Space>
+            }
+          />
+        }
+      />
+    </div>}
     <Modal
       title={editing ? `编辑 Web 蜜罐模板 · ${editing.name}` : '新建 Web 蜜罐模板'}
       visible={visible}
@@ -438,7 +502,7 @@ export default function Templates() {
             <Form.Item label="模板名称" field="name" rules={[{ required: true, message: '请输入唯一模板名称' }]}>
               <Input placeholder="唯一模板名称，例如 corp-sso-custom" />
             </Form.Item>
-            <Form.Item label="YAML 定义" field="yaml" rules={[{ required: true, message: '请输入模板 YAML' }]} extra="listen.port 用作默认说明；实例实际监听端口以蜜罐编排配置为准">
+            <Form.Item label="YAML 定义" field="yaml" rules={[{ required: true, message: '请输入模板 YAML' }]} extra="listen.port 仅作默认说明；实例实际监听端口以蜜罐管理配置为准">
               <Input.TextArea className="yaml-editor" autoSize={{ minRows: 18, maxRows: 24 }} spellCheck={false} />
             </Form.Item>
           </Form>

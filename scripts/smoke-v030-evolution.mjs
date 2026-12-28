@@ -212,6 +212,11 @@ try {
         username: 'app_ro_2026',
         command: 'SET GLOBAL cron_drop',
         auth_attempt: { protocol: 'mysql', username: 'app_ro_2026' },
+        client_fp: { kind: 'ja3', hash: 'e7d705a3286e19ea42f587b344ee6865', raw: '771,4865-4866,0-11,29,0' },
+        actor_pid: 4182,
+        actor_uid: 0,
+        actor_comm: 'cat',
+        actor_cmdline: 'cat /opt/app/.env',
       },
       canary_attribution: {
         breadcrumb_id: 'bc-1',
@@ -237,7 +242,7 @@ try {
           content_type: 'text/plain',
         },
       ],
-      detections: [{ rule_key: 'canary_pivot', name: '染色凭据横向移动命中', severity: 'critical', source: 'builtin', confirmed: true }],
+      detections: [{ rule_key: 'canary_pivot', name: '染色凭据横向移动命中', severity: 'critical', source: 'builtin', confirmed: true, mitre_techniques: ['T1190'], engage_activities: ['EAC0005'] }],
       sensitive_visible: true,
     },
   ];
@@ -323,6 +328,72 @@ try {
       uptime_seconds: 1840,
       revision: 1,
     },
+    {
+      id: 'bgp-peer-2',
+      name: 'v6-rr-dmz-02',
+      network_domain_id: DMZ_DOMAIN_ID,
+      network_domain_name: 'DMZ 业务区',
+      enabled: true,
+      peer_ip: '2001:db8::254',
+      peer_port: 179,
+      peer_asn: 65000,
+      local_asn: 65001,
+      router_id: '192.0.2.10',
+      next_hop_mode: 'explicit',
+      explicit_next_hop: '2001:db8::11',
+      hold_time_seconds: 90,
+      keepalive_seconds: 30,
+      ebgp_multihop_ttl: 4,
+      communities: ['65000:666'],
+      local_pref: 200,
+      has_md5_password: true,
+      md5_password: '********',
+      md5_enforced: false,
+      md5_unsupported_reason: '当前宿主机内核不支持 TCP_MD5SIG (RFC 2385)',
+      auto_announce_dark_ips: true,
+      session_state: 'established',
+      announced_count: 1,
+      announced_prefixes: ['2001:db8::200/128'],
+      uptime_seconds: 920,
+      revision: 1,
+    },
+  ];
+
+  const detectionRules = [
+    {
+      id: 'rule-1',
+      key: 'custom:elf-dropper',
+      name: 'ELF 二阶段加载器特征',
+      description: 'YARA 布尔与十六进制通配检测',
+      severity: 'high',
+      source: 'custom',
+      revision_text: '1766400000000000001',
+      enabled: true,
+      agent_enabled: true,
+      server_enabled: true,
+      condition: '$p1 and any of ($s*)',
+      mitre_techniques: ['T1190', 'T1059.004'],
+      engage_activities: ['EAC0005'],
+      patterns: [
+        { id: 'p1', field: 'raw', operator: 'hex', value: '7F 45 4C 46 ?? 01', min_count: 1 },
+        { id: 's1', field: 'raw', operator: 'contains', value: '/bin/sh', min_count: 1 },
+      ],
+    },
+  ];
+
+  const scanItems = [
+    {
+      event_id: 'scan-v032-1',
+      ts: '2026-12-21T20:01:00Z',
+      event_type: 'port.scan',
+      src_ip: '203.0.113.104',
+      geo: '中国 香港',
+      node_id: 'node-web-dmz-01',
+      node_name: 'web-dmz-01',
+      node_address: '192.0.2.11',
+      dst_ip: '192.0.2.11',
+      payload: { protocol: 'tcp', attempts: 96, distinct_ports: 6, ip_ttl: 250, tcp_window: 1024, stack_hint: 'stateless_scanner', ports: [22, 80, 443, 3306, 6379, 8080] },
+    },
   ];
 
   const darkLeases = [
@@ -359,7 +430,36 @@ try {
     if (path === '/platform/branding') return reply({ system_name: 'Honeynet', system_version: '0.30.0', copyright: '© Honeynet' });
     if (path === '/dashboard/summary') return reply({ server_healthy: true, version: '0.30.0', nodes: 2, online_nodes: 2, pots: pots.length, running_pots: pots.length, new_alerts: 1 });
     if (path === '/network-domains') return reply({ items: domains, total: domains.length });
-    if (path === '/nodes') return reply({ items: nodes, total: nodes.length });
+    if (path === '/nodes') return reply({ items: nodes, total: nodes.length, server_time: new Date().toISOString() });
+    const quarantineMatch = path.match(/^\/nodes\/([^/]+)\/quarantine$/);
+    if (quarantineMatch && (method === 'POST' || method === 'DELETE')) {
+      const target = nodes.find((n) => n.id === quarantineMatch[1]);
+      const quarantined = method === 'POST';
+      if (target) target.status = quarantined ? 'quarantined' : 'online';
+      writes.push({ method, path, body: method === 'POST' ? body() : undefined });
+      return reply({ node_id: quarantineMatch[1], status: target?.status || 'offline', quarantined });
+    }
+    if (path === '/detection-rules' && method === 'GET') return reply({ items: detectionRules, total: detectionRules.length });
+    if (path === '/detection-rules' && method === 'POST') {
+      const b = body();
+      writes.push({ method, path, body: b });
+      const created = { id: `rule-${detectionRules.length + 1}`, source: 'custom', revision_text: '1766400000000000002', ...b };
+      detectionRules.unshift(created);
+      return reply(created, 201);
+    }
+    if (path === '/intel/sources') {
+      const to = url.searchParams.get('to') || '2026-12-21T20:00:00.000Z';
+      const from = new Date(Date.parse(to) - 86_400_000).toISOString();
+      return reply({ from, to, items: [{ src_ip: '198.51.100.42', geo: '新加坡', count: 12, first_seen: from, last_seen: to, node_count: 1, service_count: 1, pot_count: 1 }] });
+    }
+    if (path === '/intel/export/edl') {
+      writes.push({ method, path, hours: url.searchParams.get('hours') });
+      return route.fulfill({ status: 200, contentType: 'text/plain; charset=utf-8', body: '198.51.100.42\n' });
+    }
+    if (path === '/intel/export/stix') {
+      writes.push({ method, path, hours: url.searchParams.get('hours') });
+      return route.fulfill({ status: 200, contentType: 'application/stix+json; charset=utf-8', body: JSON.stringify({ type: 'bundle', id: 'bundle--00000000-0000-4000-8000-000000000320', objects: [] }) });
+    }
     if (path === '/pot-services') return reply({ items: services, total: services.length });
     if (path === '/pots' && method === 'GET') return reply({ items: pots, total: pots.length });
     if (path === '/pots' && method === 'POST') {
@@ -439,6 +539,9 @@ try {
     }
 
     if (path === '/events' && method === 'GET') {
+      if (url.searchParams.get('event_type') === 'port.scan') {
+        return reply({ items: scanItems, total: scanItems.length, total_known: true, max_page: 100 });
+      }
       return reply({ items: events, total: events.length, total_known: true, max_page: 100 });
     }
     if (path === '/events/evt-canary-1') return reply(events[0]);
@@ -539,7 +642,12 @@ try {
     }
     if (path === '/steering/dark-ip/leases' && method === 'GET') return reply({ items: darkLeases, total: darkLeases.length });
     if (path === '/steering/dark-ip/candidates:preview' && method === 'POST') {
-      return reply({ candidates: ['192.0.2.205'], excluded: [] });
+      const b = body();
+      writes.push({ method, path, body: b });
+      if (String(b.cidr || '').includes(':')) {
+        return reply({ candidates: ['2001:db8::205'], excluded: [{ ip: '2001:db8::10', reason: 'passively_observed_host' }] });
+      }
+      return reply({ candidates: ['192.0.2.205'], excluded: [{ ip: '192.0.2.19', reason: 'passively_observed_host' }] });
     }
     if (path === '/steering/dark-ip/leases' && method === 'POST') {
       const b = body();
@@ -620,23 +728,23 @@ try {
   // 1. P0 Decoys + Canary Breadcrumbs + Patient-Zero Causal Chain + Revoke
   await page.goto(base.origin + '/decoys');
   await page.getByText('prod-db-env').waitFor();
-  await page.getByText('染色联动', { exact: true }).waitFor();
+  await page.getByText('含追踪令牌', { exact: true }).waitFor();
 
-  await page.getByText('染色凭据与失陷溯源', { exact: true }).click();
-  await page.getByText('失陷源因果溯源图谱（Patient Zero Causal Chain）').waitFor();
+  await page.getByText('追踪令牌与溯源', { exact: true }).click();
+  await page.getByText('诱饵泄露溯源图').waitFor();
   await page.getByText('web-dmz-01').first().waitFor();
   await page.getByText('/opt/app/.env').first().waitFor();
   await page.getByText('198.51.100.42').first().waitFor();
   await page.getByText('mysql-core-decoy (192.0.2.11:3306)').first().waitFor();
 
-  await page.getByRole('button', { name: '新建染色蜜饵' }).click();
+  await page.getByRole('button', { name: '新建追踪令牌' }).click();
   const bcModal = page.locator('.arco-modal:visible');
-  await bcModal.getByPlaceholder('例如：DMZ 应用数据库凭据信标').fill('K8s 节点染色令牌');
+  await bcModal.getByPlaceholder('例如：DMZ 应用数据库追踪令牌').fill('K8s 节点追踪令牌');
   await bcModal.getByRole('button', { name: '确定' }).click();
   await page.getByText('cny_kb_8f1a2b3c4d5e6f7a8b9c', { exact: true }).waitFor();
   await page.getByRole('button', { name: '我已妥善保存' }).click();
 
-  await page.locator('tr').filter({ hasText: 'K8s 节点染色令牌' }).getByRole('button', { name: '吊销' }).click();
+  await page.locator('tr').filter({ hasText: 'K8s 节点追踪令牌' }).getByRole('button', { name: '吊销' }).click();
   await page.getByRole('button', { name: '确定' }).click();
   await page.getByText('已吊销').first().waitFor();
 
@@ -644,40 +752,48 @@ try {
 
   // 2. P0 Events Canary Tag + EventEvidence Canary Attribution & Artifacts + Artifacts Tab
   await page.goto(base.origin + '/events?view=raw');
-  await page.getByText('染色蜜饵命中', { exact: true }).first().waitFor();
+  await page.getByText('追踪令牌命中', { exact: true }).first().waitFor();
   await page.getByRole('button', { name: '详情' }).first().click();
   const evDrawer = page.locator('.evidence-drawer');
-  await evDrawer.getByText('失陷源因果溯源（Patient Zero）').waitFor();
+  await evDrawer.getByText('诱饵泄露溯源').waitFor();
   await evDrawer.getByText('web-dmz-01 (192.0.2.11)').waitFor();
   await evDrawer.getByText('prod-db-env · /opt/app/.env').waitFor();
   await evDrawer.getByText('password · db_password').waitFor();
-  await evDrawer.getByText('捕获载荷与二阶段样本摘要（1）').waitFor();
+  await evDrawer.getByText('捕获样本摘要（1）').waitFor();
   await evDrawer.getByText('执行命令', { exact: true }).waitFor();
   await evDrawer.getByText('redis-cron-stage').waitFor();
   await evDrawer.getByText('http://198.51.100.88/drop.sh').first().waitFor();
+  await evDrawer.getByText('JA3', { exact: true }).waitFor();
+  await evDrawer.getByText('e7d705a3286e19ea42f587b344ee6865').waitFor();
+  await evDrawer.getByText('PID 4182 · UID 0').waitFor();
+  await evDrawer.getByText('cat /opt/app/.env').waitFor();
+  await evDrawer.getByText('ATT&CK T1190').waitFor();
+  await evDrawer.getByText('Engage EAC0005').waitFor();
   assert.equal(await evDrawer.locator('.normalized-fields').getByText('auth_attempt').count(), 0);
+  assert.equal(await evDrawer.locator('.normalized-fields').getByText('client_fp').count(), 0);
+  assert.equal(await evDrawer.locator('.normalized-fields').getByText('actor_pid').count(), 0);
   await page.locator('.arco-drawer:visible .arco-drawer-close-icon').last().click();
 
-  await page.getByText('二阶段载荷样本', { exact: true }).click();
+  await page.getByText('捕获样本', { exact: true }).click();
   await page.getByText('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855').waitFor();
 
   // 3. P1 Pots: Advanced TLS/SSH/Sandbox fields + Host Persona Profiles & Coherence Warning
   await page.goto(base.origin + '/pots');
   await page.getByText('iis-windows').first().waitFor();
-  await page.getByText('CoW 沙箱').first().waitFor();
+  await page.getByText('会话沙箱').first().waitFor();
 
-  await page.getByRole('button', { name: '主机画像编排' }).click();
+  await page.getByRole('button', { name: '主机指纹配置' }).click();
   const personaDrawer = page.locator('.persona-drawer');
   await personaDrawer.getByText('Linux 业务应用节点').first().waitFor();
   await personaDrawer.getByText('Windows 域控应用主机').first().waitFor();
   await personaDrawer.getByText('工控/OT', { exact: true }).waitFor();
-  await personaDrawer.getByText('反指纹一致性巡检 (1 冲突)', { exact: true }).click();
+  await personaDrawer.getByText('指纹一致性检查 (1 项冲突)', { exact: true }).click();
   await personaDrawer.getByText('OS_PERSONA_CONTRADICTION').waitFor();
   await personaDrawer.getByText('192.0.2.15', { exact: true }).waitFor();
   await personaDrawer.getByText('0.0.0.0 (通配)', { exact: true }).waitFor();
-  await personaDrawer.getByRole('button', { name: '编排人格修复' }).nth(1).click();
-  await personaDrawer.getByRole('button', { name: '应用画像至节点' }).click();
-  await personaDrawer.getByText(/已应用人格 · 一致性评分 100/).waitFor();
+  await personaDrawer.getByRole('button', { name: '一键对齐配置' }).nth(1).click();
+  await personaDrawer.getByRole('button', { name: '应用至节点' }).click();
+  await personaDrawer.getByText(/已应用配置 · 一致性评分 100/).waitFor();
   const personaApply = writes.find((w) => w.path === '/personas/apply');
   assert.equal(personaApply.body.bind_ip, undefined);
   await page.locator('.arco-drawer:visible .arco-drawer-close-icon').last().click();
@@ -691,15 +807,16 @@ try {
 
   // 4. P2 Steering: BGP /32 Peers + Withdraw-All + Dark-IP Catch-All
   await page.goto(base.origin + '/steering?tab=darkip');
-  await page.getByText('全端口兜底', { exact: true }).first().waitFor();
-  await page.getByRole('button', { name: '候选空闲 IP 预览' }).click();
+  await page.getByText('全端口应答', { exact: true }).first().waitFor();
+  await page.getByRole('button', { name: '空闲 IP 候选测算' }).click();
   await page.getByPlaceholder('目标网段 CIDR，如 192.0.2.0/28').fill('192.0.2.0/28');
   await page.getByRole('button', { name: '计算候选' }).click();
   await page.getByText('192.0.2.205').first().waitFor();
+  await page.getByText('被动观测活跃主机').first().waitFor();
   const catchAllForm = page.locator('.arco-drawer:visible');
-  await catchAllForm.locator('.arco-form-item').filter({ hasText: '承接黑洞 / 监听节点' }).locator('.arco-select-view').click();
+  await catchAllForm.locator('.arco-form-item').filter({ hasText: '承接引流 / 监听节点' }).locator('.arco-select-view').click();
   await page.locator('.arco-select-option:visible').filter({ hasText: 'web-dmz-01' }).click();
-  await catchAllForm.locator('.arco-form-item').filter({ hasText: '全端口兜底握手' }).locator('button[role="switch"]').click();
+  await catchAllForm.locator('.arco-form-item').filter({ hasText: '未监听端口默认应答' }).locator('button[role="switch"]').click();
   await catchAllForm.getByPlaceholder('例如：220 ESMTP Service Ready').fill('220 Edge Sinkhole');
   await catchAllForm.getByRole('button', { name: /下发 1 个空闲 IP/ }).click();
   await catchAllForm.waitFor({ state: 'hidden' });
@@ -707,14 +824,48 @@ try {
   assert.equal(leasePost.body.catch_all_ports, true);
   assert.equal(leasePost.body.catch_all_banner, '220 Edge Sinkhole');
 
-  await page.getByRole('button', { name: 'BGP 动态宣告' }).click();
+  await page.getByRole('button', { name: 'BGP 路由宣告' }).click();
   await page.getByText('core-rr-dmz-01').waitFor();
-  await page.getByText('Established', { exact: true }).waitFor();
-  await page.getByText('65000:666').waitFor();
+  await page.getByText('已建立', { exact: true }).first().waitFor();
+  await page.getByText('65000:666').first().waitFor();
   await page.getByText('2 条 /32').waitFor();
+  await page.getByText('[2001:db8::254]:179').waitFor();
+  await page.getByText('1 条 /128').waitFor();
+  await page.getByText('TCP MD5 未生效').waitFor();
   await page.getByRole('button', { name: '撤回全部路由' }).first().click();
   await page.getByRole('button', { name: '确认撤回全部路由' }).click();
   await page.getByText('0 条 /32').waitFor();
+
+  // 4b. v0.32.0 Intel EDL/STIX Exports, Scanners Stack Hint, Nodes Quarantine & YARA Detection Rules
+  await page.goto(base.origin + '/intel');
+  await page.getByRole('button', { name: '导出封禁 IP 列表 (EDL)' }).click();
+  await page.getByRole('button', { name: '导出威胁情报 (STIX 2.1)' }).click();
+  await page.waitForTimeout(100);
+  assert.ok(writes.some((w) => w.path === '/intel/export/edl' && w.hours === '168'));
+  assert.ok(writes.some((w) => w.path === '/intel/export/stix' && w.hours === '168'));
+
+  await page.goto(base.origin + '/scanners');
+  await page.getByText('高速扫描器').waitFor();
+
+  await page.goto(base.origin + '/nodes');
+  await page.locator('tr').filter({ hasText: 'mixed-edge-01' }).getByRole('button', { name: '隔离节点' }).click();
+  await page.getByRole('button', { name: '确定' }).click();
+  await page.getByText('已隔离').waitFor();
+  await page.locator('tr').filter({ hasText: 'mixed-edge-01' }).getByRole('button', { name: '解除隔离' }).click();
+  const unquarantineRes = page.waitForResponse((res) => res.request().method() === 'DELETE' && new URL(res.url()).pathname.endsWith('/nodes/node-mixed-edge-01/quarantine'));
+  await page.getByRole('button', { name: '确定' }).click();
+  await unquarantineRes;
+  assert.ok(writes.some((w) => w.method === 'POST' && w.path === '/nodes/node-mixed-edge-01/quarantine'));
+  assert.ok(writes.some((w) => w.method === 'DELETE' && w.path === '/nodes/node-mixed-edge-01/quarantine'));
+
+  await page.goto(base.origin + '/detection-rules');
+  await page.getByText('ATT&CK T1190').waitFor();
+  await page.getByText('Engage EAC0005').waitFor();
+  await page.getByText('布尔条件', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '自定义规则' }).click();
+  const ruleModal = page.locator('.arco-modal:visible');
+  await ruleModal.getByPlaceholder('留空默认全部命中，如 $p1 and any of ($s*)').fill('$p1');
+  await ruleModal.getByRole('button', { name: '取消' }).click();
 
   // Light theme overflow check at 1440px
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1), true);
@@ -722,7 +873,7 @@ try {
   // 5. Dark theme + mobile viewport overflow check across key pages
   await page.getByRole('button', { name: '切换主题', exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const routePath of ['/decoys?tab=canary', '/events?view=raw', '/pots', '/steering?tab=darkip']) {
+  for (const routePath of ['/decoys?tab=canary', '/events?view=raw', '/pots', '/steering?tab=darkip', '/intel', '/scanners', '/nodes', '/detection-rules']) {
     await page.goto(base.origin + routePath);
     await page.waitForTimeout(200);
     const ok = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);

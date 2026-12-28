@@ -51,6 +51,8 @@ type Config struct {
 	// evidence is always kept verbatim, while operators that require masked
 	// console views can enable this policy explicitly.
 	RedactSensitiveEvents bool
+	DataKey               string
+	DataKeyPath           string
 	AIEnabled             bool
 	AIProvider            string
 	AIBaseURL             string
@@ -59,14 +61,23 @@ type Config struct {
 	AITimeout             time.Duration
 	AISendRawPacket       bool
 	// Local Pi is independent of the general AI settings stored in MySQL.
-	PiLocalPort    string
-	PiLocalModel   string
-	PiLocalKeyFile string
-	CORSOrigins    []string
+	PiLocalPort     string
+	PiLocalModel    string
+	PiLocalKeyFile  string
+	CORSOrigins     []string
+	ServerID        string
+	MetricsToken    string
+	VaultDir        string
+	VaultQuotaBytes int64
+	WALDir          string
+	WALMaxBytes     int64
+	WebBundleDir    string
+	AIMcpEnabled    bool
 }
 
 type fileConfig struct {
 	Server struct {
+		ID           string `yaml:"id"`
 		Addr         string `yaml:"addr"`
 		PublicURL    string `yaml:"public_url"`
 		TLSEnabled   bool   `yaml:"tls_enabled"`
@@ -110,7 +121,9 @@ type fileConfig struct {
 		RulesDir string `yaml:"rules_dir"`
 	} `yaml:"detection"`
 	Security struct {
-		RedactSensitiveEvents bool `yaml:"redact_sensitive_events"`
+		RedactSensitiveEvents bool   `yaml:"redact_sensitive_events"`
+		DataKey               string `yaml:"data_key"`
+		DataKeyPath           string `yaml:"data_key_path"`
 	} `yaml:"security"`
 	AI struct {
 		Enabled       bool   `yaml:"enabled"`
@@ -120,7 +133,22 @@ type fileConfig struct {
 		Model         string `yaml:"model"`
 		Timeout       string `yaml:"timeout"`
 		SendRawPacket bool   `yaml:"send_raw_packet"`
+		MCPEnabled    bool   `yaml:"mcp_enabled"`
 	} `yaml:"ai"`
+	Observability struct {
+		MetricsToken string `yaml:"metrics_token"`
+	} `yaml:"observability"`
+	Vault struct {
+		Dir        string `yaml:"dir"`
+		QuotaBytes int64  `yaml:"quota_bytes"`
+	} `yaml:"vault"`
+	Ingest struct {
+		WALDir      string `yaml:"wal_dir"`
+		WALMaxBytes int64  `yaml:"wal_max_bytes"`
+	} `yaml:"ingest"`
+	WebBundles struct {
+		Dir string `yaml:"dir"`
+	} `yaml:"web_bundles"`
 	CORS struct {
 		Origins []string `yaml:"origins"`
 	} `yaml:"cors"`
@@ -170,6 +198,11 @@ func Load(path string) (Config, error) {
 		AITimeout:                  45 * time.Second,
 		AISendRawPacket:            envBool("HONEYPOT_AI_SEND_RAW_PACKET", false),
 		CORSOrigins:                split(env("HONEYPOT_CORS_ORIGINS", "http://localhost:5173")),
+		ServerID:                   strings.TrimSpace(os.Getenv("HONEYPOT_SERVER_ID")),
+		MetricsToken:               strings.TrimSpace(os.Getenv("HONEYPOT_METRICS_TOKEN")),
+		VaultQuotaBytes:            10 << 30,
+		WALMaxBytes:                512 << 20,
+		AIMcpEnabled:               envBool("HONEYPOT_AI_MCP_ENABLED", false),
 	}
 
 	if strings.TrimSpace(path) != "" {
@@ -187,6 +220,9 @@ func Load(path string) (Config, error) {
 	}
 
 	applyEnvironment(&cfg)
+	cfg.VaultDir = resolveDefaultDataDir(cfg.VaultDir, cfg.PKIDir, "vault")
+	cfg.WALDir = resolveDefaultDataDir(cfg.WALDir, cfg.PKIDir, "ingest-wal")
+	cfg.WebBundleDir = resolveDefaultDataDir(cfg.WebBundleDir, cfg.PKIDir, "web-bundles")
 	cfg.PiLocalPort = strings.TrimSpace(os.Getenv("HONEYPOT_PI_LOCAL_PORT"))
 	cfg.PiLocalModel = strings.TrimSpace(os.Getenv("HONEYPOT_PI_LOCAL_MODEL"))
 	cfg.PiLocalKeyFile = strings.TrimSpace(os.Getenv("HONEYPOT_PI_LOCAL_KEY_FILE"))
@@ -213,6 +249,15 @@ func Load(path string) (Config, error) {
 	}
 	if strings.TrimSpace(cfg.JWTSecret) == "" {
 		return Config{}, errors.New("auth.jwt_secret or HONEYPOT_JWT_SECRET is required")
+	}
+	if strings.TrimSpace(cfg.DataKey) == "" && strings.TrimSpace(cfg.DataKeyPath) != "" {
+		info, err := os.ReadFile(strings.TrimSpace(cfg.DataKeyPath))
+		if err != nil {
+			return Config{}, fmt.Errorf("security.data_key_path: %w", err)
+		}
+		if len(info) != 32 && strings.TrimSpace(string(info)) == "" {
+			return Config{}, errors.New("security.data_key_path: key file is empty")
+		}
 	}
 	if cfg.Addr == "" || cfg.PublicURL == "" || cfg.AgentAddr == "" || cfg.AgentPublicURL == "" || cfg.PKIDir == "" {
 		return Config{}, errors.New("server and agent listener settings are required")
@@ -272,6 +317,12 @@ func Load(path string) (Config, error) {
 	if cfg.AIEnabled && (cfg.AIBaseURL == "" || cfg.AIAPIKey == "" || cfg.AIModel == "") {
 		return Config{}, errors.New("ai.base_url, ai.api_key and ai.model are required when AI is enabled")
 	}
+	if cfg.VaultQuotaBytes <= 0 {
+		return Config{}, errors.New("vault.quota_bytes must be positive")
+	}
+	if cfg.WALMaxBytes <= 0 {
+		return Config{}, errors.New("ingest.wal_max_bytes must be positive")
+	}
 	if err := validateHTTPURL(cfg.AgentPublicURL, true); err != nil {
 		return Config{}, fmt.Errorf("agent.public_url: %w", err)
 	}
@@ -279,6 +330,7 @@ func Load(path string) (Config, error) {
 }
 
 func applyFile(cfg *Config, raw fileConfig) {
+	assign(&cfg.ServerID, raw.Server.ID)
 	assign(&cfg.Addr, raw.Server.Addr)
 	assign(&cfg.PublicURL, raw.Server.PublicURL)
 	if raw.Server.TLSEnabled {
@@ -314,6 +366,8 @@ func applyFile(cfg *Config, raw fileConfig) {
 	if raw.Security.RedactSensitiveEvents {
 		cfg.RedactSensitiveEvents = true
 	}
+	assign(&cfg.DataKey, raw.Security.DataKey)
+	assign(&cfg.DataKeyPath, raw.Security.DataKeyPath)
 	if raw.AI.Enabled {
 		cfg.AIEnabled = true
 	}
@@ -325,6 +379,19 @@ func applyFile(cfg *Config, raw fileConfig) {
 	if raw.AI.SendRawPacket {
 		cfg.AISendRawPacket = true
 	}
+	if raw.AI.MCPEnabled {
+		cfg.AIMcpEnabled = true
+	}
+	assign(&cfg.MetricsToken, raw.Observability.MetricsToken)
+	assign(&cfg.VaultDir, raw.Vault.Dir)
+	if raw.Vault.QuotaBytes > 0 {
+		cfg.VaultQuotaBytes = raw.Vault.QuotaBytes
+	}
+	assign(&cfg.WALDir, raw.Ingest.WALDir)
+	if raw.Ingest.WALMaxBytes > 0 {
+		cfg.WALMaxBytes = raw.Ingest.WALMaxBytes
+	}
+	assign(&cfg.WebBundleDir, raw.WebBundles.Dir)
 	if raw.Auth.JWTExpires != "" {
 		duration, err := time.ParseDuration(raw.Auth.JWTExpires)
 		if err == nil {
@@ -339,6 +406,7 @@ func applyFile(cfg *Config, raw fileConfig) {
 }
 
 func applyEnvironment(cfg *Config) {
+	assignEnv(&cfg.ServerID, "HONEYPOT_SERVER_ID")
 	assignEnv(&cfg.Addr, "HONEYPOT_ADDR")
 	assignEnv(&cfg.DatabaseDSN, "HONEYPOT_DATABASE_DSN")
 	assignEnv(&cfg.JWTSecret, "HONEYPOT_JWT_SECRET")
@@ -371,6 +439,8 @@ func applyEnvironment(cfg *Config) {
 	if value := strings.TrimSpace(os.Getenv("HONEYPOT_REDACT_SENSITIVE_EVENTS")); value != "" {
 		cfg.RedactSensitiveEvents = envBool("HONEYPOT_REDACT_SENSITIVE_EVENTS", cfg.RedactSensitiveEvents)
 	}
+	assignEnv(&cfg.DataKey, "HONEYPOT_DATA_KEY")
+	assignEnv(&cfg.DataKeyPath, "HONEYPOT_DATA_KEY_PATH")
 	assignEnv(&cfg.AIProvider, "HONEYPOT_AI_PROVIDER")
 	assignEnv(&cfg.AIBaseURL, "HONEYPOT_AI_BASE_URL")
 	assignEnv(&cfg.AIAPIKey, "HONEYPOT_AI_API_KEY")
@@ -380,6 +450,27 @@ func applyEnvironment(cfg *Config) {
 	}
 	if value := strings.TrimSpace(os.Getenv("HONEYPOT_AI_SEND_RAW_PACKET")); value != "" {
 		cfg.AISendRawPacket = envBool("HONEYPOT_AI_SEND_RAW_PACKET", cfg.AISendRawPacket)
+	}
+	if value := strings.TrimSpace(os.Getenv("HONEYPOT_AI_MCP_ENABLED")); value != "" {
+		cfg.AIMcpEnabled = envBool("HONEYPOT_AI_MCP_ENABLED", cfg.AIMcpEnabled)
+	}
+	assignEnv(&cfg.MetricsToken, "HONEYPOT_METRICS_TOKEN")
+	assignEnv(&cfg.VaultDir, "HONEYPOT_VAULT_DIR")
+	if value := strings.TrimSpace(os.Getenv("HONEYPOT_VAULT_QUOTA_BYTES")); value != "" {
+		if n, err := strconv.ParseInt(value, 10, 64); err == nil {
+			cfg.VaultQuotaBytes = n
+		} else {
+			cfg.VaultQuotaBytes = 0
+		}
+	}
+	assignEnv(&cfg.WALDir, "HONEYPOT_WAL_DIR")
+	assignEnv(&cfg.WebBundleDir, "HONEYPOT_WEB_BUNDLES_DIR")
+	if value := strings.TrimSpace(os.Getenv("HONEYPOT_WAL_MAX_BYTES")); value != "" {
+		if n, err := strconv.ParseInt(value, 10, 64); err == nil {
+			cfg.WALMaxBytes = n
+		} else {
+			cfg.WALMaxBytes = 0
+		}
 	}
 	applyEnvDuration(&cfg.AITimeout, "HONEYPOT_AI_TIMEOUT")
 	if value := strings.TrimSpace(os.Getenv("HONEYPOT_AGENT_TLS_NAMES")); value != "" {
@@ -419,6 +510,33 @@ func (cfg Config) UsesExternalConsoleCertificate() bool {
 	return cfg.TLSCertFile != "" && cfg.TLSKeyFile != ""
 }
 
+// EnvelopeMasterKey resolves the dedicated envelope KEK from security.data_key
+// or security.data_key_path, falling back to JWTSecret only when neither is set
+// so zero-config deployments continue to boot.
+func (cfg Config) EnvelopeMasterKey() ([]byte, error) {
+	if trimmed := strings.TrimSpace(cfg.DataKey); trimmed != "" {
+		return []byte(trimmed), nil
+	}
+	if path := strings.TrimSpace(cfg.DataKeyPath); path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("read security.data_key_path %q: %w", path, err)
+		}
+		if len(raw) == 32 {
+			return append([]byte(nil), raw...), nil
+		}
+		trimmed := strings.TrimSpace(string(raw))
+		if trimmed == "" {
+			return nil, fmt.Errorf("security.data_key_path %q is empty", path)
+		}
+		return []byte(trimmed), nil
+	}
+	if strings.TrimSpace(cfg.JWTSecret) == "" {
+		return nil, errors.New("no envelope master key or jwt_secret configured")
+	}
+	return []byte(cfg.JWTSecret), nil
+}
+
 func envBool(key string, fallback bool) bool {
 	value := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
 	switch value {
@@ -438,6 +556,23 @@ func defaultDetectionRulesDir() string {
 		}
 	}
 	return filepath.Join("rules", "builtin")
+}
+
+// resolveDefaultDataDir honors an explicit YAML/env directory verbatim. When
+// unset, it places the subdirectory alongside agent.pki_dir whenever pki_dir
+// ends in "pki" (so systemd installs using /var/lib/honeynet/pki stay under
+// ReadWritePaths=/var/lib/honeynet), and otherwise keeps data/<subdir>.
+func resolveDefaultDataDir(explicit, pkiDir, subdir string) string {
+	if value := strings.TrimSpace(explicit); value != "" {
+		return value
+	}
+	if pki := strings.TrimSpace(pkiDir); pki != "" {
+		clean := filepath.Clean(pki)
+		if filepath.Base(clean) == "pki" {
+			return filepath.Join(filepath.Dir(clean), subdir)
+		}
+	}
+	return filepath.Join("data", subdir)
 }
 
 func applyDuration(target *time.Duration, value string) {

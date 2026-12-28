@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Alert, Button, Empty, Pagination, Spin, Table, type TableColumnProps } from '@arco-design/web-react';
+import { Alert, Button, Empty, Pagination, Space, Spin, Table, type TableColumnProps } from '@arco-design/web-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../api';
@@ -115,7 +115,7 @@ export function useNodeAssets(kind: Asset, formVisible: boolean, selectedID = ''
     if (kind === 'pots') void client.invalidateQueries({ queryKey: ['dashboard', 'summary'] });
     return client.invalidateQueries({ queryKey: [kind] });
   };
-  const label = kind === 'pots' ? '蜜罐' : '蜜饵';
+  const label = kind === 'pots' ? '蜜罐' : '诱饵';
   return {
     focusID, clearFocus, createID, params, setParams, canManage, nodes, nodeSelect, options, target, lookup,
     label, query, total, page, lastPage, changePage, refresh, filters, filtered,
@@ -127,26 +127,48 @@ export function LoadError({ message, retry }: { message: string; retry: () => vo
     action={<Button size="small" onClick={retry}>重试</Button>} />;
 }
 
-export function NodeAssetList({ assets, columns, width, mobileRow }: {
+export function NodeAssetList({ assets, columns, width, mobileRow, emptyActions }: {
   assets: ReturnType<typeof useNodeAssets>;
   columns: TableColumnProps<any>[];
   width: number;
   mobileRow: (row: any) => ReactNode;
+  emptyActions?: ReactNode;
 }) {
   const narrow = useNarrowEventList();
-  const { label, focusID, createID, clearFocus, query, total, page, lastPage, changePage, target, lookup } = assets;
+  const { label, focusID, createID, clearFocus, query, total, page, lastPage, changePage, target, lookup, params, setParams } = assets;
   const targetID = focusID || createID;
   const address = preferredNodeAddress(target);
   const rows = query.data?.items || [];
   const loading = query.isPending || (query.isSuccess && page > lastPage);
   const targetMissing = targetID && !target && !lookup.isPending;
   const empty = assets.filtered ? `没有符合筛选条件的${label}` : focusID ? `该节点尚未部署${label}` : `暂无${label}`;
+  const clearFilters = () => {
+    const updated = new URLSearchParams(params);
+    updated.delete('actual_status');
+    updated.delete('unsettled');
+    updated.delete('page');
+    setParams(updated);
+  };
+  const emptyNode = (
+    <Empty
+      description={
+        <Space direction="vertical" size={8} align="center">
+          <span>{empty}</span>
+          <Space wrap>
+            {assets.filtered && <Button size="small" onClick={clearFilters}>清除筛选</Button>}
+            {focusID && <Button size="small" onClick={clearFocus}>查看全部{label}</Button>}
+            {!assets.filtered && emptyActions}
+          </Space>
+        </Space>
+      }
+    />
+  );
   const contents = () => {
     if (query.isError) return <LoadError message={`${label}列表暂不可用。`} retry={() => query.refetch()} />;
     if (focusID && targetMissing && !rows.length) return null;
     if (loading || (focusID && !target && !rows.length)) return <div className="table-panel node-asset-list"><Spin block /></div>;
     return <div className="table-panel node-asset-list">
-      {!rows.length ? <Empty description={empty} /> : narrow
+      {!rows.length ? emptyNode : narrow
         ? rows.map((row) => <article key={row.id}>{mobileRow(row)}</article>)
         : <Table rowKey="id" data={rows} columns={columns} pagination={false} scroll={{ x: width }} />}
       {total > pageSize && <div className="table-pagination">

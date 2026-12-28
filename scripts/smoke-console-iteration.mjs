@@ -89,7 +89,7 @@ try {
  page.on('pageerror', e => errors.push(e.message));
  const dashboard = async () => {
   await page.goto(`${base}/dashboard`);
-  await page.locator('.overview-metric').getByText('1,284', { exact: true }).waitFor();
+  await page.locator('.command-kpi-card').filter({ hasText: /原始日志/ }).getByText('1,284', { exact: true }).waitFor();
   await page.locator('.ei-columns').waitFor();
   await page.getByText('1 / 3 个节点运行已核实').waitFor();
   await page.getByText('1 个节点缺少投递观测').waitFor();
@@ -97,10 +97,10 @@ try {
  };
  await dashboard();
  await page.getByText('1 个实例待核实', { exact: true }).waitFor();
- assert.equal(await page.locator('.console-nav > .arco-menu-inner > .arco-menu-item, .console-nav > .arco-menu-inner > .arco-menu-inline').count(), 5);
+ assert.equal(await page.locator('.console-nav > .arco-menu-inner > .arco-menu-item, .console-nav > .arco-menu-inner > .arco-menu-inline').count(), 4);
  assert.equal(await page.getByText('攻击链', { exact: true }).count(), 0);
  await page.screenshot({ path: `${out}/overview-1440.png`, fullPage: true });
- await page.getByRole('button', { name: /近 24 小时事件/ }).click();
+ await page.getByRole('button', { name: /原始日志/ }).click();
  await page.waitForURL('**/events?*');
  await page.getByPlaceholder('攻击者 IP').waitFor();
  const range = new URL(page.url()).searchParams;
@@ -305,8 +305,8 @@ try {
  await page.screenshot({ path: `${out}/overview-390.png`, fullPage: true });
  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
  await page.getByRole('button', { name: '打开导航', exact: true }).click();
- await page.locator('.mobile-nav-drawer').getByText('蜜网', { exact: true }).click();
- await page.locator('.mobile-nav-drawer').getByText('蜜罐实例', { exact: true }).click();
+ await page.locator('.mobile-nav-drawer').getByText('蜜罐与防御', { exact: true }).click();
+ await page.locator('.mobile-nav-drawer').getByText('蜜罐管理', { exact: true }).click();
  await page.waitForURL('**/pots');
  await page.getByText('配置 v8 已确认', { exact: true }).waitFor();
  const withinViewport = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
@@ -330,7 +330,7 @@ try {
  await page.getByText('巡检数据暂不可用', { exact: true }).first().waitFor();
  await page.getByText('事件分布暂不可用。', { exact: true }).waitFor();
  assert.equal(await page.getByText('1 / 3 个节点运行已核实').count(), 0);
- assert.equal(await page.locator('.overview-metric').nth(1).locator('strong').innerText(), '—');
+ assert.equal(await page.locator('.command-kpi-card').filter({ hasText: '原始日志 24h' }).locator('strong').innerText(), '—');
  await page.screenshot({ path: `${out}/overview-unavailable-390.png`, fullPage: true });
  assert.deepEqual(errors, []);
  console.log('PASS: navigation, time range, alerts, config receipts, health, watermarks, delivery recovery, expiry, legacy nodes, rollout evidence, default-off AI defense, mobile layout, unknown states, no page errors.');

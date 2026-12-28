@@ -244,5 +244,76 @@ func TestStatusReportsPingFailure(t *testing.T) {
 	// stable driver metadata through a short-circuit context wrapper later in
 	// integration tests. Keep the compile-time contract explicit here.
 	var _ analytics.Store = (*Repository)(nil)
+	var _ analytics.SourceActivityAggregator = (*Repository)(nil)
 	var _ context.Context = context.Background()
+}
+
+func TestEventConditionsCorrelationPushdown(t *testing.T) {
+	sha := strings.Repeat("AB", 32)
+	builder, err := eventConditions(analytics.EventFilter{
+		EpisodeID:          "ep-123",
+		IngressMode:        "edge-forward",
+		NetworkDomainID:    "dom-dmz",
+		ClientFP:           "ja3:0123456789abcdef",
+		StackHint:          "linux",
+		CanaryBreadcrumbID: "bc-77",
+		ArtifactSHA256:     sha,
+		ActorClass:         "Interactive_Human",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	where := builder.where()
+	for _, want := range []string{
+		"episode_id = ?",
+		"ingress_mode = ?",
+		"network_domain_id = ?",
+		"client_fp = ?",
+		"stack_hint = ?",
+		"canary_breadcrumb_id = ?",
+		"artifact_sha256 = ?",
+		"JSONExtractString(payload, 'client_assessment', 'actor_class')",
+	} {
+		if !strings.Contains(where, want) {
+			t.Fatalf("missing pushdown clause %q in %s", want, where)
+		}
+	}
+	wantArgs := []any{"ep-123", "edge_forward", "dom-dmz", "ja3:0123456789abcdef", "linux", "bc-77", strings.ToLower(sha), "interactive_human"}
+	if len(builder.arguments) != len(wantArgs) {
+		t.Fatalf("args len = %d, want %d (%v)", len(builder.arguments), len(wantArgs), builder.arguments)
+	}
+	for i := range wantArgs {
+		if builder.arguments[i] != wantArgs[i] {
+			t.Fatalf("arg[%d] = %#v, want %#v", i, builder.arguments[i], wantArgs[i])
+		}
+	}
+}
+
+func TestAggregateSourceActivityQuery(t *testing.T) {
+	conn := &eventListConn{}
+	repo := &Repository{conn: conn, database: "default", table: "security_events"}
+	since := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	items, err := repo.AggregateSourceActivity(context.Background(), since, 25)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 0 {
+		t.Fatalf("expected empty items, got %+v", items)
+	}
+	for _, want := range []string{
+		"FINAL",
+		"count() AS events",
+		"countIf(ingress_mode = 'edge_forward') AS edge_forward",
+		"countIf(ingress_mode = 'waf_traction') AS waf_traction",
+		"countIf(ingress_mode = 'darkip_migration') AS darkip_migration",
+		"event_time >= " + eventMillisSQL,
+		"GROUP BY src_ip ORDER BY events DESC, src_ip ASC LIMIT ?",
+	} {
+		if !strings.Contains(conn.query, want) {
+			t.Fatalf("AggregateSourceActivity missing %q: %s", want, conn.query)
+		}
+	}
+	if len(conn.arguments) != 2 || conn.arguments[0] != since.UnixMilli() || conn.arguments[1] != uint64(25) {
+		t.Fatalf("unexpected AggregateSourceActivity args: %#v", conn.arguments)
+	}
 }

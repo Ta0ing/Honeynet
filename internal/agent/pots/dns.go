@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 type DNSService struct {
 	conn net.PacketConn
 	once sync.Once
+	seed string
 }
 
 func (s *DNSService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
@@ -23,6 +25,7 @@ func (s *DNSService) Start(ctx context.Context, target protocol.PotTarget, sink 
 		return err
 	}
 	s.conn = conn
+	s.seed = personaSeedFromConfig(fmt.Sprintf("dns|%s|%s|%d", target.ID, target.Name, target.Port), target.Config)
 	go serveListener(ctx, conn, func() { s.serve(conn, sink) })
 	return nil
 }
@@ -49,7 +52,7 @@ func (s *DNSService) serve(conn net.PacketConn, sink Sink) {
 			continue
 		}
 		sink(protocol.NewEvent("dns.query", endpoint(remote), endpoint(conn.LocalAddr()), map[string]any{"name": name, "query_type": dnsTypeName(queryType)}, "recon"))
-		response := dnsResponse(request, questionEnd, queryType)
+		response := dnsResponseForName(request, name, questionEnd, queryType, s.seed)
 		_, _ = conn.WriteTo(response, remote)
 	}
 }
@@ -82,22 +85,140 @@ func parseDNSQuestion(packet []byte) (string, uint16, int, error) {
 	return strings.Join(labels, "."), queryType, offset + 4, nil
 }
 
-func dnsResponse(request []byte, questionEnd int, queryType uint16) []byte {
+func isInternalReverseZone(lower string) bool {
+	if strings.HasSuffix(lower, ".10.in-addr.arpa") || lower == "10.in-addr.arpa" ||
+		strings.HasSuffix(lower, ".168.192.in-addr.arpa") || lower == "168.192.in-addr.arpa" {
+		return true
+	}
+	for o2 := 16; o2 <= 31; o2++ {
+		suffix := fmt.Sprintf(".%d.172.in-addr.arpa", o2)
+		if strings.HasSuffix(lower, suffix) || lower == suffix[1:] {
+			return true
+		}
+	}
+	return strings.HasSuffix(lower, ".d.f.ip6.arpa") || strings.HasSuffix(lower, ".c.f.ip6.arpa")
+}
+
+func isInternalDNSZone(name string) bool {
+	lower := strings.ToLower(strings.TrimSuffix(name, "."))
+	for _, suffix := range []string{".local", ".internal", ".lan", ".corp", ".localdomain", ".home.arpa"} {
+		if strings.HasSuffix(lower, suffix) {
+			return true
+		}
+	}
+	return isInternalReverseZone(lower)
+}
+
+func baseInternalZone(name string) string {
+	lower := strings.ToLower(strings.TrimSuffix(name, "."))
+	parts := strings.Split(lower, ".")
+	if len(parts) >= 2 && !isInternalReverseZone(lower) {
+		return strings.Join(parts[len(parts)-2:], ".")
+	}
+	return "corp.internal"
+}
+
+func encodeDNSName(name string) []byte {
+	var out []byte
+	for _, label := range strings.Split(strings.Trim(name, "."), ".") {
+		if label == "" || len(label) > 63 {
+			continue
+		}
+		out = append(out, byte(len(label)))
+		out = append(out, label...)
+	}
+	return append(out, 0)
+}
+
+func appendDNSAnswerHeader(dst []byte, qtype uint16, rdlen uint16) []byte {
+	// Name pointer to question at offset 12, CLASS=IN (1), TTL=300s.
+	dst = append(dst, 0xc0, 0x0c, byte(qtype>>8), byte(qtype), 0x00, 0x01, 0x00, 0x00, 0x01, 0x2c, byte(rdlen>>8), byte(rdlen))
+	return dst
+}
+
+func seededInternalDNSIPv4(seed, name string) [4]byte {
+	key := strings.ToLower(strings.TrimSuffix(name, "."))
+	o2 := byte(16 + int(personaSeedUint64(seed, "dns-o2|"+key)%16)) // 172.16.0.0/12
+	o3 := byte(1 + int(personaSeedUint64(seed, "dns-o3|"+key)%240))
+	o4 := byte(10 + int(personaSeedUint64(seed, "dns-o4|"+key)%230))
+	return [4]byte{172, o2, o3, o4}
+}
+
+func seededInternalDNSIPv6(seed, name string) [16]byte {
+	key := strings.ToLower(strings.TrimSuffix(name, "."))
+	var ip [16]byte
+	ip[0] = 0xfd // RFC 4193 ULA
+	ip[1] = byte(personaSeedUint64(seed, "dns6-1|"+key))
+	ip[2] = byte(personaSeedUint64(seed, "dns6-2|"+key))
+	ip[3] = byte(personaSeedUint64(seed, "dns6-3|"+key))
+	ip[4] = 0x00
+	ip[5] = byte(1 + personaSeedUint64(seed, "dns6-5|"+key)%200)
+	ip[14] = byte(personaSeedUint64(seed, "dns6-14|"+key))
+	ip[15] = byte(10 + personaSeedUint64(seed, "dns6-15|"+key)%230)
+	return ip
+}
+
+func dnsResponseForName(request []byte, name string, questionEnd int, queryType uint16, seed string) []byte {
+	response := make([]byte, 12, 128)
+	copy(response[0:2], request[0:2])
+	binary.BigEndian.PutUint16(response[4:6], 1)
+
+	if !isInternalDNSZone(name) {
+		// Refuse open-resolver queries for external zones (RCODE=5 REFUSED, AA=0, RA=0).
+		binary.BigEndian.PutUint16(response[2:4], 0x8005)
+		response = append(response, request[12:questionEnd]...)
+		return response
+	}
+
+	var rdata []byte
+	var ansType uint16
+	switch queryType {
+	case 1: // A
+		ip4 := seededInternalDNSIPv4(seed, name)
+		rdata = ip4[:]
+		ansType = 1
+	case 28: // AAAA
+		ip6 := seededInternalDNSIPv6(seed, name)
+		rdata = ip6[:]
+		ansType = 28
+	case 16: // TXT
+		txt := "v=spf1 -all"
+		if !strings.HasPrefix(strings.ToLower(name), "mail.") {
+			choices := []string{"env=prod;tier=internal", "v=spf1 -all", "site=dc1;owner=platform-ops"}
+			txt = choices[int(personaSeedUint64(seed, "dns-txt|"+strings.ToLower(name))%uint64(len(choices)))]
+		}
+		rdata = append([]byte{byte(len(txt))}, txt...)
+		ansType = 16
+	case 12: // PTR
+		host := personaHostnameFromPool(seed+"|"+strings.ToLower(name), "dns-ptr", []string{"srv", "db", "app", "gw"})
+		rdata = encodeDNSName(host + ".corp.internal")
+		ansType = 12
+	case 15: // MX
+		zone := baseInternalZone(name)
+		rdata = append([]byte{0x00, 0x0a}, encodeDNSName("mail-01."+zone)...)
+		ansType = 15
+	case 2: // NS
+		zone := baseInternalZone(name)
+		rdata = encodeDNSName("ns1." + zone)
+		ansType = 2
+	}
+
 	answerCount := uint16(0)
-	if queryType == 1 {
+	if len(rdata) > 0 {
 		answerCount = 1
 	}
-	response := make([]byte, 12, 64)
-	copy(response[0:2], request[0:2])
-	binary.BigEndian.PutUint16(response[2:4], 0x8180)
-	binary.BigEndian.PutUint16(response[4:6], 1)
+	binary.BigEndian.PutUint16(response[2:4], 0x8400) // Authoritative response, recursion not offered.
 	binary.BigEndian.PutUint16(response[6:8], answerCount)
 	response = append(response, request[12:questionEnd]...)
 	if answerCount == 1 {
-		answer := []byte{0xc0, 0x0c, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x04, 192, 0, 2, 10}
-		response = append(response, answer...)
+		response = appendDNSAnswerHeader(response, ansType, uint16(len(rdata)))
+		response = append(response, rdata...)
 	}
 	return response
+}
+
+func dnsResponse(request []byte, questionEnd int, queryType uint16) []byte {
+	return dnsResponseForName(request, "host.internal", questionEnd, queryType, "default")
 }
 
 func dnsTypeName(value uint16) string {
@@ -108,6 +229,8 @@ func dnsTypeName(value uint16) string {
 		return "NS"
 	case 5:
 		return "CNAME"
+	case 12:
+		return "PTR"
 	case 15:
 		return "MX"
 	case 16:

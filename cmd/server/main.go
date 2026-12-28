@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -20,9 +21,27 @@ import (
 	"github.com/honeynet/honeynet/internal/store"
 )
 
-var version = "0.31.2-dev"
+var version = "1.0.0"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "activate" {
+		if err := runActivateCLI(os.Args[2:]); err != nil {
+			log.Fatalf("activate failed: %v", err)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "webclone" {
+		if err := runWebCloneCLI(os.Args[2:]); err != nil {
+			log.Fatalf("webclone failed: %v", err)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "backfill-correlation" {
+		if err := runBackfillCorrelationCLI(os.Args[2:]); err != nil {
+			log.Fatalf("backfill-correlation failed: %v", err)
+		}
+		return
+	}
 	configPath := flag.String("config", os.Getenv("HONEYPOT_CONFIG"), "path to server YAML configuration")
 	showVersion := flag.Bool("version", false, "print version")
 	flag.Parse()
@@ -150,10 +169,8 @@ func run(ctx context.Context, configPath string) error {
 		defer cancel()
 		consoleErr := consoleServer.Shutdown(shutdownCtx)
 		agentErr := agentServer.Shutdown(shutdownCtx)
-		if consoleErr != nil {
-			return consoleErr
-		}
-		return agentErr
+		runtimeErr := runtime.Shutdown(shutdownCtx)
+		return errors.Join(consoleErr, agentErr, runtimeErr)
 	}
 	select {
 	case err := <-done:

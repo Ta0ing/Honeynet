@@ -1,19 +1,79 @@
-import { useMemo, useState } from 'react';
-import { Alert, Button, Card, Descriptions, Grid, Input, InputNumber, Message, Modal, Progress, Select, Space, Switch, Table, Tag, Tooltip, Typography } from '@arco-design/web-react';
-import { IconCheckCircle, IconCopy, IconDelete, IconEdit, IconPlus, IconRefresh, IconSend, IconStorage, IconThunderbolt, IconUpload } from '@arco-design/web-react/icon';
+import { useEffect, useMemo, useState } from 'react';
+import { Alert, Button, Card, Descriptions, Empty, Grid, Input, InputNumber, Message, Modal, Progress, Select, Space, Switch, Table, Tag, Tooltip, Typography } from '@arco-design/web-react';
+import { IconApps, IconCheckCircle, IconCopy, IconDelete, IconEdit, IconPlus, IconRefresh, IconSearch, IconSend, IconStorage, IconThunderbolt, IconUpload } from '@arco-design/web-react/icon';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, errorMessage, formatTime } from '../api';
 import PageHeader from '../components/PageHeader';
 import RiskTag from '../components/RiskTag';
+import { DETECTION_RULE_CATEGORIES, detectionCategoryLabel } from '../evolution';
 import { RISK_LEVELS, riskMeta } from '../presentation';
 import { useAuth } from '../store';
 
 type Pattern = { id: string; field: string; operator: string; value: string; nocase?: boolean; min_count?: number };
+type RuleDraft = {
+  key: string;
+  name: string;
+  description: string;
+  category: string;
+  severity: string;
+  enabled: boolean;
+  agent_enabled: boolean;
+  server_enabled: boolean;
+  condition: string;
+  mitre_text: string;
+  engage_text: string;
+  patterns: Pattern[];
+};
+
 const emptyPattern = (): Pattern => ({ id: `feature_${Date.now()}`, field: 'raw', operator: 'contains', value: '', min_count: 1 });
-const emptyRule = () => ({ key: '', name: '', description: '', severity: 'medium', enabled: true, agent_enabled: true, server_enabled: true, patterns: [emptyPattern()] as Pattern[] });
+const emptyRule = (): RuleDraft => ({
+  key: '', name: '', description: '', category: '', severity: 'medium',
+  enabled: true, agent_enabled: true, server_enabled: true,
+  condition: '', mitre_text: '', engage_text: '',
+  patterns: [emptyPattern()],
+});
+
+function parseTaxonomyInput(raw?: string): string[] {
+  return Array.from(new Set(
+    String(raw || '')
+      .split(/[\s,，;；]+/)
+      .map((item) => item.trim().toUpperCase())
+      .filter(Boolean),
+  ));
+}
+
+function patternPlaceholder(operator: string) {
+  if (operator === 'hex') return '十六进制字节与通配，如 4D 5A ?? 00';
+  if (operator === 'regexp') return 'RE2 正则表达式';
+  return '匹配文本内容';
+}
 
 const sourceLabel = (value: string) => value === 'builtin' ? '内置规则' : value === 'custom' ? '自定义规则' : '导入规则';
+
+async function loadAllDetectionRules(
+  filters: { search?: string; category?: string; severity?: string; mitre?: string },
+  signal?: AbortSignal,
+): Promise<{ items: any[]; total: number }> {
+  const baseParams = {
+    page_size: 200,
+    search: filters.search || undefined,
+    category: filters.category || undefined,
+    severity: filters.severity || undefined,
+    mitre: filters.mitre || undefined,
+  };
+  const first: any = await api.get('/detection-rules', { params: { ...baseParams, page: 1 }, signal });
+  const items: any[] = Array.isArray(first?.items) ? [...first.items] : [];
+  const total = Number(first?.total ?? items.length);
+  for (let page = 2; items.length < total && page <= 5; page += 1) {
+    const next: any = await api.get('/detection-rules', { params: { ...baseParams, page }, signal });
+    const nextItems: any[] = Array.isArray(next?.items) ? next.items : [];
+    if (!nextItems.length) break;
+    items.push(...nextItems);
+  }
+  return { items, total };
+}
 
 const pipelineStages = [
   { key: 'agent_scan', title: 'Agent 实时扫描', description: '攻击发生时用 YARA 兼容规则就地初筛、立即打标，降低告警延迟并分摊计算。', owner: '边缘节点', icon: <IconThunderbolt /> },
@@ -73,12 +133,51 @@ const syncStatusMeta: Record<string, { label: string; color: string }> = {
 
 export default function DetectionRules() {
   const role = useAuth((state) => state.user?.role);
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [search, setSearch] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [search, setSearch] = useState(() => searchParams.get('search') || '');
+  const category = searchParams.get('category') || '';
+  const severity = searchParams.get('severity') || '';
+  const mitre = (searchParams.get('mitre') || '').trim().toUpperCase();
+  const [mitreDraft, setMitreDraft] = useState(mitre);
   const [visible, setVisible] = useState(false);
   const [editing, setEditing] = useState<any>();
-  const [draft, setDraft] = useState<any>(emptyRule());
-  const query = useQuery<any>({ queryKey: ['detection-rules', search], queryFn: () => api.get('/detection-rules', { params: { page_size: 200, search } }) });
+  const [draft, setDraft] = useState<RuleDraft>(emptyRule());
+
+  useEffect(() => {
+    setMitreDraft(mitre);
+  }, [mitre]);
+
+  const setFilterParams = (updates: Record<string, string | undefined>) => {
+    const next = new URLSearchParams(searchParams);
+    for (const [k, v] of Object.entries(updates)) {
+      const cleaned = String(v || '').trim();
+      if (cleaned) next.set(k, cleaned);
+      else next.delete(k);
+    }
+    setSearchParams(next, { replace: true });
+  };
+
+  const hasFilters = Boolean(search.trim() || category || severity || mitre);
+
+  const query = useQuery({
+    queryKey: ['detection-rules', search.trim(), category, severity, mitre],
+    queryFn: ({ signal }) => loadAllDetectionRules({
+      search: search.trim(),
+      category,
+      severity,
+      mitre,
+    }, signal),
+  });
+
+  const packOverview = useQuery({
+    queryKey: ['detection-rules', 'pack-overview'],
+    queryFn: ({ signal }) => loadAllDetectionRules({}, signal),
+    enabled: hasFilters,
+    staleTime: 15_000,
+  });
+
   const pipeline = useQuery<any>({
     queryKey: ['detection', 'pipeline', 'status'],
     queryFn: async () => {
@@ -91,13 +190,65 @@ export default function DetectionRules() {
     retry: false,
     refetchInterval: 10_000,
   });
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ['detection-rules'] });
-  const save = useMutation({ mutationFn: () => editing ? api.put(`/detection-rules/${editing.id}`, draft) : api.post('/detection-rules', draft), onSuccess: () => { Message.success(editing ? '检测规则已更新并下发' : '检测规则已创建并下发'); setVisible(false); refresh(); }, onError: (error) => Message.error(errorMessage(error)) });
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ['detection-rules'] });
+    void queryClient.invalidateQueries({ queryKey: ['mitre', 'matrix'] });
+  };
+
+  const save = useMutation({
+    mutationFn: () => {
+      const payload = {
+        key: draft.key,
+        name: draft.name,
+        description: draft.description,
+        category: draft.category.trim() || undefined,
+        severity: draft.severity,
+        enabled: draft.enabled,
+        agent_enabled: draft.agent_enabled,
+        server_enabled: draft.server_enabled,
+        condition: draft.condition.trim(),
+        mitre_techniques: parseTaxonomyInput(draft.mitre_text),
+        engage_activities: parseTaxonomyInput(draft.engage_text),
+        patterns: draft.patterns.map((p) => (p.operator === 'hex' ? { ...p, nocase: false } : p)),
+      };
+      return editing ? api.put(`/detection-rules/${editing.id}`, payload) : api.post('/detection-rules', payload);
+    },
+    onSuccess: () => { Message.success(editing ? '检测规则已更新并下发' : '检测规则已创建并下发'); setVisible(false); refresh(); },
+    onError: (error) => Message.error(errorMessage(error)),
+  });
   const update = useMutation({ mutationFn: ({ id, values }: any) => api.put(`/detection-rules/${id}`, values), onSuccess: refresh, onError: (error) => Message.error(errorMessage(error)) });
   const remove = useMutation({ mutationFn: (id: string) => api.delete(`/detection-rules/${id}`), onSuccess: () => { Message.success('规则已删除'); refresh(); }, onError: (error) => Message.error(errorMessage(error)) });
   const importer = useMutation({ mutationFn: () => api.post('/detection-rules/import-builtin'), onSuccess: (report: any) => { Message.success(`内置规则同步完成：${report.total} 条，${report.pending_review} 条待审核`); refresh(); }, onError: (error) => Message.error(errorMessage(error)) });
+
   const items = query.data?.items || [];
+  const filteredTotal = query.data?.total ?? items.length;
   const stats = useMemo(() => ({ enabled: items.filter((item: any) => item.enabled).length, pending: items.filter((item: any) => item.validation_error).length }), [items]);
+
+  const packSource = hasFilters ? packOverview.data : query.data;
+  const packLoading = hasFilters ? packOverview.isPending : query.isPending;
+  const packError = hasFilters ? packOverview.isError : query.isError;
+  const packStats = useMemo(() => {
+    const list = packSource?.items || [];
+    const total = packSource?.total ?? list.length;
+    let builtin = 0;
+    let critical = 0;
+    let enabled = 0;
+    const mitreSet = new Set<string>();
+    for (const rule of list) {
+      if (rule.source === 'builtin') builtin += 1;
+      if (rule.severity === 'critical') critical += 1;
+      if (rule.enabled) enabled += 1;
+      if (Array.isArray(rule.mitre_techniques)) {
+        for (const tech of rule.mitre_techniques) {
+          const clean = String(tech || '').trim().toUpperCase();
+          if (clean) mitreSet.add(clean);
+        }
+      }
+    }
+    return { total, builtin, critical, enabled, mitreCount: mitreSet.size };
+  }, [packSource]);
+
   const agentRules = pipeline.data?.agent_rules || {};
   const serverRules = pipeline.data?.server_rules || {};
   const nodeState = pipeline.data?.nodes || {};
@@ -114,23 +265,120 @@ export default function DetectionRules() {
 
   const open = (item?: any) => {
     setEditing(item);
-    setDraft(item ? { key: item.key, name: item.name, description: item.description, severity: item.severity, enabled: item.enabled, agent_enabled: item.agent_enabled, server_enabled: item.server_enabled, patterns: Array.isArray(item.patterns) ? item.patterns : JSON.parse(item.patterns || '[]') } : emptyRule());
+    setDraft(item ? {
+      key: item.key || item.rule_key || '',
+      name: item.name || '',
+      description: item.description || '',
+      category: item.category || '',
+      severity: item.severity || 'medium',
+      enabled: Boolean(item.enabled),
+      agent_enabled: Boolean(item.agent_enabled),
+      server_enabled: Boolean(item.server_enabled),
+      condition: typeof item.condition === 'string' ? item.condition : '',
+      mitre_text: Array.isArray(item.mitre_techniques) ? item.mitre_techniques.join(', ') : '',
+      engage_text: Array.isArray(item.engage_activities) ? item.engage_activities.join(', ') : '',
+      patterns: Array.isArray(item.patterns) ? item.patterns : JSON.parse(item.patterns || '[]'),
+    } : emptyRule());
     setVisible(true);
   };
-  const patchPattern = (index: number, values: Partial<Pattern>) => setDraft((current: any) => ({ ...current, patterns: current.patterns.map((pattern: Pattern, position: number) => position === index ? { ...pattern, ...values } : pattern) }));
+  const patchPattern = (index: number, values: Partial<Pattern>) => setDraft((current) => ({
+    ...current,
+    patterns: current.patterns.map((pattern, position) => position === index ? { ...pattern, ...values } : pattern),
+  }));
   const columns: any[] = [
-    { title: '规则', render: (_: any, row: any) => <div><Typography.Text bold>{row.name}</Typography.Text><br /><Typography.Text type="secondary">{row.key}</Typography.Text></div> },
-    { title: '版本', dataIndex: 'revision_text', width: 180, render: (value: unknown) => <RevisionValue value={value} copyable /> },
-    { title: '级别', dataIndex: 'severity', width: 90, render: (value: string) => <RiskTag value={value} /> },
-    { title: '来源', width: 110, render: (_: any, row: any) => <div><Tag>{sourceLabel(row.source)}</Tag>{row.external_id && <Typography.Text type="secondary" style={{ display: 'block', marginTop: 4 }}>{row.external_id}</Typography.Text>}</div> },
-    { title: '特征', width: 90, render: (_: any, row: any) => `${row.patterns?.length || 0} 项` },
-    { title: '规则状态', width: 160, render: (_: any, row: any) => row.validation_error ? <Tag color="red">待审核</Tag> : <Space direction="vertical" size={2}><Tag color={row.agent_enabled ? 'green' : 'gray'}>Agent {row.agent_enabled ? '启用' : '关闭'}</Tag><Tag color={row.server_enabled ? 'arcoblue' : 'gray'}>Server {row.server_enabled ? '启用' : '关闭'}</Tag></Space> },
-    { title: '总开关', width: 90, render: (_: any, row: any) => <Switch size="small" checked={row.enabled} disabled={role !== 'admin' || !!row.validation_error} onChange={(enabled) => update.mutate({ id: row.id, values: { enabled } })} /> },
-    { title: '操作', width: 135, render: (_: any, row: any) => role === 'admin' && <Space><Button type="text" icon={<IconEdit />} onClick={() => open(row)} /><Button type="text" status="danger" icon={<IconDelete />} onClick={() => Modal.confirm({ title: '删除检测规则？', content: row.name, onOk: () => remove.mutate(row.id) })} /></Space> },
+    {
+      title: '规则',
+      render: (_: any, row: any) => {
+        const mitreTechs: string[] = Array.isArray(row.mitre_techniques) ? row.mitre_techniques : [];
+        const mitreTactics: string[] = Array.isArray(row.mitre_tactics) ? row.mitre_tactics : [];
+        const engage: string[] = Array.isArray(row.engage_activities) ? row.engage_activities : [];
+        const catText = detectionCategoryLabel(row.category);
+        return <div className="entity-cell">
+          <Typography.Text bold>{row.name}</Typography.Text>
+          <Typography.Text type="secondary">{row.key || row.rule_key}</Typography.Text>
+          {(catText || mitreTechs.length > 0 || mitreTactics.length > 0 || engage.length > 0) && <Space size={4} wrap>
+            {catText && (
+              <Tag
+                size="small"
+                color="cyan"
+                style={{ cursor: 'pointer' }}
+                onClick={() => setFilterParams({ category: category === row.category ? undefined : row.category })}
+              >
+                {catText}
+              </Tag>
+            )}
+            {mitreTechs.map((tech) => (
+              <Tag
+                key={tech}
+                size="small"
+                color="arcoblue"
+                style={{ cursor: 'pointer' }}
+                onClick={() => setFilterParams({ mitre: mitre === tech.toUpperCase() ? undefined : tech.toUpperCase() })}
+              >
+                ATT&amp;CK {tech}
+              </Tag>
+            ))}
+            {mitreTactics.slice(0, 2).map((tac) => <Tag key={tac} size="small">{tac}</Tag>)}
+            {engage.map((act) => <Tag key={act} size="small" color="purple">Engage {act}</Tag>)}
+          </Space>}
+        </div>;
+      },
+    },
+    { title: '版本', dataIndex: 'revision_text', width: 170, render: (value: unknown) => <RevisionValue value={value} copyable /> },
+    { title: '级别', dataIndex: 'severity', width: 88, render: (value: string) => <RiskTag value={value} /> },
+    { title: '来源', width: 120, render: (_: any, row: any) => <div><Tag>{sourceLabel(row.source)}</Tag>{row.external_id && <Typography.Text type="secondary" style={{ display: 'block', marginTop: 4 }}>{row.external_id}</Typography.Text>}</div> },
+    {
+      title: '特征',
+      width: 110,
+      render: (_: any, row: any) => <div className="entity-cell">
+        <span>{`${row.patterns?.length || 0} 项`}</span>
+        {row.condition && <Tooltip content={`YARA 条件：${row.condition}`}><Tag size="small" color="cyan">布尔条件</Tag></Tooltip>}
+      </div>,
+    },
+    { title: '规则状态', width: 150, render: (_: any, row: any) => row.validation_error ? <Tag color="red">待审核</Tag> : <Space direction="vertical" size={2}><Tag color={row.agent_enabled ? 'green' : 'gray'}>Agent {row.agent_enabled ? '启用' : '关闭'}</Tag><Tag color={row.server_enabled ? 'arcoblue' : 'gray'}>Server {row.server_enabled ? '启用' : '关闭'}</Tag></Space> },
+    { title: '总开关', width: 86, render: (_: any, row: any) => <Switch size="small" checked={row.enabled} disabled={role !== 'admin' || !!row.validation_error} onChange={(enabled) => update.mutate({ id: row.id, values: { enabled } })} /> },
+    { title: '操作', width: 115, fixed: 'right', render: (_: any, row: any) => role === 'admin' && <Space><Button type="text" icon={<IconEdit />} onClick={() => open(row)} /><Button type="text" status="danger" icon={<IconDelete />} onClick={() => Modal.confirm({ title: '删除检测规则？', content: row.name, onOk: () => remove.mutate(row.id) })} /></Space> },
   ];
 
   return <>
-    <PageHeader title="检测规则" description="统一管理 Agent 边缘初筛与 Server 中心复核规则；修改后实时推送到所有在线节点" extra={<Space wrap><Button icon={<IconRefresh />} loading={query.isFetching || pipeline.isFetching} onClick={() => { query.refetch(); pipeline.refetch(); }}>刷新</Button>{role === 'admin' && <Button icon={<IconUpload />} loading={importer.isPending} onClick={() => importer.mutate()}>同步内置规则</Button>}{role === 'admin' && <Button type="primary" icon={<IconPlus />} onClick={() => open()}>自定义规则</Button>}</Space>} />
+    <PageHeader
+      title="检测规则"
+      description="管理节点本地初筛与服务端复核规则，查看 ATT&CK 覆盖情况并同步下发。"
+      extra={<Space wrap>
+        <Button icon={<IconApps />} onClick={() => navigate('/alerts?tab=mitre')}>ATT&amp;CK 矩阵</Button>
+        <Button icon={<IconRefresh />} loading={query.isFetching || pipeline.isFetching} onClick={() => { refresh(); void pipeline.refetch(); }}>刷新</Button>
+        {role === 'admin' && <Button icon={<IconUpload />} loading={importer.isPending} onClick={() => importer.mutate()}>同步内置规则</Button>}
+        {role === 'admin' && <Button type="primary" icon={<IconPlus />} onClick={() => open()}>自定义规则</Button>}
+      </Space>}
+    />
+
+    <div className="command-kpi-strip rules-kpi-strip" aria-label="规则库摘要">
+      <button type="button" className="command-kpi-card" onClick={() => { setSearch(''); setFilterParams({ category: undefined, severity: undefined, mitre: undefined }); }}>
+        <span>总规则</span>
+        <strong>{packError ? '—' : packLoading ? '…' : packStats.total}</strong>
+        <small>{packSource ? `启用 ${packStats.enabled} 条 · ${DETECTION_RULE_CATEGORIES.length} 类规则域` : '正在读取规则目录'}</small>
+      </button>
+      <button type="button" className="command-kpi-card is-ok" onClick={() => { setSearch(''); setFilterParams({ category: undefined, severity: undefined, mitre: undefined }); }}>
+        <span>内置高信号</span>
+        <strong>{packError ? '—' : packLoading ? '…' : packStats.builtin}</strong>
+        <small>边界检测高信号内置规则</small>
+      </button>
+      <button
+        type="button"
+        className={`command-kpi-card${packStats.critical > 0 ? ' is-alert' : ''}`}
+        onClick={() => setFilterParams({ severity: severity === 'critical' ? undefined : 'critical' })}
+      >
+        <span>紧急</span>
+        <strong>{packError ? '—' : packLoading ? '…' : packStats.critical}</strong>
+        <small>{severity === 'critical' ? '当前仅看紧急规则 · 点击取消' : '紧急级别规则 · 点击筛选'}</small>
+      </button>
+      <button type="button" className="command-kpi-card" onClick={() => navigate('/alerts?tab=mitre')}>
+        <span>覆盖技术</span>
+        <strong>{packError ? '—' : packLoading ? '…' : packStats.mitreCount}</strong>
+        <small>ATT&amp;CK Enterprise v15 · 点击看矩阵</small>
+      </button>
+    </div>
+
     <Card className="panel-card detection-pipeline" title="边缘初筛 + 中心复核" extra={<Tag color="arcoblue">YARA 兼容规则</Tag>}>
       <Alert type="info" content="边缘初筛负责低延迟打标，中心复核使用统一版本兜底，避免离线或规则滞后的节点漏检；最终告警只由 Server 中心复核结果生成。" />
       <div className="pipeline-stage-grid">
@@ -165,7 +413,7 @@ export default function DetectionRules() {
         pagination={nodeItems.length > 5 ? { pageSize: 5, sizeCanChange: false } : false}
         scroll={{ x: 1040 }}
         columns={[
-          { title: '节点', width: 220, render: (_: unknown, row: any) => <div><Space size={4}><Typography.Text bold>{row.name || row.id}</Typography.Text><Tag size="small" color={row.node_status === 'online' ? 'green' : row.node_status === 'degraded' ? 'orange' : 'gray'}>{row.node_status === 'online' ? '在线' : row.node_status === 'degraded' ? '降级' : '离线'}</Tag></Space><br /><Typography.Text type="secondary">{row.group || '未分组'} · Agent {row.agent_version || '未知'}</Typography.Text></div> },
+          { title: '节点', width: 220, render: (_: unknown, row: any) => <div><Space size={4}><Typography.Text bold>{row.name || row.id}</Typography.Text><Tag size="small" color={row.node_status === 'online' ? 'green' : row.node_status === 'quarantined' ? 'red' : row.node_status === 'degraded' ? 'orange' : 'gray'}>{row.node_status === 'online' ? '在线' : row.node_status === 'quarantined' ? '已隔离' : row.node_status === 'degraded' ? '降级' : '离线'}</Tag></Space><br /><Typography.Text type="secondary">{row.group || '未分组'} · Agent {row.agent_version || '未知'}</Typography.Text></div> },
           { title: '当前版本', dataIndex: 'revision_text', width: 180, render: (value: unknown) => <RevisionValue value={value} copyable /> },
           { title: '目标版本', dataIndex: 'target_revision_text', width: 180, render: (value: unknown) => <RevisionValue value={value} copyable /> },
           { title: '规则数量', dataIndex: 'rule_count', width: 95, render: (value: number) => `${Number(value || 0)} 条` },
@@ -176,16 +424,133 @@ export default function DetectionRules() {
       />}
       {!pipeline.data && !pipeline.isLoading && <Typography.Text type="secondary" className="pipeline-fallback-hint">Server 暂未返回流水线状态，规则编辑与下发功能仍可正常使用；状态接口上线后此处会自动显示版本和节点同步率。</Typography.Text>}
     </Card>
-    <Alert type="info" content={`当前加载 ${items.length} 条，启用 ${stats.enabled} 条，待人工审核 ${stats.pending} 条。响应模板与检测规则相互隔离，不会作为检测逻辑执行。`} style={{ marginBottom: 12 }} />
-    <div className="filter-bar"><Input allowClear value={search} onChange={setSearch} placeholder="搜索规则名称、CVE/XVE 或规则标识" style={{ width: 360 }} /><Typography.Text type="secondary">规则匹配采用受限 contains / RE2 regexp，不执行任意脚本</Typography.Text></div>
-    <div className="table-panel"><Table rowKey="id" loading={query.isLoading} data={items} columns={columns} pagination={{ pageSize: 20 }} scroll={{ x: 1120 }} /></div>
-    <Modal title={editing ? '编辑检测规则' : '创建检测规则'} visible={visible} style={{ width: 860 }} confirmLoading={save.isPending} onOk={() => save.mutate()} onCancel={() => setVisible(false)}>
-      {editing?.validation_error && <Alert type="warning" content={`原始规则未自动启用：${editing.validation_error}。保存后将按当前可视化特征转换为“全部命中”。`} style={{ marginBottom: 14 }} />}
-      <div className="rule-form-grid"><label>规则标识<Input value={draft.key} disabled={!!editing} onChange={(key) => setDraft({ ...draft, key })} placeholder="custom:web-example" /></label><label>规则名称<Input value={draft.name} onChange={(name) => setDraft({ ...draft, name })} /></label><label>风险级别<Select value={draft.severity} onChange={(severity) => setDraft({ ...draft, severity })} options={RISK_LEVELS.map((value) => ({ label: riskMeta(value).label, value }))} /></label><label className="rule-description">描述<Input.TextArea value={draft.description} onChange={(description) => setDraft({ ...draft, description })} autoSize={{ minRows: 2, maxRows: 4 }} /></label></div>
+
+    <div className="filter-bar" style={{ flexWrap: 'wrap' }}>
+      <Space wrap size={10}>
+        <Input allowClear prefix={<IconSearch />} value={search} onChange={setSearch} placeholder="搜索规则名称、CVE/XVE 或规则标识" style={{ width: 260 }} />
+        <Select
+          aria-label="规则分类"
+          allowClear
+          showSearch
+          placeholder={`全部规则分类 (${DETECTION_RULE_CATEGORIES.length})`}
+          style={{ width: 195 }}
+          value={category || undefined}
+          onChange={(val) => setFilterParams({ category: val || undefined })}
+          options={DETECTION_RULE_CATEGORIES.map((c) => ({ value: c.value, label: `${c.label} (${c.value})` }))}
+        />
+        <Select
+          aria-label="规则级别"
+          allowClear
+          placeholder="全部级别"
+          style={{ width: 130 }}
+          value={severity || undefined}
+          onChange={(val) => setFilterParams({ severity: val || undefined })}
+          options={RISK_LEVELS.map((value) => ({ label: riskMeta(value).label, value }))}
+        />
+        <Input
+          aria-label="ATT&CK 技术筛选"
+          allowClear
+          placeholder="ATT&CK 如 T1190"
+          style={{ width: 175 }}
+          value={mitreDraft}
+          onChange={(val) => {
+            setMitreDraft(val);
+            if (!val.trim()) setFilterParams({ mitre: undefined });
+          }}
+          onPressEnter={() => setFilterParams({ mitre: mitreDraft.trim().toUpperCase() || undefined })}
+          onBlur={() => {
+            const cleaned = mitreDraft.trim().toUpperCase();
+            if (cleaned !== mitre) setFilterParams({ mitre: cleaned || undefined });
+          }}
+        />
+        {hasFilters && (
+          <Button
+            size="small"
+            type="text"
+            onClick={() => {
+              setSearch('');
+              setMitreDraft('');
+              setFilterParams({ category: undefined, severity: undefined, mitre: undefined, search: undefined });
+            }}
+          >
+            清除筛选
+          </Button>
+        )}
+      </Space>
+      <Typography.Text type="secondary">
+        匹配 {filteredTotal} 条（启用 {stats.enabled} 条{stats.pending ? ` · ${stats.pending} 条待审核` : ''}）
+      </Typography.Text>
+    </div>
+
+    {mitre && (
+      <Alert
+        type="info"
+        style={{ marginBottom: 12 }}
+        content={`正在按 MITRE ATT&CK 技术 ${mitre} 过滤检测规则（命中 ${filteredTotal} 条）`}
+        action={<Space size={6}>
+          <Button size="mini" type="text" onClick={() => navigate('/alerts?tab=mitre')}>返回 ATT&amp;CK 矩阵</Button>
+          <Button size="mini" type="text" onClick={() => setFilterParams({ mitre: undefined })}>取消技术过滤</Button>
+        </Space>}
+      />
+    )}
+
+    <div className="table-panel">
+      <Table
+        rowKey="id"
+        loading={query.isLoading}
+        data={items}
+        columns={columns}
+        pagination={{ pageSize: 20 }}
+        scroll={{ x: 1180 }}
+        noDataElement={
+          <Empty
+            description={
+              <Space direction="vertical" size={8} align="center">
+                <span>{hasFilters ? '没有符合筛选条件的检测规则' : '暂无检测规则'}</span>
+                <Space wrap>
+                  {hasFilters ? (
+                    <Button
+                      size="small"
+                      onClick={() => {
+                        setSearch('');
+                        setMitreDraft('');
+                        setFilterParams({ category: undefined, severity: undefined, mitre: undefined, search: undefined });
+                      }}
+                    >
+                      清除筛选
+                    </Button>
+                  ) : (
+                    role === 'admin' && (
+                      <>
+                        <Button size="small" type="primary" icon={<IconPlus />} onClick={() => open()}>自定义规则</Button>
+                        <Button size="small" icon={<IconUpload />} loading={importer.isPending} onClick={() => importer.mutate()}>同步内置规则</Button>
+                      </>
+                    )
+                  )}
+                </Space>
+              </Space>
+            }
+          />
+        }
+      />
+    </div>
+
+    <Modal title={editing ? '编辑检测规则' : '创建检测规则'} visible={visible} style={{ width: 880, maxWidth: 'calc(100vw - 24px)' }} confirmLoading={save.isPending} onOk={() => save.mutate()} onCancel={() => setVisible(false)}>
+      {editing?.validation_error && <Alert type="warning" content={`原始规则未自动启用：${editing.validation_error}。保存后将按当前特征与布尔条件重新校验并启用。`} style={{ marginBottom: 14 }} />}
+      <div className="rule-form-grid">
+        <label>规则标识<Input value={draft.key} disabled={!!editing} onChange={(key) => setDraft({ ...draft, key })} placeholder="例: custom:web-example" /></label>
+        <label>规则名称<Input value={draft.name} onChange={(name) => setDraft({ ...draft, name })} placeholder="例: Web 管理后台未授权探测" /></label>
+        <label>风险级别<Select value={draft.severity} onChange={(severityVal) => setDraft({ ...draft, severity: severityVal })} options={RISK_LEVELS.map((value) => ({ label: riskMeta(value).label, value }))} /></label>
+        <label>规则分类（可选）<Select allowClear allowCreate showSearch value={draft.category || undefined} onChange={(val) => setDraft({ ...draft, category: val || '' })} placeholder="选择或输入分类标识" options={DETECTION_RULE_CATEGORIES.map((c) => ({ value: c.value, label: `${c.label} (${c.value})` }))} /></label>
+        <label>MITRE ATT&amp;CK 技术（可选）<Input value={draft.mitre_text} onChange={(mitre_text) => setDraft({ ...draft, mitre_text })} allowClear placeholder="例: T1190, T1059.004" /></label>
+        <label>MITRE Engage 活动（可选）<Input value={draft.engage_text} onChange={(engage_text) => setDraft({ ...draft, engage_text })} allowClear placeholder="例: EAC0005" /></label>
+        <label className="rule-description">描述<Input.TextArea value={draft.description} onChange={(description) => setDraft({ ...draft, description })} autoSize={{ minRows: 2, maxRows: 4 }} /></label>
+        <label className="rule-condition">YARA 布尔条件（可选）<Input value={draft.condition} onChange={(condition) => setDraft({ ...draft, condition })} allowClear placeholder="留空默认全部命中，如 $p1 and any of ($s*)" /></label>
+      </div>
       <div className="rule-scope"><Space><Switch checked={draft.enabled} onChange={(enabled) => setDraft({ ...draft, enabled })} />总开关<Switch checked={draft.agent_enabled} onChange={(agent_enabled) => setDraft({ ...draft, agent_enabled })} />Agent 本地匹配<Switch checked={draft.server_enabled} onChange={(server_enabled) => setDraft({ ...draft, server_enabled })} />Server 二次确认</Space></div>
-      <div className="pattern-head"><Typography.Title heading={6}>匹配特征（全部命中）</Typography.Title><Button size="small" icon={<IconPlus />} onClick={() => setDraft({ ...draft, patterns: [...draft.patterns, emptyPattern()] })}>增加特征</Button></div>
+      <div className="pattern-head"><Typography.Title heading={6}>{draft.condition.trim() ? '匹配特征（按布尔条件求值）' : '匹配特征（默认全部命中）'}</Typography.Title><Button size="small" icon={<IconPlus />} onClick={() => setDraft({ ...draft, patterns: [...draft.patterns, emptyPattern()] })}>增加特征</Button></div>
       <div className="pattern-labels"><span>特征标识</span><span>数据范围</span><span>运算</span><span>匹配内容</span><span>次数</span><span>忽略大小写</span><span /></div>
-      <div className="pattern-list">{draft.patterns.map((pattern: Pattern, index: number) => <div className="pattern-row" key={`${pattern.id}-${index}`}><Input value={pattern.id} onChange={(id) => patchPattern(index, { id })} placeholder="特征标识" /><Select value={pattern.field} onChange={(field) => patchPattern(index, { field })} options={[['raw', '完整请求包'], ['method', '请求方法'], ['path', '请求路径'], ['headers', '请求头'], ['body', '请求正文'], ['event_type', '事件类型'], ['service', '蜜罐服务']].map(([value, label]) => ({ value, label }))} /><Select value={pattern.operator} onChange={(operator) => patchPattern(index, { operator })} options={[{ value: 'contains', label: '包含' }, { value: 'regexp', label: '正则' }]} /><Input value={pattern.value} onChange={(value) => patchPattern(index, { value })} placeholder="匹配值 / RE2 表达式" /><InputNumber min={1} max={100} value={pattern.min_count || 1} onChange={(value) => patchPattern(index, { min_count: Number(value) || 1 })} style={{ width: 82 }} /><Switch checked={!!pattern.nocase} onChange={(nocase) => patchPattern(index, { nocase })} /><Button type="text" status="danger" icon={<IconDelete />} disabled={draft.patterns.length === 1} onClick={() => setDraft({ ...draft, patterns: draft.patterns.filter((_: Pattern, position: number) => position !== index) })} /></div>)}</div>
+      <div className="pattern-list">{draft.patterns.map((pattern: Pattern, index: number) => <div className="pattern-row" key={`${pattern.id}-${index}`}><Input value={pattern.id} onChange={(id) => patchPattern(index, { id })} placeholder="特征标识" /><Select value={pattern.field} onChange={(field) => patchPattern(index, { field })} options={[['raw', '完整请求包'], ['method', '请求方法'], ['path', '请求路径'], ['headers', '请求头'], ['body', '请求正文'], ['event_type', '事件类型'], ['service', '蜜罐服务']].map(([value, label]) => ({ value, label }))} /><Select value={pattern.operator} onChange={(operator) => patchPattern(index, { operator, ...(operator === 'hex' ? { nocase: false } : {}) })} options={[{ value: 'contains', label: '包含' }, { value: 'regexp', label: '正则' }, { value: 'hex', label: '十六进制通配' }]} /><Input value={pattern.value} onChange={(value) => patchPattern(index, { value })} placeholder={patternPlaceholder(pattern.operator)} /><InputNumber min={1} max={100} value={pattern.min_count || 1} onChange={(value) => patchPattern(index, { min_count: Number(value) || 1 })} style={{ width: 82 }} /><Switch checked={pattern.operator !== 'hex' && !!pattern.nocase} disabled={pattern.operator === 'hex'} onChange={(nocase) => patchPattern(index, { nocase })} /><Button type="text" status="danger" icon={<IconDelete />} disabled={draft.patterns.length === 1} onClick={() => setDraft({ ...draft, patterns: draft.patterns.filter((_: Pattern, position: number) => position !== index) })} /></div>)}</div>
     </Modal>
   </>;
 }

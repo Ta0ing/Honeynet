@@ -324,8 +324,39 @@ type proxyAttributedConn struct {
 	attr       connAttribution
 }
 
+// WrapProxyAttributedConn wraps conn with explicit remote/local endpoint
+// attribution and provenance metadata so external L4 streams (such as edge_lite
+// -> sandbox tunnels in Wave 3) integrate directly with JA3/HASSH extraction
+// and pot event attribution without altering or pre-reading initial wire bytes.
+func WrapProxyAttributedConn(conn net.Conn, remoteAddr, localAddr net.Addr, proxyPeer netip.Addr, provenance *protocol.Provenance) net.Conn {
+	if conn == nil {
+		return nil
+	}
+	var provCopy *protocol.Provenance
+	if provenance != nil {
+		copied := *provenance
+		provCopy = &copied
+	}
+	var peer netip.Addr
+	if proxyPeer.IsValid() {
+		peer = proxyPeer.Unmap().WithZone("")
+	}
+	return &proxyAttributedConn{
+		Conn:       conn,
+		remoteAddr: remoteAddr,
+		localAddr:  localAddr,
+		attr: connAttribution{
+			ProxyPeer:  peer,
+			Provenance: provCopy,
+		},
+	}
+}
+
 func (c *proxyAttributedConn) Read(p []byte) (int, error) {
-	return c.reader.Read(p)
+	if c.reader != nil {
+		return c.reader.Read(p)
+	}
+	return c.Conn.Read(p)
 }
 
 func (c *proxyAttributedConn) RemoteAddr() net.Addr {

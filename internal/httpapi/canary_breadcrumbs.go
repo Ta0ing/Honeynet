@@ -2,13 +2,20 @@ package httpapi
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/hmac"
+	"crypto/md5"
 	"crypto/rand"
+	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -17,31 +24,38 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/honeynet/honeynet/internal/agent/protocol"
 	"github.com/honeynet/honeynet/internal/analytics"
 	"github.com/honeynet/honeynet/internal/decoyconfig"
 	"github.com/honeynet/honeynet/internal/store"
+	"github.com/honeynet/honeynet/internal/vault"
+	gossh "golang.org/x/crypto/ssh"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 )
 
 var genericUsernames = map[string]struct{}{
-	"root": {}, "admin": {}, "administrator": {}, "user": {}, "guest": {},
+	"root": {}, "admin": {}, "administrator": {}, "administr": {}, "user": {}, "guest": {},
 	"test": {}, "postgres": {}, "mysql": {}, "redis": {}, "git": {},
 	"ubuntu": {}, "centos": {}, "debian": {}, "oracle": {}, "sa": {},
 	"ftp": {}, "anonymous": {}, "operator": {}, "support": {}, "backup": {},
 }
 
 type canaryRuntime struct {
-	mu           sync.RWMutex
-	loaded       bool
-	bySecretHash map[string][]store.CanaryBreadcrumb
-	bySSHKeyFP   map[string][]store.CanaryBreadcrumb
-	byURLPath    map[string][]store.CanaryBreadcrumb
-	byUsername   map[string][]store.CanaryBreadcrumb
+	mu                sync.RWMutex
+	loaded            bool
+	bySecretHash      map[string][]store.CanaryBreadcrumb
+	bySSHKeyFP        map[string][]store.CanaryBreadcrumb
+	byURLPath         map[string][]store.CanaryBreadcrumb
+	byUsername        map[string][]store.CanaryBreadcrumb
+	byUsernameLower   map[string][]store.CanaryBreadcrumb
+	byUsernamePrefix9 map[string][]store.CanaryBreadcrumb
+	mysqlCandidates   []store.CanaryBreadcrumb
+	ntlmCandidates    []store.CanaryBreadcrumb
 }
 
 func (a *API) ensureCanaryRuntime() *canaryRuntime {
@@ -78,6 +92,10 @@ func (a *API) loadCanarySnapshot() *canaryRuntime {
 	rt.bySSHKeyFP = map[string][]store.CanaryBreadcrumb{}
 	rt.byURLPath = map[string][]store.CanaryBreadcrumb{}
 	rt.byUsername = map[string][]store.CanaryBreadcrumb{}
+	rt.byUsernameLower = map[string][]store.CanaryBreadcrumb{}
+	rt.byUsernamePrefix9 = map[string][]store.CanaryBreadcrumb{}
+	rt.mysqlCandidates = nil
+	rt.ntlmCandidates = nil
 	if a.db == nil {
 		rt.loaded = true
 		return rt
@@ -94,6 +112,12 @@ func (a *API) loadCanarySnapshot() *canaryRuntime {
 			h := strings.ToLower(strings.TrimSpace(bc.SecretHash))
 			rt.bySecretHash[h] = append(rt.bySecretHash[h], bc)
 		}
+		if strings.TrimSpace(bc.MySQLNativeHash) != "" {
+			rt.mysqlCandidates = append(rt.mysqlCandidates, bc)
+		}
+		if strings.TrimSpace(bc.NTHash) != "" {
+			rt.ntlmCandidates = append(rt.ntlmCandidates, bc)
+		}
 		if fp := strings.TrimSpace(bc.SSHKeyFingerprint); fp != "" {
 			rt.bySSHKeyFP[fp] = append(rt.bySSHKeyFP[fp], bc)
 		}
@@ -101,8 +125,16 @@ func (a *API) loadCanarySnapshot() *canaryRuntime {
 			rt.byURLPath[up] = append(rt.byURLPath[up], bc)
 		}
 		if u := strings.TrimSpace(bc.Username); u != "" {
-			if _, generic := genericUsernames[strings.ToLower(u)]; !generic {
+			uLow := strings.ToLower(u)
+			if _, generic := genericUsernames[uLow]; !generic {
 				rt.byUsername[u] = append(rt.byUsername[u], bc)
+				rt.byUsernameLower[uLow] = append(rt.byUsernameLower[uLow], bc)
+				if len(uLow) >= 9 {
+					p9 := uLow[:9]
+					if _, gen9 := genericUsernames[p9]; !gen9 {
+						rt.byUsernamePrefix9[p9] = append(rt.byUsernamePrefix9[p9], bc)
+					}
+				}
 			}
 		}
 	}
@@ -115,15 +147,183 @@ func sha256Hex(raw string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func clampVARCHAR(s string, maxChars int) string {
+	if maxChars <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= maxChars {
+		return s
+	}
+	count := 0
+	for idx := range s {
+		if count == maxChars {
+			return s[:idx]
+		}
+		count++
+	}
+	return s
+}
+
+func md4Sum(msg []byte) [16]byte {
+	return store.MD4Sum(msg)
+}
+
+func encodeUTF16LE(s string) []byte {
+	return store.EncodeUTF16LE(s)
+}
+
+func ntlmHashHex(secret string) string {
+	if secret == "" {
+		sum := store.MD4Sum(nil)
+		return hex.EncodeToString(sum[:])
+	}
+	return store.NTLMHashHex(secret)
+}
+
+func mysqlNativePasswordHashHex(secret string) string {
+	return store.MySQLNativePasswordHashHex(secret)
+}
+
+func verifyMySQLNativeChallenge(stage2Hex string, salt, authResponse []byte) bool {
+	trimmed := strings.TrimSpace(stage2Hex)
+	if len(trimmed) != 40 || strings.EqualFold(trimmed, store.EmptyMySQLNativeHashHex) {
+		return false
+	}
+	if len(salt) != 20 || len(authResponse) != 20 {
+		return false
+	}
+	stage2, err := hex.DecodeString(trimmed)
+	if err != nil || len(stage2) != 20 {
+		return false
+	}
+	h := sha1.New()
+	_, _ = h.Write(salt)
+	_, _ = h.Write(stage2)
+	scramble := h.Sum(nil)
+	var candidateStage1 [20]byte
+	for i := 0; i < 20; i++ {
+		candidateStage1[i] = authResponse[i] ^ scramble[i]
+	}
+	computedStage2 := sha1.Sum(candidateStage1[:])
+	return subtle.ConstantTimeCompare(computedStage2[:], stage2) == 1
+}
+
+func hmacMD5Sum(key, data []byte) []byte {
+	mac := hmac.New(md5.New, key)
+	_, _ = mac.Write(data)
+	return mac.Sum(nil)
+}
+
+func verifyNTLMv2Challenge(ntHashHex, username, domain string, serverChallenge, ntResponse []byte) bool {
+	trimmed := strings.TrimSpace(ntHashHex)
+	if len(trimmed) != 32 || strings.EqualFold(trimmed, store.EmptyNTHashHex) {
+		return false
+	}
+	if len(serverChallenge) != 8 || len(ntResponse) < 17 {
+		return false
+	}
+	ntHash, err := hex.DecodeString(trimmed)
+	if err != nil || len(ntHash) != 16 {
+		return false
+	}
+	ntProofStr := ntResponse[:16]
+	clientBlob := ntResponse[16:]
+	challengeAndBlob := make([]byte, 8+len(clientBlob))
+	copy(challengeAndBlob[:8], serverChallenge)
+	copy(challengeAndBlob[8:], clientBlob)
+
+	checkPair := func(u, d string) bool {
+		respKey := hmacMD5Sum(ntHash, encodeUTF16LE(strings.ToUpper(u)+d))
+		proof := hmacMD5Sum(respKey, challengeAndBlob)
+		return subtle.ConstantTimeCompare(proof, ntProofStr) == 1
+	}
+
+	if checkPair(username, domain) {
+		return true
+	}
+	if domain != "" {
+		if checkPair(username, "") || checkPair(username, strings.ToUpper(domain)) {
+			return true
+		}
+	}
+	if domPart, userPart, cut := strings.Cut(username, `\`); cut && userPart != "" {
+		if checkPair(userPart, domPart) || checkPair(userPart, "") {
+			return true
+		}
+	}
+	if userPart, domPart, cut := strings.Cut(username, "@"); cut && userPart != "" {
+		if checkPair(userPart, domPart) || checkPair(userPart, "") {
+			return true
+		}
+	}
+	return false
+}
+
+func payloadAuthString(payloadMap map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := payloadMap[k].(string); ok {
+			if trimmed := strings.TrimSpace(v); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	if rawAuth, exists := payloadMap[protocol.AuthAttemptKey]; exists && rawAuth != nil {
+		var authMap map[string]any
+		switch typed := rawAuth.(type) {
+		case map[string]any:
+			authMap = typed
+		case json.RawMessage:
+			_ = json.Unmarshal(typed, &authMap)
+		case []byte:
+			_ = json.Unmarshal(typed, &authMap)
+		}
+		for _, k := range keys {
+			if v, ok := authMap[k].(string); ok {
+				if trimmed := strings.TrimSpace(v); trimmed != "" {
+					return trimmed
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func isBreadcrumbActiveAt(bc store.CanaryBreadcrumb, eventTime time.Time) bool {
+	if bc.Status == "revoked" || bc.Status == "expired" {
+		return false
+	}
+	if bc.ExpiresAt != nil && !eventTime.Before(*bc.ExpiresAt) {
+		return false
+	}
+	return true
+}
+
 func pickActiveBreadcrumb(candidates []store.CanaryBreadcrumb, eventTime time.Time) (store.CanaryBreadcrumb, bool) {
 	for _, bc := range candidates {
-		if bc.Status == "revoked" || bc.Status == "expired" {
+		if isBreadcrumbActiveAt(bc, eventTime) {
+			return bc, true
+		}
+	}
+	return store.CanaryBreadcrumb{}, false
+}
+
+func pickUnambiguousActiveBreadcrumb(candidates []store.CanaryBreadcrumb, eventTime time.Time) (store.CanaryBreadcrumb, bool) {
+	var chosen store.CanaryBreadcrumb
+	matchedCount := 0
+	for _, bc := range candidates {
+		if !isBreadcrumbActiveAt(bc, eventTime) {
 			continue
 		}
-		if bc.ExpiresAt != nil && !eventTime.Before(*bc.ExpiresAt) {
-			continue
+		if matchedCount > 0 && bc.ID != chosen.ID {
+			return store.CanaryBreadcrumb{}, false
 		}
-		return bc, true
+		if matchedCount == 0 {
+			chosen = bc
+			matchedCount = 1
+		}
+	}
+	if matchedCount == 1 {
+		return chosen, true
 	}
 	return store.CanaryBreadcrumb{}, false
 }
@@ -136,7 +336,8 @@ func (a *API) attributeCanaryOnIngest(payloadMap map[string]any, eventTags *[]st
 	}
 	rt := a.loadCanarySnapshot()
 	rt.mu.RLock()
-	empty := len(rt.bySecretHash) == 0 && len(rt.bySSHKeyFP) == 0 && len(rt.byURLPath) == 0 && len(rt.byUsername) == 0
+	empty := len(rt.bySecretHash) == 0 && len(rt.bySSHKeyFP) == 0 && len(rt.byURLPath) == 0 &&
+		len(rt.byUsername) == 0 && len(rt.mysqlCandidates) == 0 && len(rt.ntlmCandidates) == 0
 	if empty {
 		rt.mu.RUnlock()
 		return false
@@ -177,6 +378,80 @@ func (a *API) attributeCanaryOnIngest(payloadMap map[string]any, eventTags *[]st
 			}
 		}
 		if !found && tryHash(auth.Username, "username") {
+		}
+	}
+
+	// Cryptographic challenge-response attribution for MySQL mysql_native_password.
+	if !found && len(rt.mysqlCandidates) > 0 {
+		saltHex := payloadAuthString(payloadMap, "salt")
+		authRespHex := payloadAuthString(payloadMap, "auth_response")
+		if len(saltHex) == 40 && len(authRespHex) == 40 {
+			saltBytes, saltErr := hex.DecodeString(saltHex)
+			respBytes, respErr := hex.DecodeString(authRespHex)
+			if saltErr == nil && respErr == nil {
+				checkedID := map[string]struct{}{}
+				if auth.Username != "" {
+					for _, bc := range rt.byUsernameLower[strings.ToLower(auth.Username)] {
+						checkedID[bc.ID] = struct{}{}
+						if isBreadcrumbActiveAt(bc, eventTime) && verifyMySQLNativeChallenge(bc.MySQLNativeHash, saltBytes, respBytes) {
+							matched, matchedField, found = bc, "mysql_challenge", true
+							break
+						}
+					}
+				}
+				if !found {
+					for _, bc := range rt.mysqlCandidates {
+						if _, seen := checkedID[bc.ID]; seen || !isBreadcrumbActiveAt(bc, eventTime) {
+							continue
+						}
+						if verifyMySQLNativeChallenge(bc.MySQLNativeHash, saltBytes, respBytes) {
+							matched, matchedField, found = bc, "mysql_challenge", true
+							break
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// Cryptographic challenge-response attribution for SMB NTLMv2.
+	if !found && len(rt.ntlmCandidates) > 0 {
+		chalHex := payloadAuthString(payloadMap, "server_challenge")
+		ntRespHex := payloadAuthString(payloadMap, "nt_response")
+		if len(chalHex) == 16 && len(ntRespHex) >= 34 && len(ntRespHex)%2 == 0 {
+			chalBytes, chalErr := hex.DecodeString(chalHex)
+			ntRespBytes, respErr := hex.DecodeString(ntRespHex)
+			if chalErr == nil && respErr == nil {
+				ntUser := auth.Username
+				if ntUser == "" {
+					ntUser = payloadAuthString(payloadMap, "username", "user")
+				}
+				ntDomain := payloadAuthString(payloadMap, "domain")
+				if ntDomain == "" {
+					ntDomain = auth.Domain
+				}
+				checkedID := map[string]struct{}{}
+				if ntUser != "" {
+					for _, bc := range rt.byUsernameLower[strings.ToLower(ntUser)] {
+						checkedID[bc.ID] = struct{}{}
+						if isBreadcrumbActiveAt(bc, eventTime) && verifyNTLMv2Challenge(bc.NTHash, ntUser, ntDomain, chalBytes, ntRespBytes) {
+							matched, matchedField, found = bc, "ntlmv2_challenge", true
+							break
+						}
+					}
+				}
+				if !found {
+					for _, bc := range rt.ntlmCandidates {
+						if _, seen := checkedID[bc.ID]; seen || !isBreadcrumbActiveAt(bc, eventTime) {
+							continue
+						}
+						if verifyNTLMv2Challenge(bc.NTHash, ntUser, ntDomain, chalBytes, ntRespBytes) {
+							matched, matchedField, found = bc, "ntlmv2_challenge", true
+							break
+						}
+					}
+				}
+			}
 		}
 	}
 
@@ -234,6 +509,17 @@ func (a *API) attributeCanaryOnIngest(payloadMap map[string]any, eventTags *[]st
 	if !found && hasAuth && auth.Username != "" {
 		if bc, ok := pickActiveBreadcrumb(rt.byUsername[auth.Username], eventTime); ok {
 			matched, matchedField, found = bc, "username", true
+		} else {
+			source := payloadAuthString(payloadMap, "source")
+			isRDP := auth.Protocol == "rdp" || strings.EqualFold(source, "mstshash-cookie") || strings.HasPrefix(strings.ToLower(eventType), "rdp.")
+			if isRDP && len(auth.Username) == 9 {
+				uLow := strings.ToLower(auth.Username)
+				if _, generic := genericUsernames[uLow]; !generic {
+					if bc, ok := pickUnambiguousActiveBreadcrumb(rt.byUsernamePrefix9[uLow], eventTime); ok {
+						matched, matchedField, found = bc, "username", true
+					}
+				}
+			}
 		}
 	}
 	rt.mu.RUnlock()
@@ -299,7 +585,7 @@ func (a *API) processCanaryPivotEffects(tx *gorm.DB, event store.AttackEvent) (*
 			"status":            "triggered",
 			"hit_count":         gorm.Expr("hit_count + 1"),
 			"last_triggered_at": event.Timestamp,
-			"last_attacker_ip":  event.SrcIP,
+			"last_attacker_ip":  clampVARCHAR(event.SrcIP, 64),
 			"last_event_id":     event.EventID,
 			"revision":          bc.Revision + 1,
 		}
@@ -344,13 +630,13 @@ func (a *API) processCanaryPivotEffects(tx *gorm.DB, event store.AttackEvent) (*
 		EventID:     event.EventID,
 		RuleID:      "canary_pivot",
 		Fingerprint: fingerprint,
-		Title:       fmt.Sprintf("染色蜜饵横向移动告警：失陷源 %s -> %s", patientZero, svcLabel),
+		Title:       clampVARCHAR(fmt.Sprintf("追踪令牌横向移动告警：泄露源节点 %s -> %s", patientZero, svcLabel), 255),
 		Level:       "critical",
 		Status:      "new",
-		SourceIP:    event.SrcIP,
+		SourceIP:    clampVARCHAR(event.SrcIP, 64),
 		NodeID:      event.NodeID,
-		Service:     event.Service,
-		Description: fmt.Sprintf("攻击跳板 %s 使用植入于失陷源节点 %s 蜜饵路径 %s 的染色凭据（匹配字段 %s / %s）横向访问蜜罐 %s:%d", event.SrcIP, patientZero, pathLabel, attr.MatchedField, attr.TokenKind, event.DstIP, event.DstPort),
+		Service:     clampVARCHAR(event.Service, 64),
+		Description: clampVARCHAR(fmt.Sprintf("攻击跳板 %s 使用植入于泄露源节点 %s 诱饵路径 %s 的追踪令牌（匹配字段 %s / %s）横向访问蜜罐 %s:%d", event.SrcIP, patientZero, pathLabel, attr.MatchedField, attr.TokenKind, event.DstIP, event.DstPort), 1024),
 	}
 	res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&alert)
 	if res.Error != nil {
@@ -423,6 +709,18 @@ func normalizeCanaryKindAndFormat(rawKind, rawFormat string) (tokenKind string, 
 		tokenKind, templateFormat = "db_password", "db_profile"
 	case "rdp_profile":
 		tokenKind, templateFormat = "password", "rdp_profile"
+	case "aws_credentials":
+		tokenKind, templateFormat = "api_token", "aws_credentials"
+	case "docker_config":
+		tokenKind, templateFormat = "api_token", "docker_config"
+	case "spring_application_yml":
+		tokenKind, templateFormat = "db_password", "spring_application_yml"
+	case "shell_history":
+		tokenKind, templateFormat = "password", "shell_history"
+	case "npmrc":
+		tokenKind, templateFormat = "api_token", "npmrc"
+	case "terraform_tfstate":
+		tokenKind, templateFormat = "db_password", "terraform_tfstate"
 	case "file", "credential":
 		tokenKind, templateFormat = "password", k
 	case "":
@@ -444,29 +742,130 @@ func normalizeCanaryKindAndFormat(rawKind, rawFormat string) (tokenKind string, 
 	return tokenKind, templateFormat, true
 }
 
-func generateCanaryToken(tokenKind string) (secret string, sshFP string, defaultUser string, err error) {
+const (
+	canaryUpperChars   = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+	canaryLowerChars   = "abcdefghijkmnopqrstuvwxyz"
+	canaryDigitChars   = "23456789"
+	canarySpecialChars = "!$%*-_+"
+	canaryBase62Chars  = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+)
+
+func generateEnterprisePassword(length int) (string, error) {
+	if length < 16 {
+		length = 24
+	}
+	all := canaryUpperChars + canaryLowerChars + canaryDigitChars + canarySpecialChars
+	raw := make([]byte, length)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	out := make([]byte, length)
+	// Guarantee mixed-case + digit + safe enterprise punctuation with zero "cny_" watermark.
+	out[0] = canaryUpperChars[int(raw[0])%len(canaryUpperChars)]
+	out[1] = canaryLowerChars[int(raw[1])%len(canaryLowerChars)]
+	out[2] = canaryDigitChars[int(raw[2])%len(canaryDigitChars)]
+	out[3] = canarySpecialChars[int(raw[3])%len(canarySpecialChars)]
+	for i := 4; i < length; i++ {
+		out[i] = all[int(raw[i])%len(all)]
+	}
+	// Deterministic Fisher-Yates shuffle using additional random bytes.
+	shuf := make([]byte, length)
+	if _, err := rand.Read(shuf); err != nil {
+		return "", err
+	}
+	for i := length - 1; i > 0; i-- {
+		j := int(shuf[i]) % (i + 1)
+		out[i], out[j] = out[j], out[i]
+	}
+	s := string(out)
+	if strings.Contains(strings.ToLower(s), "cny_") {
+		s = strings.ReplaceAll(strings.ReplaceAll(s, "cny_", "prd_"), "CNY_", "PRD_")
+	}
+	return s, nil
+}
+
+func randomCharsetString(charset string, length int) (string, error) {
+	raw := make([]byte, length)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	out := make([]byte, length)
+	for i := range raw {
+		out[i] = charset[int(raw[i])%len(charset)]
+	}
+	return string(out), nil
+}
+
+func generateCanaryToken(tokenKind string) (secret string, sshFP string, sshPrivPEM string, defaultUser string, err error) {
 	buf := make([]byte, 16)
 	if _, err := rand.Read(buf); err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	hexPart := hex.EncodeToString(buf)
 	shortSuffix := hexPart[:8]
 
 	switch tokenKind {
 	case "ssh_key":
-		fpRaw := sha256.Sum256(buf)
-		sshFP = "SHA256:" + strings.TrimRight(base64.StdEncoding.EncodeToString(fpRaw[:]), "=")
-		return "cny_ssh_" + hexPart[:20], sshFP, "svc_bastion_" + shortSuffix, nil
+		defaultUser = "ops_" + shortSuffix
+		pub, priv, genErr := ed25519.GenerateKey(rand.Reader)
+		if genErr != nil {
+			return "", "", "", "", genErr
+		}
+		sshPub, pubErr := gossh.NewPublicKey(pub)
+		if pubErr != nil {
+			return "", "", "", "", pubErr
+		}
+		sshFP = gossh.FingerprintSHA256(sshPub)
+		pemBlock, pemErr := gossh.MarshalPrivateKey(priv, defaultUser+"@prod-bastion")
+		if pemErr != nil {
+			return "", "", "", "", pemErr
+		}
+		sshPrivPEM = string(pem.EncodeToMemory(pemBlock))
+		return sshPrivPEM, sshFP, sshPrivPEM, defaultUser, nil
+
 	case "kube_token":
-		return "cny_k8s_" + hexPart[:24], "", "system:serviceaccount:prod:deploy-" + shortSuffix, nil
+		defaultUser = "system:serviceaccount:prod:deploy-" + shortSuffix
+		headerJSON := `{"alg":"RS256","kid":"k8s-sa-` + shortSuffix + `"}`
+		claimsJSON := fmt.Sprintf(
+			`{"iss":"kubernetes/serviceaccount","kubernetes.io/serviceaccount/namespace":"prod","kubernetes.io/serviceaccount/service-account.name":"deploy-%s","sub":%q,"jti":%q}`,
+			shortSuffix, defaultUser, hexPart,
+		)
+		sigBytes := make([]byte, 48)
+		if _, err := rand.Read(sigBytes); err != nil {
+			return "", "", "", "", err
+		}
+		jwtTok := base64.RawURLEncoding.EncodeToString([]byte(headerJSON)) + "." +
+			base64.RawURLEncoding.EncodeToString([]byte(claimsJSON)) + "." +
+			base64.RawURLEncoding.EncodeToString(sigBytes)
+		return jwtTok, "", "", defaultUser, nil
+
 	case "git_pat":
-		return "cny_pat_" + hexPart[:24], "", "ci_release_" + shortSuffix, nil
+		patBody, patErr := randomCharsetString(canaryBase62Chars+"_-", 26)
+		if patErr != nil {
+			return "", "", "", "", patErr
+		}
+		return "glpat-" + patBody, "", "", "ci_" + shortSuffix, nil
+
 	case "db_password":
-		return "cny_db_" + hexPart[:20], "", "app_ro_" + shortSuffix, nil
+		pw, pwErr := generateEnterprisePassword(24)
+		if pwErr != nil {
+			return "", "", "", "", pwErr
+		}
+		return pw, "", "", "db_" + shortSuffix, nil
+
 	case "api_token":
-		return "cny_api_" + hexPart[:22], "", "svc_api_" + shortSuffix, nil
+		apiBody, apiErr := randomCharsetString(canaryBase62Chars, 32)
+		if apiErr != nil {
+			return "", "", "", "", apiErr
+		}
+		return "sk_live_" + apiBody, "", "", "api_" + shortSuffix, nil
+
 	default:
-		return "cny_pw_" + hexPart[:20], "", "svc_ops_" + shortSuffix, nil
+		pw, pwErr := generateEnterprisePassword(24)
+		if pwErr != nil {
+			return "", "", "", "", pwErr
+		}
+		return pw, "", "", "svc_" + shortSuffix, nil
 	}
 }
 
@@ -482,13 +881,25 @@ func defaultCanaryPath(templateFormat, shortID string) string {
 		return "/tmp/honeynet-decoy/database_" + shortID + ".ini"
 	case "rdp_profile":
 		return "/tmp/honeynet-decoy/jumpserver_" + shortID + ".rdp"
+	case "aws_credentials":
+		return "/tmp/honeynet-decoy/aws_credentials_" + shortID
+	case "docker_config":
+		return "/tmp/honeynet-decoy/docker_config_" + shortID + ".json"
+	case "spring_application_yml":
+		return "/tmp/honeynet-decoy/application-prod_" + shortID + ".yml"
+	case "shell_history":
+		return "/tmp/honeynet-decoy/.bash_history_" + shortID
+	case "npmrc":
+		return "/tmp/honeynet-decoy/.npmrc_" + shortID
+	case "terraform_tfstate":
+		return "/tmp/honeynet-decoy/terraform_" + shortID + ".tfstate"
 	default:
 		return "/tmp/honeynet-decoy/.env." + shortID
 	}
 }
 
 func expireDueCanaryBreadcrumbs(db *gorm.DB, now time.Time) {
-	if db == nil {
+	if db == nil || !dbHasTable(db, &store.CanaryBreadcrumb{}) {
 		return
 	}
 	expCol, expBound := sqlClock(db, "expires_at")
@@ -609,7 +1020,7 @@ func (a *API) listCanaryBreadcrumbs(c *gin.Context) {
 	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
-		fail(c, http.StatusServiceUnavailable, "CANARY_UNAVAILABLE", "诱捕信标列表暂不可用")
+		fail(c, http.StatusServiceUnavailable, "CANARY_UNAVAILABLE", "追踪令牌列表暂不可用")
 		return
 	}
 	var items []store.CanaryBreadcrumb
@@ -644,8 +1055,15 @@ type createCanaryInput struct {
 
 func (a *API) mintCanaryBreadcrumb(tx *gorm.DB, in createCanaryInput) (store.CanaryBreadcrumb, string, string, *store.Decoy, int, string, string) {
 	name := strings.TrimSpace(in.Name)
-	if name == "" || len(name) > 128 {
-		return store.CanaryBreadcrumb{}, "", "", nil, http.StatusBadRequest, "INVALID_ARGUMENT", "信标名称须为 1-128 个字符"
+	if name == "" || utf8.RuneCountInString(name) > 128 {
+		return store.CanaryBreadcrumb{}, "", "", nil, http.StatusBadRequest, "INVALID_ARGUMENT", "追踪令牌名称须为 1-128 个字符"
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(in.Username)) > 256 ||
+		utf8.RuneCountInString(strings.TrimSpace(in.URLPath)) > 256 ||
+		utf8.RuneCountInString(strings.TrimSpace(in.TargetHost)) > 128 ||
+		utf8.RuneCountInString(strings.TrimSpace(in.DeployedPath)) > 1024 ||
+		utf8.RuneCountInString(strings.TrimSpace(in.Notes)) > 512 {
+		return store.CanaryBreadcrumb{}, "", "", nil, http.StatusBadRequest, "INVALID_ARGUMENT", "追踪令牌字段长度超出允许范围"
 	}
 	rawKind := in.TokenKind
 	if rawKind == "" {
@@ -657,7 +1075,7 @@ func (a *API) mintCanaryBreadcrumb(tx *gorm.DB, in createCanaryInput) (store.Can
 	}
 	tokenKind, templateFormat, validKind := normalizeCanaryKindAndFormat(rawKind, rawFormat)
 	if !validKind {
-		return store.CanaryBreadcrumb{}, "", "", nil, http.StatusBadRequest, "INVALID_TOKEN_KIND", "不支持的染色凭据或蜜饵模板类型"
+		return store.CanaryBreadcrumb{}, "", "", nil, http.StatusBadRequest, "INVALID_TOKEN_KIND", "不支持的追踪令牌或诱饵模板类型"
 	}
 	if in.TTLSeconds < 0 || in.TTLSeconds > 365*24*3600 {
 		return store.CanaryBreadcrumb{}, "", "", nil, http.StatusBadRequest, "INVALID_ARGUMENT", "TTL 超出允许范围"
@@ -670,7 +1088,7 @@ func (a *API) mintCanaryBreadcrumb(tx *gorm.DB, in createCanaryInput) (store.Can
 	var sourceNode store.Node
 	if strings.TrimSpace(in.SourceNodeID) != "" {
 		if err := tx.First(&sourceNode, "id = ?", strings.TrimSpace(in.SourceNodeID)).Error; err != nil {
-			return store.CanaryBreadcrumb{}, "", "", nil, http.StatusNotFound, "NODE_NOT_FOUND", "失陷源节点不存在"
+			return store.CanaryBreadcrumb{}, "", "", nil, http.StatusNotFound, "NODE_NOT_FOUND", "泄露源节点不存在"
 		}
 		if dID == "" {
 			dID = store.EffectiveDomainID(sourceNode.PrimaryDomainID)
@@ -686,7 +1104,7 @@ func (a *API) mintCanaryBreadcrumb(tx *gorm.DB, in createCanaryInput) (store.Can
 	if strings.TrimSpace(in.DecoyID) != "" {
 		var d store.Decoy
 		if err := tx.First(&d, "id = ?", strings.TrimSpace(in.DecoyID)).Error; err != nil {
-			return store.CanaryBreadcrumb{}, "", "", nil, http.StatusNotFound, "DECOY_NOT_FOUND", "关联蜜饵不存在"
+			return store.CanaryBreadcrumb{}, "", "", nil, http.StatusNotFound, "DECOY_NOT_FOUND", "关联诱饵不存在"
 		}
 		existingDecoy = &d
 		if sourceNode.ID == "" && d.NodeID != "" {
@@ -701,7 +1119,7 @@ func (a *API) mintCanaryBreadcrumb(tx *gorm.DB, in createCanaryInput) (store.Can
 	if targetPotID != "" {
 		var pot store.PotInstance
 		if err := tx.First(&pot, "id = ?", targetPotID).Error; err != nil {
-			return store.CanaryBreadcrumb{}, "", "", nil, http.StatusNotFound, "POT_NOT_FOUND", "目标诱捕蜜罐不存在"
+			return store.CanaryBreadcrumb{}, "", "", nil, http.StatusNotFound, "POT_NOT_FOUND", "目标蜜罐不存在"
 		}
 		targetService = pot.ServiceCode
 		if targetPort <= 0 {
@@ -725,32 +1143,47 @@ func (a *API) mintCanaryBreadcrumb(tx *gorm.DB, in createCanaryInput) (store.Can
 		return store.CanaryBreadcrumb{}, "", "", nil, http.StatusBadRequest, "INVALID_ARGUMENT", "目标端口无效"
 	}
 
-	genSecret, genFP, genUser, err := generateCanaryToken(tokenKind)
+	genSecret, genFP, genSSHPrivPEM, genUser, err := generateCanaryToken(tokenKind)
 	if err != nil {
-		return store.CanaryBreadcrumb{}, "", "", nil, http.StatusInternalServerError, "TOKEN_ERROR", "生成染色凭据失败"
+		return store.CanaryBreadcrumb{}, "", "", nil, http.StatusInternalServerError, "TOKEN_ERROR", "生成追踪令牌失败"
 	}
 	plainSecret := strings.TrimSpace(in.TokenValue)
+	sshPrivPEM := genSSHPrivPEM
 	if plainSecret == "" {
 		plainSecret = genSecret
+	} else if strings.Contains(plainSecret, "PRIVATE KEY-----") {
+		if !strings.HasSuffix(plainSecret, "\n") {
+			plainSecret += "\n"
+		}
+		sshPrivPEM = plainSecret
+		if signer, parseErr := gossh.ParsePrivateKey([]byte(plainSecret)); parseErr == nil && strings.TrimSpace(in.SSHKeyFP) == "" {
+			genFP = gossh.FingerprintSHA256(signer.PublicKey())
+		}
 	}
 	username := strings.TrimSpace(in.Username)
 	if username == "" {
 		username = genUser
 	}
 	sshFP := strings.TrimSpace(in.SSHKeyFP)
-	if sshFP == "" && tokenKind == "ssh_key" {
+	if sshFP == "" && (tokenKind == "ssh_key" || strings.Contains(plainSecret, "PRIVATE KEY-----")) {
 		sshFP = genFP
 	}
 	secretHash := sha256Hex(plainSecret)
 	var dupCount int64
 	if err := tx.Model(&store.CanaryBreadcrumb{}).Where("secret_hash = ? AND status IN ?", secretHash, []string{"active", "triggered"}).Count(&dupCount).Error; err == nil && dupCount > 0 {
-		return store.CanaryBreadcrumb{}, "", "", nil, http.StatusConflict, "TOKEN_COLLISION", "该染色令牌已存在于活跃信标台账中"
+		return store.CanaryBreadcrumb{}, "", "", nil, http.StatusConflict, "TOKEN_COLLISION", "该追踪令牌已存在"
 	}
 
 	prefix := plainSecret
-	if len(prefix) > 6 {
-		prefix = prefix[:6]
+	if strings.HasPrefix(prefix, "-----") && sshFP != "" {
+		prefix = sshFP
 	}
+	if len(prefix) > 15 {
+		prefix = prefix[:15]
+	}
+
+	mysqlNativeHash := store.MySQLNativePasswordHashHex(plainSecret)
+	ntHash := store.NTLMHashHex(plainSecret)
 
 	bc := store.CanaryBreadcrumb{
 		Base:              store.NewBase(),
@@ -760,6 +1193,8 @@ func (a *API) mintCanaryBreadcrumb(tx *gorm.DB, in createCanaryInput) (store.Can
 		TemplateFormat:    templateFormat,
 		Username:          username,
 		SecretHash:        secretHash,
+		MySQLNativeHash:   mysqlNativeHash,
+		NTHash:            ntHash,
 		TokenPrefix:       prefix,
 		SSHKeyFingerprint: sshFP,
 		URLPath:           strings.TrimSpace(in.URLPath),
@@ -784,16 +1219,20 @@ func (a *API) mintCanaryBreadcrumb(tx *gorm.DB, in createCanaryInput) (store.Can
 	if targetPort > 0 {
 		portStr = strconv.Itoa(targetPort)
 	}
-	renderSpec := decoyconfig.Spec{
-		Path:           bc.DeployedPath,
-		CanaryUsername: username,
-		CanarySecret:   plainSecret,
-		CanaryHost:     targetHost,
-		CanaryPort:     portStr,
-		CanaryToken:    plainSecret,
-		CreateParent:   true,
+	singleLineSecret := plainSecret
+	if strings.ContainsAny(singleLineSecret, "\r\n") {
+		singleLineSecret = ""
 	}
-	snippet := string(decoyconfig.RenderCanary(templateFormat, bc.ID, bc.Name, renderSpec))
+	renderSpec := decoyconfig.Spec{
+		Path:                bc.DeployedPath,
+		CanaryUsername:      username,
+		CanarySecret:        singleLineSecret,
+		CanaryHost:          targetHost,
+		CanaryPort:          portStr,
+		CanaryToken:         singleLineSecret,
+		CanarySSHPrivateKey: sshPrivPEM,
+		CreateParent:        true,
+	}
 
 	var autoDecoy *store.Decoy
 	if existingDecoy != nil {
@@ -801,6 +1240,7 @@ func (a *API) mintCanaryBreadcrumb(tx *gorm.DB, in createCanaryInput) (store.Can
 		if bc.DeployedPath == "" {
 			bc.DeployedPath = existingDecoy.ManagedPath
 		}
+		renderSpec.Path = bc.DeployedPath
 	} else if sourceNode.ID != "" && (bc.DeployedPath != "" || (in.CreateDecoy != nil && *in.CreateDecoy)) {
 		if bc.DeployedPath == "" {
 			bc.DeployedPath = defaultCanaryPath(templateFormat, bc.ID[:8])
@@ -809,7 +1249,7 @@ func (a *API) mintCanaryBreadcrumb(tx *gorm.DB, in createCanaryInput) (store.Can
 		decoyKind := templateFormat
 		if decoyKind == "credential" {
 			renderSpec.Username = username
-			renderSpec.Password = plainSecret
+			renderSpec.Password = firstNonEmptyString(singleLineSecret, "Prod#"+bc.ID[:8]+"!9xQv")
 		}
 		rawSpec, _ := json.Marshal(renderSpec)
 		normalizedCfg, cfgErr := normalizeDecoyConfig(decoyKind, rawSpec)
@@ -826,14 +1266,20 @@ func (a *API) mintCanaryBreadcrumb(tx *gorm.DB, in createCanaryInput) (store.Can
 			ActualStatus: "pending",
 		}
 		if err := tx.Create(&createdDecoy).Error; err != nil {
-			return store.CanaryBreadcrumb{}, "", "", nil, http.StatusInternalServerError, "CREATE_FAILED", "创建关联蜜饵失败"
+			return store.CanaryBreadcrumb{}, "", "", nil, http.StatusInternalServerError, "CREATE_FAILED", "创建关联诱饵失败"
 		}
 		bc.DecoyID = createdDecoy.ID
 		autoDecoy = &createdDecoy
 	}
 
+	snippet := string(decoyconfig.RenderCanary(templateFormat, bc.ID, bc.Name, renderSpec))
+	if sshPrivPEM != "" && !strings.Contains(snippet, sshPrivPEM) {
+		keyPath := decoyconfig.CompanionSSHKeyPath(renderSpec.Path)
+		snippet = strings.TrimRight(snippet, "\n") + "\n\n# Companion IdentityFile: " + keyPath + " (mode 0600)\n" + sshPrivPEM
+	}
+
 	if err := tx.Create(&bc).Error; err != nil {
-		return store.CanaryBreadcrumb{}, "", "", nil, http.StatusInternalServerError, "CREATE_FAILED", "创建诱捕信标失败"
+		return store.CanaryBreadcrumb{}, "", "", nil, http.StatusInternalServerError, "CREATE_FAILED", "创建追踪令牌失败"
 	}
 	return bc, plainSecret, snippet, autoDecoy, 0, "", ""
 }
@@ -842,7 +1288,7 @@ func (a *API) createCanaryBreadcrumb(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	var in createCanaryInput
 	if c.ShouldBindJSON(&in) != nil {
-		fail(c, http.StatusBadRequest, "INVALID_ARGUMENT", "诱捕信标请求格式无效")
+		fail(c, http.StatusBadRequest, "INVALID_ARGUMENT", "追踪令牌请求格式无效")
 		return
 	}
 	db := a.db.WithContext(c.Request.Context()).Session(&gorm.Session{Logger: logger.Discard})
@@ -867,7 +1313,7 @@ func (a *API) createCanaryBreadcrumb(c *gin.Context) {
 		return
 	}
 	if txErr != nil {
-		fail(c, http.StatusInternalServerError, "CREATE_FAILED", "创建诱捕信标失败")
+		fail(c, http.StatusInternalServerError, "CREATE_FAILED", "创建追踪令牌失败")
 		return
 	}
 	a.invalidateCanaryCache()
@@ -876,11 +1322,15 @@ func (a *API) createCanaryBreadcrumb(c *gin.Context) {
 	}
 	views := a.presentCanaryBreadcrumbs(db, []store.CanaryBreadcrumb{bc})
 	setAuditChange(c, "canary_breadcrumb", bc.ID, nil, gin.H{"token_kind": bc.TokenKind, "source_node_id": bc.SourceNodeID, "decoy_id": bc.DecoyID})
-	created(c, gin.H{
+	respDoc := gin.H{
 		"breadcrumb":       views[0],
 		"plaintext_token":  plainSecret,
 		"rendered_snippet": snippet,
-	})
+	}
+	if strings.Contains(plainSecret, "PRIVATE KEY-----") {
+		respDoc["ssh_private_key"] = plainSecret
+	}
+	created(c, respDoc)
 }
 
 func (a *API) revokeCanaryBreadcrumb(c *gin.Context) {
@@ -896,20 +1346,20 @@ func (a *API) revokeCanaryBreadcrumb(c *gin.Context) {
 	}
 	reason := strings.TrimSpace(in.Reason)
 	if reason == "" {
-		reason = "控制台手动吊销染色信标"
+		reason = "控制台手动吊销追踪令牌"
 	}
 	db := a.db.WithContext(c.Request.Context())
 	var bc store.CanaryBreadcrumb
 	if err := db.First(&bc, "id = ?", id).Error; err != nil {
-		fail(c, http.StatusNotFound, "BREADCRUMB_NOT_FOUND", "诱捕信标不存在")
+		fail(c, http.StatusNotFound, "BREADCRUMB_NOT_FOUND", "追踪令牌不存在")
 		return
 	}
 	if in.Revision > 0 && bc.Revision != in.Revision {
-		fail(c, http.StatusConflict, "REVISION_CONFLICT", "诱捕信标版本已变更，请刷新后重试")
+		fail(c, http.StatusConflict, "REVISION_CONFLICT", "追踪令牌版本已变更，请刷新后重试")
 		return
 	}
 	if bc.Status == "revoked" {
-		fail(c, http.StatusConflict, "BREADCRUMB_ALREADY_REVOKED", "该诱捕信标已处于吊销状态")
+		fail(c, http.StatusConflict, "BREADCRUMB_ALREADY_REVOKED", "该追踪令牌已处于吊销状态")
 		return
 	}
 	now := time.Now().UTC()
@@ -920,7 +1370,7 @@ func (a *API) revokeCanaryBreadcrumb(c *gin.Context) {
 		"revoke_reason": reason,
 		"revision":      bc.Revision + 1,
 	}).Error; err != nil {
-		fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "吊销诱捕信标失败")
+		fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "吊销追踪令牌失败")
 		return
 	}
 	_ = db.First(&bc, "id = ?", id).Error
@@ -936,13 +1386,13 @@ func (a *API) deleteCanaryBreadcrumb(c *gin.Context) {
 	db := a.db.WithContext(c.Request.Context())
 	var bc store.CanaryBreadcrumb
 	if err := db.First(&bc, "id = ?", id).Error; err != nil {
-		fail(c, http.StatusNotFound, "BREADCRUMB_NOT_FOUND", "诱捕信标不存在")
+		fail(c, http.StatusNotFound, "BREADCRUMB_NOT_FOUND", "追踪令牌不存在")
 		return
 	}
 	if revStr := strings.TrimSpace(c.Query("revision")); revStr != "" {
 		rev, err := strconv.ParseInt(revStr, 10, 64)
 		if err != nil || rev != bc.Revision {
-			fail(c, http.StatusConflict, "REVISION_CONFLICT", "诱捕信标版本已变更，请刷新后重试")
+			fail(c, http.StatusConflict, "REVISION_CONFLICT", "追踪令牌版本已变更，请刷新后重试")
 			return
 		}
 	}
@@ -950,17 +1400,114 @@ func (a *API) deleteCanaryBreadcrumb(c *gin.Context) {
 	if !force && bc.Status != "revoked" && bc.DecoyID != "" {
 		var decoy store.Decoy
 		if db.First(&decoy, "id = ?", bc.DecoyID).Error == nil && decoy.Status == "enabled" {
-			fail(c, http.StatusConflict, "BREADCRUMB_IN_USE", "信标仍绑定于启用中的蜜饵，请先吊销信标或停用蜜饵")
+			fail(c, http.StatusConflict, "BREADCRUMB_IN_USE", "追踪令牌仍绑定于启用中的诱饵，请先吊销令牌或停用诱饵")
 			return
 		}
 	}
 	if err := db.Delete(&bc).Error; err != nil {
-		fail(c, http.StatusInternalServerError, "DELETE_FAILED", "删除诱捕信标失败")
+		fail(c, http.StatusInternalServerError, "DELETE_FAILED", "删除追踪令牌失败")
 		return
 	}
 	a.invalidateCanaryCache()
 	setAuditChange(c, "canary_breadcrumb", id, gin.H{"name": bc.Name, "status": bc.Status}, nil)
 	okEmpty(c)
+}
+
+func buildCanaryDOCXReferenceURL(bc store.CanaryBreadcrumb) string {
+	host := strings.TrimSpace(bc.TargetHost)
+	if host == "" {
+		host = "192.0.2.40"
+	}
+	scheme := "http"
+	if bc.TargetPort == 443 || bc.TargetPort == 8443 {
+		scheme = "https"
+	}
+	authority := host
+	if bc.TargetPort > 0 && !((scheme == "http" && bc.TargetPort == 80) || (scheme == "https" && bc.TargetPort == 443)) {
+		authority = net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(bc.TargetPort))
+	} else if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		authority = "[" + host + "]"
+	}
+	pathPart := strings.TrimSpace(bc.URLPath)
+	if pathPart != "" && !strings.HasPrefix(pathPart, "/") {
+		pathPart = "/" + pathPart
+	}
+	return scheme + "://" + authority + pathPart
+}
+
+func safeDOCXDownloadFilename(name, id string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(name) {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else if r == ' ' || r == '.' {
+			b.WriteByte('-')
+		}
+		if b.Len() >= 64 {
+			break
+		}
+	}
+	base := strings.Trim(b.String(), "-_")
+	if base == "" {
+		short := id
+		if len(short) > 8 {
+			short = short[:8]
+		}
+		base = "canary-" + short
+	}
+	return base + ".docx"
+}
+
+func (a *API) downloadCanaryBreadcrumbDOCX(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	id := c.Param("id")
+	db := a.db.WithContext(c.Request.Context())
+	var bc store.CanaryBreadcrumb
+	if err := db.First(&bc, "id = ?", id).Error; err != nil {
+		fail(c, http.StatusNotFound, "BREADCRUMB_NOT_FOUND", "追踪令牌不存在")
+		return
+	}
+	title := strings.TrimSpace(bc.Name)
+	if title == "" {
+		title = "Internal Operations Reference"
+	}
+	hintParts := []string{}
+	if bc.TargetService != "" {
+		hintParts = append(hintParts, "Service: "+bc.TargetService)
+	}
+	if bc.Username != "" {
+		hintParts = append(hintParts, "Account: "+bc.Username)
+	}
+	if bc.DeployedPath != "" {
+		hintParts = append(hintParts, "Reference path: "+bc.DeployedPath)
+	}
+	referenceURL := buildCanaryDOCXReferenceURL(bc)
+	raw, err := decoyconfig.RenderCanaryDOCX(title, referenceURL, strings.Join(hintParts, "\n"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "INVALID_DOCX_INPUT", "信标字段无法安全生成 DOCX 文档")
+		return
+	}
+	user := currentUser(c)
+	if user.ID != "" {
+		detail, _ := json.Marshal(map[string]any{
+			"request_id": c.GetString("request_id"),
+			"status":     http.StatusOK,
+			"change": map[string]any{
+				"object_type": "canary_breadcrumb_docx",
+				"object_id":   bc.ID,
+				"after":       map[string]any{"token_kind": bc.TokenKind, "template_format": bc.TemplateFormat},
+			},
+		})
+		_ = db.Create(&store.AuditLog{
+			Base: store.NewBase(), UserID: user.ID, Username: user.Username,
+			Action: http.MethodGet, Object: c.FullPath(), IP: c.ClientIP(), Detail: detail,
+		}).Error
+	}
+	filename := safeDOCXDownloadFilename(bc.Name, bc.ID)
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "sandbox")
+	c.Data(http.StatusOK, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", raw)
 }
 
 func (a *API) getCanaryGraph(c *gin.Context) {
@@ -981,8 +1528,9 @@ func (a *API) getCanaryGraph(c *gin.Context) {
 	if dFilter != "" {
 		q = q.Where("domain_id = ?", dFilter)
 	}
+	const maxCanaryGraphBreadcrumbs = 2000
 	var allBreadcrumbs []store.CanaryBreadcrumb
-	if err := q.Order("created_at DESC").Find(&allBreadcrumbs).Error; err != nil && !isMissingTableError(err) {
+	if err := q.Order("created_at DESC").Limit(maxCanaryGraphBreadcrumbs).Find(&allBreadcrumbs).Error; err != nil && !isMissingTableError(err) {
 		fail(c, http.StatusServiceUnavailable, "CANARY_UNAVAILABLE", "因果溯源图谱暂不可用")
 		return
 	}
@@ -1416,9 +1964,28 @@ func (a *API) listEventArtifacts(c *gin.Context) {
 		FirstSeenAt   time.Time `json:"first_seen_at"`
 		LastSeenAt    time.Time `json:"last_seen_at"`
 		SampleEventID string    `json:"sample_event_id"`
+		VaultStored   bool      `json:"vault_stored"`
+		VaultKind     string    `json:"vault_kind,omitempty"`
 		sources       map[string]struct{}
 	}
 	byKey := map[string]*artifactRow{}
+	vaultBySHA := map[string]vault.ObjectHeader{}
+	var vaultObjs []vault.ObjectHeader
+	if a.vault != nil {
+		if listed, lErr := a.vault.List(c.Request.Context()); lErr == nil {
+			for _, obj := range listed {
+				if hdr, hErr := a.vault.InspectHeader(c.Request.Context(), obj.SHA256); hErr == nil {
+					sha := strings.ToLower(hdr.OriginalSHA256)
+					if sha == "" {
+						sha = strings.ToLower(obj.SHA256)
+						hdr.OriginalSHA256 = sha
+					}
+					vaultBySHA[sha] = hdr
+					vaultObjs = append(vaultObjs, hdr)
+				}
+			}
+		}
+	}
 
 	for _, ev := range events {
 		if nodeFilter != "" && ev.NodeID != nodeFilter {
@@ -1499,8 +2066,87 @@ func (a *API) listEventArtifacts(c *gin.Context) {
 		}
 	}
 
+	for _, hdr := range vaultObjs {
+		sha := strings.ToLower(hdr.OriginalSHA256)
+		if sha == "" {
+			continue
+		}
+		canonKind := "malware_sample"
+		if hdr.ArtifactKind == vault.ArtifactKindPCAP {
+			canonKind = "pcap_slice"
+		}
+		key := "sha256:" + sha
+		if existing, ok := byKey[key]; ok {
+			existing.VaultStored = true
+			existing.VaultKind = canonKind
+			if existing.ContentType == "" {
+				existing.ContentType = hdr.DetectedMIME
+			}
+			if existing.Size == 0 {
+				existing.Size = int(hdr.OriginalSize)
+			}
+			continue
+		}
+		if serviceFilter != "" {
+			continue
+		}
+		if nodeFilter != "" && hdr.FirstNodeID != nodeFilter {
+			continue
+		}
+		if srcFilter != "" {
+			continue
+		}
+		if kindFilter != "" && !artifactMatchesKindFilter(canonKind, kindFilter) {
+			continue
+		}
+		if shaFilter != "" && sha != shaFilter {
+			continue
+		}
+		if kw != "" {
+			haystack := strings.ToLower(sha + "\n" + canonKind + "\n" + hdr.DetectedMIME)
+			if !strings.Contains(haystack, kw) {
+				continue
+			}
+		}
+		ts := time.Unix(hdr.CapturedAtUnix, 0).UTC()
+		if !from.IsZero() && ts.Before(from) {
+			continue
+		}
+		if !to.IsZero() && ts.After(to) {
+			continue
+		}
+		byKey[key] = &artifactRow{
+			Key:           key,
+			Kind:          canonKind,
+			Name:          canonKind + "-" + sha[:12],
+			SHA256:        sha,
+			Size:          int(hdr.OriginalSize),
+			ContentType:   hdr.DetectedMIME,
+			HitCount:      1,
+			Services:      []string{},
+			FirstSeenAt:   ts,
+			LastSeenAt:    ts,
+			SampleEventID: hdr.FirstEventID,
+			VaultStored:   true,
+			VaultKind:     canonKind,
+			sources:       map[string]struct{}{},
+		}
+	}
+
 	list := make([]*artifactRow, 0, len(byKey))
 	for _, r := range byKey {
+		if r.SHA256 != "" {
+			if hdr, ok := vaultBySHA[strings.ToLower(r.SHA256)]; ok {
+				r.VaultStored = true
+				if r.VaultKind == "" {
+					if hdr.ArtifactKind == vault.ArtifactKindPCAP {
+						r.VaultKind = "pcap_slice"
+					} else {
+						r.VaultKind = "malware_sample"
+					}
+				}
+			}
+		}
 		slices.Sort(r.Services)
 		list = append(list, r)
 	}
@@ -1533,6 +2179,8 @@ func (a *API) listEventArtifacts(c *gin.Context) {
 				"first_seen_at":    r.FirstSeenAt,
 				"last_seen_at":     r.LastSeenAt,
 				"sample_event_id":  r.SampleEventID,
+				"vault_stored":     r.VaultStored,
+				"vault_kind":       r.VaultKind,
 			})
 		}
 	} else {
@@ -1555,6 +2203,10 @@ func artifactMatchesKindFilter(artKind, filter string) bool {
 	case protocol.ArtifactKindFile:
 		return artKind == protocol.ArtifactKindAuthorizedKeys ||
 			artKind == protocol.ArtifactKindWebshell
+	case "pcap_slice", vault.ArtifactKindPCAP:
+		return artKind == "pcap_slice" || artKind == vault.ArtifactKindPCAP
+	case "malware_sample", vault.ArtifactKindSample:
+		return artKind == "malware_sample" || artKind == vault.ArtifactKindSample
 	default:
 		return false
 	}

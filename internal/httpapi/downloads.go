@@ -367,6 +367,7 @@ PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
 ReadWritePaths=/etc/honeynet /var/lib/honeynet-agent /opt/honeynet-agent/bin
+InaccessiblePaths=-/etc/honeynet/server.yaml
 ReadOnlyPaths=-/opt/honeynet-agent/templates/web
 
 [Install]

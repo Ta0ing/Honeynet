@@ -153,7 +153,7 @@ try {
   // A first read after the deadline carries only the server's expired flag.
   observe({ count: 6200, forecast: null, expired: true });
   await emit();
-  await panel.getByText(/6,200 条/).waitFor();
+  await panel.locator('.node-delivery').getByText(/6,200 条/).waitFor();
   await awaiting.waitFor();
   observe({ high: true, count: 8200, reason: 'queue_high' });
   await emit();

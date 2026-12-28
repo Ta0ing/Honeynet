@@ -161,7 +161,7 @@ func TestIncidentReviewArchiveAndAccess(t *testing.T) {
 		t.Fatalf("lost archive membership %+v", got)
 	}
 	var logs []store.AuditLog
-	if err := f.db.Order("created_at").Find(&logs).Error; err != nil || len(logs) != 2 || logs[0].UserID != "operator-account" || logs[1].UserID != "admin-account" {
+	if err := f.db.Where("action <> ?", "AUTH_DENIED").Order("created_at").Find(&logs).Error; err != nil || len(logs) != 2 || logs[0].UserID != "operator-account" || logs[1].UserID != "admin-account" {
 		t.Fatalf("incorrect audits %v, %d", err, len(logs))
 	}
 	for _, log := range logs {

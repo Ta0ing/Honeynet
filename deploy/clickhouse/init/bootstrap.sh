@@ -22,7 +22,7 @@ for variable in \
   fi
 done
 
-client=(clickhouse-client --host 127.0.0.1 --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --database "$database")
+client=(clickhouse-client --host 127.0.0.1 --port "${CLICKHOUSE_PORT:-9000}" --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --database "$database")
 
 "${client[@]}" --multiquery <<'SQL'
 CREATE TABLE IF NOT EXISTS schema_migrations

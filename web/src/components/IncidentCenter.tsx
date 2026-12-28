@@ -112,7 +112,7 @@ function Related({ id, serviceNames }: Catalog & { id: string }) {
         Message.warning('候选已变化，请重新选择。');
         setSelected(new Map());
         void query.refetch();
-      } else Message.error('建档结果暂时无法核实，请先查看事件档案。');
+      } else Message.error('创建工单结果暂时无法核实，请先查看调查工单。');
     },
   });
   const data = query.data;
@@ -124,16 +124,16 @@ function Related({ id, serviceNames }: Catalog & { id: string }) {
   });
   if (query.isPending) return <Spin tip="正在核对关联告警" />;
   if (query.isError || !data) return <Alert type="warning" content={statusOf(query.error) === 400
-    ? '缺少有效的来源 IP、服务或关联事件，无法建档。' : '关联告警暂不可用，请返回后重试。'} />;
+    ? '缺少有效的来源 IP、服务或关联事件，无法创建工单。' : '关联告警暂不可用，请返回后重试。'} />;
   if ('incident_id' in data) return <div className="table-panel incident-bar">
-    此告警已有档案。<Button type="primary" onClick={() => go({ incident: data.incident_id })}>查看档案</Button>
+    此告警已关联工单。<Button type="primary" onClick={() => go({ incident: data.incident_id })}>查看工单</Button>
   </div>;
   return <div className="table-panel">
     <div className="incident-bar">
       <ScopeLabel row={data} serviceNames={serviceNames} />
       <div className="incident-controls">
         <span aria-live="polite">已选 {selected.size} / 49 条关联告警</span>
-        <Button disabled={!selected.size} type="primary" loading={create.isPending} onClick={() => create.mutate()}>建立档案</Button>
+        <Button disabled={!selected.size} type="primary" loading={create.isPending} onClick={() => create.mutate()}>创建工单</Button>
       </div>
     </div>
     {selected.size > 0 && <details className="incident-picked">
@@ -159,22 +159,22 @@ function IncidentDetail({ id, staff, serviceNames }: Catalog & { id: string; sta
     queryFn: async ({ signal }) => {
       const data = await api.get<unknown, Detail>(`/incidents/${encodeURIComponent(id)}`, { signal });
       if (data.incident?.id !== id || !Array.isArray(data.items) || data.incident.alert_count !== data.items.length) {
-        throw new Error('无法核对档案内容');
+        throw new Error('无法核对工单内容');
       }
       return data;
     },
   });
   const archive = useMutation({
     mutationFn: () => api.put(`/incidents/${encodeURIComponent(id)}/archive`),
-    onSuccess: () => Message.success('档案已归档，告警状态保持不变。'),
-    onError: (error) => Message.warning(statusOf(error) === 409 ? '档案状态已变化。' : '归档结果暂时无法核实，请刷新后查看。'),
+    onSuccess: () => Message.success('工单已归档，告警状态保持不变。'),
+    onError: (error) => Message.warning(statusOf(error) === 409 ? '工单状态已变化。' : '归档结果暂时无法核实，请刷新后查看。'),
     onSettled: () => {
       setConfirm(false);
       return client.invalidateQueries({ queryKey: ['incident', id] });
     },
   });
-  if (query.isPending) return <Spin tip="正在读取事件档案" />;
-  if (query.isError || !query.data) return <Alert type="warning" content={statusOf(query.error) === 404 ? '未找到这份档案。' : '档案详情暂不可用，请稍后重试。'} />;
+  if (query.isPending) return <Spin tip="正在读取调查工单" />;
+  if (query.isError || !query.data) return <Alert type="warning" content={statusOf(query.error) === 404 ? '未找到这张工单。' : '工单详情暂不可用，请稍后重试。'} />;
   const { incident, items } = query.data;
   return <div className="table-panel">
     <div className="incident-bar">
@@ -188,7 +188,7 @@ function IncidentDetail({ id, staff, serviceNames }: Catalog & { id: string; sta
             <Button type="primary" loading={archive.isPending} onClick={() => archive.mutate()}>确认归档</Button>
           </div>}
     </div>
-    <div className="incident-meta">档案 {incident.id} · 建立于 {formatTime(incident.created_at)}</div>
+    <div className="incident-meta">工单 {incident.id} · 创建于 {formatTime(incident.created_at)}</div>
     <Entries anchor={incident.anchor_id} rows={items} />
   </div>;
 }
@@ -214,13 +214,13 @@ function IncidentList({ serviceNames }: Catalog) {
   }, [query.isSuccess, page, status, total, params, go]);
   return <div className="table-panel">
     <div className="incident-bar">
-      <Select style={{ width: 152 }} aria-label="档案状态" value={status} onChange={(s) => navigate(s, 1)}
-        options={[{ label: '全部档案', value: '' }, { label: '待核查', value: 'open' }, { label: '已归档', value: 'archived' }]} />
-      {query.isSuccess && <span>共 {total} 份档案</span>}
+      <Select style={{ width: 152 }} aria-label="工单状态" value={status} onChange={(s) => navigate(s, 1)}
+        options={[{ label: '全部工单', value: '' }, { label: '待核查', value: 'open' }, { label: '已归档', value: 'archived' }]} />
+      {query.isSuccess && <span>共 {total} 张工单</span>}
     </div>
-    {query.isPending ? <Spin tip="正在读取档案" /> : query.isError || !query.data
-      ? <Alert type="warning" content="档案列表暂不可用，请稍后重试。" />
-      : !total ? <Empty description="暂无符合条件的档案" />
+    {query.isPending ? <Spin tip="正在读取调查工单" /> : query.isError || !query.data
+      ? <Alert type="warning" content="工单列表暂不可用，请稍后重试。" />
+      : !total ? <Empty description="暂无符合条件的工单" />
         : query.data.items.map((item) => <article className="incident-row" key={item.id}>
           <div><ScopeLabel row={item} serviceNames={serviceNames} />
             <span>{item.event_count} 条事件 · {item.alert_count} 条告警</span>
@@ -231,7 +231,7 @@ function IncidentList({ serviceNames }: Catalog) {
           </div>
           <div className="incident-controls">
             <Tag color={item.archived_at ? 'gray' : 'orange'}>{item.archived_at ? '已归档' : '待核查'}</Tag>
-            <Button type="text" onClick={() => go({ incident: item.id }, true)}>查看档案</Button>
+            <Button type="text" onClick={() => go({ incident: item.id }, true)}>查看工单</Button>
           </div>
         </article>)}
     {total > pageSize && <div className="table-pagination">
@@ -248,13 +248,14 @@ export default function IncidentCenter({ serviceNames }: Catalog) {
   const detail = params.get('incident');
   const relate = params.get('relate');
   const invalid = detail !== null && !validID(detail) || relate !== null && (!validID(relate) || !staff || detail !== null);
-  const title = detail ? '档案详情' : relate ? '关联告警' : '事件档案';
+  const title = detail ? '工单详情' : relate ? '关联告警' : '调查工单';
   const description = detail ? '按触发时间查看关联事件，逐条核对证据、当前规则和通知记录。'
     : relate ? '仅列出同一来源 IP、同一服务、发起告警前后各 15 分钟的其他事件。共享出口可能对应不同操作者。'
-      : staff ? '在告警中心展开告警，选择「关联告警」建立档案。归档不会确认告警。' : '按来源和服务复查关联事件及当前规则。';
+      : staff ? '在告警中心展开告警，选择「关联告警」创建工单。归档工单不会确认告警。' : '按来源和服务复查关联事件及当前规则。';
   return <section className="incident-center">
     <PageHeader title={title} description={description} extra={<div className="incident-controls">
-      {detail && <Button onClick={() => go({ incidents: '1' }, true)}>事件档案</Button>}
+      {detail && <Button onClick={() => go({ incidents: '1' }, true)}>调查工单</Button>}
+      <Button onClick={() => go({ tab: 'episodes' })}>攻击事件</Button>
       <Button icon={<IconLeft />} onClick={() => go()}>返回告警</Button>
     </div>} />
     {invalid ? <Alert type="warning" content="链接无效或当前账号没有关联权限。" />

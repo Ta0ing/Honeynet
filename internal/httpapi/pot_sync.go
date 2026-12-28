@@ -37,6 +37,9 @@ func (g *AgentGateway) SendPotApply(nodeID string) error {
 	client := g.connections[nodeID]
 	g.mu.RUnlock()
 	if client == nil || client.handshaking {
+		if client == nil {
+			g.enqueueRemoteCommand(nodeID, "pot.apply", 0)
+		}
 		return nil // The initial sync reads the latest committed target.
 	}
 	return g.sendPotApplyLocked(client)
@@ -46,6 +49,21 @@ func (g *AgentGateway) SendPotApply(nodeID string) error {
 // can coalesce with a newer edit on the same node.
 func (g *AgentGateway) sendPotApplyLocked(client *agentConnection) error {
 	nodeID := client.nodeID
+	if client.isEdgeLite {
+		// edge_lite nodes hard-disable all pot runtimes; clear initial pending sync state.
+		var node store.Node
+		if g.db != nil && g.db.Select("id", "pot_revision").First(&node, "id = ?", nodeID).Error == nil {
+			_ = g.db.Model(&store.Node{}).Where("id = ?", nodeID).Updates(map[string]any{
+				"pot_sync_status":      "synced",
+				"pot_applied_revision": node.PotRevision,
+				"pot_sync_error":       "",
+			}).Error
+		}
+		g.mu.Lock()
+		client.bootstrapDone = true
+		g.mu.Unlock()
+		return nil
+	}
 	delivery := &client.pots
 	var command protocol.PotApply
 	err := g.db.Transaction(func(tx *gorm.DB) error {
@@ -67,7 +85,7 @@ func (g *AgentGateway) sendPotApplyLocked(client *agentConnection) error {
 				return errors.New("pot template missing from snapshot")
 			}
 			wireTarget := potProtocolTarget(pot).WireTarget()
-			injectWireTractionConfig(tx, pot, &wireTarget)
+			injectWireTractionConfigWithDecrypt(tx, pot, &wireTarget, g.decryptTractionConfig)
 			command.Pots = append(command.Pots, wireTarget)
 		}
 		return nil
@@ -105,6 +123,9 @@ func (client *agentConnection) matchesPotReceipt(node store.Node, revision int64
 // A heartbeat can request reconciliation, never acknowledge a command. In
 // particular an old heartbeat cannot undo a newer receipt or clear an error.
 func (g *AgentGateway) checkPotHeartbeat(client *agentConnection, node store.Node, revision int64, refID string, pots []potObservation) (resend, verified bool) {
+	if client.isEdgeLite {
+		return false, true
+	}
 	d := &client.pots
 	if node.ID == "" {
 		return false, false
@@ -253,8 +274,16 @@ func controlError(value string) string {
 // The node lock also fences edits committed after the snapshot was sent.
 // Publish observations only after all instance and node updates commit.
 func (g *AgentGateway) savePotResults(client *agentConnection, results []protocol.PotResult, status, message string) bool {
-	var node store.Node
+	var (
+		node       store.Node
+		appliedRev int64
+		syncedAt   *time.Time
+		errText    string
+	)
 	err := g.db.Transaction(func(tx *gorm.DB) error {
+		appliedRev = 0
+		syncedAt = nil
+		errText = ""
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Select("id", "pot_revision", "pot_applied_revision", "pot_synced_at").
 			First(&node, "id = ?", client.nodeID).Error; err != nil {
@@ -279,9 +308,15 @@ func (g *AgentGateway) savePotResults(client *agentConnection, results []protoco
 		if status == "" {
 			return nil
 		}
-		updates := map[string]any{"pot_sync_status": status, "pot_sync_error": controlError(message)}
+		errText = controlError(message)
+		appliedRev = node.PotAppliedRevision
+		syncedAt = node.PotSyncedAt
+		updates := map[string]any{"pot_sync_status": status, "pot_sync_error": errText}
 		if status == "synced" {
-			updates["pot_applied_revision"], updates["pot_synced_at"] = node.PotRevision, time.Now()
+			now := time.Now()
+			updates["pot_applied_revision"], updates["pot_synced_at"] = node.PotRevision, now
+			appliedRev = node.PotRevision
+			syncedAt = &now
 		}
 		return tx.Model(&node).Updates(updates).Error
 	})
@@ -293,8 +328,8 @@ func (g *AgentGateway) savePotResults(client *agentConnection, results []protoco
 			g.console.Broadcast("pot.status", gin.H{"id": result.PotID, "node_id": node.ID, "revision": node.PotRevision, "status": result.Status, "error": result.Error})
 		}
 		if status != "" {
-			g.console.Broadcast("node.pots", gin.H{"id": node.ID, "pot_revision": node.PotRevision, "pot_applied_revision": node.PotAppliedRevision,
-				"pot_sync_status": status, "pot_sync_error": node.PotSyncError, "pot_synced_at": node.PotSyncedAt})
+			g.console.Broadcast("node.pots", gin.H{"id": node.ID, "pot_revision": node.PotRevision, "pot_applied_revision": appliedRev,
+				"pot_sync_status": status, "pot_sync_error": errText, "pot_synced_at": syncedAt})
 		}
 	}
 	return true

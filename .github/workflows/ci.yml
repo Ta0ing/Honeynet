@@ -29,13 +29,20 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
+          cache-dependency-path: go.sum
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '>=22.19.0 <23'
-          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - name: Check scripts and isolated Linux installer
-        run: make test-scripts test-linux-installer
+        run: |
+          make test-scripts test-linux-installer
+          test -x scripts/uninstall-server.sh
+          sh -n scripts/uninstall-server.sh scripts/install-server.sh scripts/one-click-deploy.sh scripts/lib/release.sh
+          bash -n scripts/backup-honeynet.sh scripts/verify-backup.sh
+          python3 scripts/test-release.py --docs-only
       - name: Verify Go modules and run vet
         run: |
           go mod download
@@ -44,13 +51,320 @@ jobs:
       - name: Run Go tests with the race detector
         shell: bash
         run: |
-          # Keep raw fixture data out of logs. Bash pipefail preserves test failures.
+          set -o pipefail
+          # Preserve test/race/panic diagnostics while redacting raw CVE/YARA fixture dumps.
           go test -mod=readonly -race -count=1 -vet=off ./... 2>&1 | awk '
-            /^--- FAIL: Test[[:alnum:]_]+ / { print $3 }
-            /^(ok|FAIL|\?)[[:space:]]+github\.com\/honeynet\/honeynet\// { print $1, $2 }
+            function is_fixture(s) {
+              return s ~ /(cve-rules-decrypted|RawPacket:"|Patterns:\[\]|detection\.(Rule|Pattern|ImportedRule)\{|\$payload[0-9]*|__subclasses__|RUNCMD)/ ||
+                s ~ /\[\]byte\{[[:space:]]*0x[0-9A-Fa-f]+,[[:space:]]*0x[0-9A-Fa-f]+,[[:space:]]*0x[0-9A-Fa-f]+/ ||
+                s ~ /^[[:space:]]*rule[[:space:]]+[A-Za-z0-9_]+[[:space:]]*\{/ ||
+                s ~ /^[[:space:]]*(strings|condition):[[:space:]]*$/
+            }
+            {
+              line = $0
+              if (in_yara) {
+                if (line ~ /^\}/) { in_yara = 0 }
+                next
+              }
+              if (line ~ /^[[:space:]]*rule[[:space:]]+[A-Za-z0-9_]+[[:space:]]*\{/) {
+                in_yara = (line !~ /\}[[:space:]]*$/)
+                print "[REDACTED FIXTURE DATA]"
+                next
+              }
+              if (is_fixture(line)) {
+                if (match(line, /^[[:space:]]*[A-Za-z0-9_.\/-]+\.go:[0-9]+:/)) {
+                  prefix = substr(line, RSTART, RLENGTH)
+                  rest = substr(line, RSTART + RLENGTH)
+                  if (sub(/(got|unexpected hits:?|RawPacket:|raw=|rule[[:space:]]).*$/, "[REDACTED FIXTURE DATA]", rest)) {
+                    print prefix rest
+                  } else {
+                    print prefix " [REDACTED FIXTURE DATA]"
+                  }
+                } else {
+                  print "[REDACTED FIXTURE DATA]"
+                }
+                next
+              }
+              print line
+            }
           '
       - name: Type-check and build the console
         working-directory: web
         run: |
           npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org --replace-registry-host=always
           npm run build
+
+  mysql-compat:
+    if: github.event_name != 'push' || !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+      CI_MYSQL_DSN: honeynet_ci:ci-test-password@tcp(127.0.0.1:3306)/honeynet_ci?parseTime=true&charset=utf8mb4&collation=utf8mb4_0900_ai_ci
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: honeynet_ci
+          MYSQL_USER: honeynet_ci
+          MYSQL_PASSWORD: ci-test-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=24
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          lfs: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Verify MySQL 8.4 migrations and ONLY_FULL_GROUP_BY queries
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp_test=internal/httpapi/ci_mysql8_compat_test.go
+          trap 'rm -f "$tmp_test"' EXIT
+          cat >"$tmp_test" <<'EOF'
+          package httpapi
+
+          import (
+            "context"
+            "net/http/httptest"
+            "os"
+            "strings"
+            "testing"
+            "time"
+
+            "github.com/gin-gonic/gin"
+            "github.com/honeynet/honeynet/internal/config"
+            "github.com/honeynet/honeynet/internal/reports"
+            "github.com/honeynet/honeynet/internal/store"
+            "gorm.io/gorm"
+          )
+
+          func TestCIMySQL8Compat(t *testing.T) {
+            dsn := os.Getenv("CI_MYSQL_DSN")
+            if dsn == "" {
+              t.Fatal("CI_MYSQL_DSN must be set")
+            }
+            cfg := config.Config{
+              DatabaseDSN:       dsn,
+              Version:           "ci-mysql8",
+              AdminUsername:     "admin",
+              AdminPassword:     "CIMySQL8!TestPass2026",
+              BuiltinAgentToken: "ci-builtin-token",
+            }
+            db, err := store.Open(cfg)
+            if err != nil {
+              t.Fatalf("store.Open: %v", err)
+            }
+            sqlDB, err := db.DB()
+            if err != nil {
+              t.Fatalf("db.DB: %v", err)
+            }
+            t.Cleanup(func() { _ = sqlDB.Close() })
+
+            var version, sqlMode string
+            if err := db.Raw("SELECT VERSION(), @@sql_mode").Row().Scan(&version, &sqlMode); err != nil {
+              t.Fatalf("query version/sql_mode: %v", err)
+            }
+            t.Logf("MySQL version=%s sql_mode=%s", version, sqlMode)
+            if !strings.HasPrefix(version, "8.4.") {
+              t.Fatalf("expected MySQL 8.4.x, got %q", version)
+            }
+            if !strings.Contains(sqlMode, "ONLY_FULL_GROUP_BY") {
+              t.Fatalf("expected ONLY_FULL_GROUP_BY in sql_mode, got %q", sqlMode)
+            }
+
+            if err := store.MigrateAndSeed(db, cfg); err != nil {
+              t.Fatalf("MigrateAndSeed (first): %v", err)
+            }
+            cfg.AdminPassword = ""
+            if err := store.MigrateAndSeed(db, cfg); err != nil {
+              t.Fatalf("MigrateAndSeed (idempotent second): %v", err)
+            }
+
+            var nonInnoDB int64
+            if err := db.Raw(
+              "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' AND COALESCE(engine, '') <> 'InnoDB'",
+            ).Scan(&nonInnoDB).Error; err != nil {
+              t.Fatalf("check storage engines: %v", err)
+            }
+            if nonInnoDB != 0 {
+              t.Fatalf("found %d non-InnoDB base tables", nonInnoDB)
+            }
+
+            type domainCountRow struct {
+              DomainID string
+              Total    int64
+            }
+            var primaryRows []domainCountRow
+            if err := db.Model(&store.Node{}).
+              Select("primary_domain_id AS domain_id, COUNT(*) AS total").
+              Where("status <> ?", "revoked").
+              Group("primary_domain_id").
+              Scan(&primaryRows).Error; err != nil {
+              t.Fatalf("countDomainNodes primary GROUP BY: %v", err)
+            }
+            var extraRows []domainCountRow
+            if err := db.Table("node_domain_bindings b").
+              Select("b.domain_id AS domain_id, COUNT(DISTINCT b.node_id) AS total").
+              Joins("JOIN nodes n ON n.id = b.node_id AND n.deleted_at IS NULL AND n.status <> 'revoked'").
+              Where("b.deleted_at IS NULL AND (CASE WHEN n.primary_domain_id = '' THEN ? ELSE n.primary_domain_id END) <> b.domain_id", store.DefaultNetworkDomainID).
+              Group("b.domain_id").
+              Scan(&extraRows).Error; err != nil {
+              t.Fatalf("countDomainNodes bindings GROUP BY: %v", err)
+            }
+
+            api := &API{db: db}
+            _ = api.countDomainNodes(db)
+
+            now := time.Now().UTC().Truncate(time.Millisecond)
+            from := now.Add(-24 * time.Hour)
+            if _, err := sqlEventInsights(db, from, now); err != nil {
+              t.Fatalf("sqlEventInsights: %v", err)
+            }
+            if _, err := sqlSourceActivity(db, from, now, ""); err != nil {
+              t.Fatalf("sqlSourceActivity: %v", err)
+            }
+            if _, err := sqlInteractionActivity(db, from, now); err != nil {
+              t.Fatalf("sqlInteractionActivity: %v", err)
+            }
+            if _, err := loadBatchAlertCounts(db, true, []store.AttackEvent{{EventID: "ci-ev-1"}}); err != nil {
+              t.Fatalf("loadBatchAlertCounts: %v", err)
+            }
+
+            type aggRow struct {
+              Key string `gorm:"column:k"`
+              Cnt int64  `gorm:"column:cnt"`
+            }
+            for name, q := range map[string]*gorm.DB{
+              "alerts_by_event_id": db.Model(&store.Alert{}).
+                Select("alerts.event_id AS k, COUNT(DISTINCT alerts.id) AS cnt").
+                Joins("LEFT JOIN alert_deliveries d ON d.alert_id = alerts.id AND d.deleted_at IS NULL").
+                Where("alerts.event_id IN ?", []string{"ci-ev-1"}).
+                Group("alerts.event_id"),
+              "alerts_dup_fp": db.Model(&store.Alert{}).
+                Select("fingerprint AS k, COUNT(*) AS cnt").
+                Where("fingerprint <> ''").
+                Group("fingerprint").
+                Having("COUNT(*) > 1"),
+              "pots_by_node":         db.Model(&store.PotInstance{}).Select("node_id AS k, COUNT(*) AS cnt").Group("node_id"),
+              "decoys_by_node":       db.Model(&store.Decoy{}).Select("node_id AS k, COUNT(*) AS cnt").Group("node_id"),
+              "proposals_by_action":  db.Model(&store.ActionProposal{}).Select("action_kind AS k, COUNT(*) AS cnt").Group("action_kind"),
+              "deliveries_by_action": db.Model(&store.SteeringDelivery{}).Select("action AS k, COUNT(*) AS cnt").Group("action"),
+            } {
+              var rows []aggRow
+              if err := q.Scan(&rows).Error; err != nil {
+                t.Fatalf("GROUP BY check %s: %v", name, err)
+              }
+            }
+
+            gin.SetMode(gin.TestMode)
+            r := gin.New()
+            r.GET("/dashboard/trends", api.dashboardTrends)
+            req := httptest.NewRequest("GET", "/dashboard/trends?days=7", nil)
+            w := httptest.NewRecorder()
+            r.ServeHTTP(w, req)
+            if w.Code != 200 {
+              t.Fatalf("dashboardTrends HTTP %d: %s", w.Code, w.Body.String())
+            }
+
+            for _, tbl := range []any{&store.SecurityReport{}, &store.ReportSchedule{}} {
+              if !db.Migrator().HasTable(tbl) {
+                t.Fatalf("missing expected reports table for %T", tbl)
+              }
+            }
+            nextRun := now.Add(24 * time.Hour)
+            sched := store.ReportSchedule{
+              Base:            store.NewBase(),
+              Name:            "ci-mysql8-daily",
+              PeriodType:      reports.PeriodDaily,
+              Timezone:        reports.DefaultTimezone,
+              RunHour:         8,
+              NetworkDomainID: store.DefaultNetworkDomainID,
+              Enabled:         true,
+              NextRunAt:       &nextRun,
+              Revision:        1,
+            }
+            if err := db.Create(&sched).Error; err != nil {
+              t.Fatalf("create ReportSchedule: %v", err)
+            }
+            t.Cleanup(func() { _ = db.Unscoped().Delete(&store.ReportSchedule{}, "id = ?", sched.ID).Error })
+            rep := store.SecurityReport{
+              Base:            store.NewBase(),
+              Title:           "CI MySQL 8.4 Report",
+              PeriodType:      reports.PeriodDaily,
+              PeriodStart:     from,
+              PeriodEnd:       now,
+              Timezone:        reports.DefaultTimezone,
+              NetworkDomainID: store.DefaultNetworkDomainID,
+              ScheduleID:      sched.ID,
+              Status:          reports.StatusReady,
+              GeneratedAt:     now,
+            }
+            if err := db.Create(&rep).Error; err != nil {
+              t.Fatalf("create SecurityReport: %v", err)
+            }
+            t.Cleanup(func() { _ = db.Unscoped().Delete(&store.SecurityReport{}, "id = ?", rep.ID).Error })
+
+            for _, tc := range []struct {
+              name     string
+              period   string
+              domainID string
+            }{
+              {name: "global_monthly", period: reports.PeriodMonthly, domainID: ""},
+              {name: "domain_monthly", period: reports.PeriodMonthly, domainID: store.DefaultNetworkDomainID},
+              {name: "domain_yearly", period: reports.PeriodYearly, domainID: store.DefaultNetworkDomainID},
+            } {
+              win, err := reports.ResolvePeriod(tc.period, "", "", reports.DefaultTimezone, now)
+              if err != nil {
+                t.Fatalf("ResolvePeriod(%s): %v", tc.name, err)
+              }
+              if _, err := reports.Collect(context.Background(), db, nil, reports.CollectOptions{
+                Title:           "CI " + tc.name,
+                Period:          win,
+                NetworkDomainID: tc.domainID,
+                Now:             now,
+              }); err != nil {
+                t.Fatalf("reports.Collect(%s): %v", tc.name, err)
+              }
+            }
+          }
+          EOF
+          go test -mod=readonly -v -count=1 -run '^TestCIMySQL8Compat$' ./internal/httpapi
+
+  security:
+    if: github.event_name != 'push' || !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          lfs: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '>=22.19.0 <23'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Run govulncheck (advisory)
+        continue-on-error: true
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: Run npm audit high (advisory)
+        continue-on-error: true
+        working-directory: web
+        run: npm audit --audit-level=high --registry=https://registry.npmjs.org

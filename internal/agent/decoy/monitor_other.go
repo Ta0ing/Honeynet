@@ -7,7 +7,7 @@ func MonitorCapability() string { return "" }
 
 type noopFileMonitor struct{}
 
-func newFileMonitor(string, func(string)) (fileMonitor, error) {
+func newFileMonitor(string, func(string, *AccessActor)) (fileMonitor, error) {
 	return noopFileMonitor{}, nil
 }
 

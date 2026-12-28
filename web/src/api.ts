@@ -9,7 +9,7 @@ api.interceptors.request.use((config) => {
 });
 
 api.interceptors.response.use(
-  (response) => response.data.data,
+  (response) => (response.config.responseType === 'blob' ? response.data : response.data.data),
   (error) => {
     const publicBrandingRequest = ['/platform/branding', '/platform/oem'].includes(error.config?.url || '');
     if (!publicBrandingRequest && error.response?.status === 401 && !location.pathname.includes('/login')) {
@@ -24,6 +24,18 @@ api.interceptors.response.use(
 export const errorMessage = (error: unknown) => {
   if (axios.isAxiosError(error)) return error.response?.data?.message || error.message;
   return error instanceof Error ? error.message : '请求失败';
+};
+
+export const blobErrorMessage = async (error: unknown) => {
+  if (axios.isAxiosError(error) && error.response?.data instanceof Blob) {
+    try {
+      const parsed = JSON.parse(await error.response.data.text());
+      if (typeof parsed?.message === 'string' && parsed.message.trim()) return parsed.message.trim();
+    } catch {
+      // fall through to standard error message
+    }
+  }
+  return errorMessage(error);
 };
 
 export const errorCode = (error: unknown) => {

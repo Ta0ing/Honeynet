@@ -180,11 +180,34 @@ func mongoCommandResponse(command string) []byte {
 			{"connectionId", int32(42)}, {"localTime", bsonDateTime(time.Now().UnixMilli())}, {"readOnly", false},
 		})
 	case "buildinfo":
-		return encodeBSONDocument(bsonFields{{"ok", float64(1)}, {"version", "6.0.14"}, {"gitVersion", "embedded-honeypot"}})
+		return encodeBSONDocument(bsonFields{
+			{"version", "6.0.14"},
+			{"gitVersion", "25225db95574916fecab3af75b184409f8713aef"},
+			{"modules", []string{}},
+			{"allocator", "tcmalloc"},
+			{"javascriptEngine", "mozjs"},
+			{"sysInfo", "deprecated"},
+			{"versionArray", []int32{6, 0, 14, 0}},
+			{"openssl", bsonFields{
+				{"running", "OpenSSL 3.0.2 15 Mar 2022"},
+				{"compiled", "OpenSSL 3.0.2 15 Mar 2022"},
+			}},
+			{"bits", int32(64)},
+			{"debug", false},
+			{"maxBsonObjectSize", int32(16777216)},
+			{"ok", float64(1)},
+		})
+	case "ping":
+		return encodeBSONDocument(bsonFields{{"ok", float64(1)}})
 	case "saslstart", "saslcontinue":
 		return encodeBSONDocument(bsonFields{{"ok", float64(0)}, {"errmsg", "Authentication failed."}, {"code", int32(18)}, {"codeName", "AuthenticationFailed"}})
 	default:
-		return encodeBSONDocument(bsonFields{{"ok", float64(1)}})
+		return encodeBSONDocument(bsonFields{
+			{"ok", float64(0)},
+			{"errmsg", "no such command: '" + command + "'"},
+			{"code", int32(59)},
+			{"codeName", "CommandNotFound"},
+		})
 	}
 }
 
@@ -350,6 +373,23 @@ func appendBSONElement(document []byte, field bsonField) []byte {
 	case float64:
 		appendKey(0x01)
 		document = append(document, float64Bytes(value)...)
+	case bsonFields:
+		appendKey(0x03)
+		document = append(document, encodeBSONDocument(value)...)
+	case []string:
+		appendKey(0x04)
+		elems := make(bsonFields, 0, len(value))
+		for i, item := range value {
+			elems = append(elems, bsonField{key: string(rune('0' + i)), value: item})
+		}
+		document = append(document, encodeBSONDocument(elems)...)
+	case []int32:
+		appendKey(0x04)
+		elems := make(bsonFields, 0, len(value))
+		for i, item := range value {
+			elems = append(elems, bsonField{key: string(rune('0' + i)), value: item})
+		}
+		document = append(document, encodeBSONDocument(elems)...)
 	}
 	return document
 }

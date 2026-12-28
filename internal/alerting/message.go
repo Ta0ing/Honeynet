@@ -10,9 +10,40 @@ import (
 )
 
 type Message struct {
-	Alert      store.Alert `json:"alert"`
-	ConsoleURL string      `json:"console_url,omitempty"`
-	Test       bool        `json:"test,omitempty"`
+	Alert       store.Alert `json:"alert"`
+	ConsoleURL  string      `json:"console_url,omitempty"`
+	Test        bool        `json:"test,omitempty"`
+	SystemName  string      `json:"system_name,omitempty"`
+	LinkPath    string      `json:"link_path,omitempty"`
+	LinkLabel   string      `json:"link_label,omitempty"`
+	MessageType string      `json:"-"`
+}
+
+func (m Message) systemName() string {
+	name := strings.TrimSpace(m.SystemName)
+	if name == "" {
+		return "Honeynet"
+	}
+	return name
+}
+
+func (m Message) linkPath() string {
+	p := strings.TrimSpace(m.LinkPath)
+	if p == "" {
+		return "/alerts"
+	}
+	if !strings.HasPrefix(p, "/") {
+		return "/" + p
+	}
+	return p
+}
+
+func (m Message) linkLabel() string {
+	label := strings.TrimSpace(m.LinkLabel)
+	if label == "" {
+		return fmt.Sprintf("打开 %s 控制台", m.systemName())
+	}
+	return label
 }
 
 func TestMessage(consoleURL string) Message {
@@ -33,7 +64,7 @@ func (m Message) PlainText() string {
 		fmt.Sprintf("时间: %s", m.Alert.CreatedAt.Local().Format("2006-01-02 15:04:05 MST")),
 	}
 	if m.ConsoleURL != "" {
-		lines = append(lines, "控制台: "+strings.TrimRight(m.ConsoleURL, "/")+"/alerts")
+		lines = append(lines, "控制台: "+strings.TrimRight(m.ConsoleURL, "/")+m.linkPath())
 	}
 	return strings.Join(lines, "\n")
 }
@@ -47,18 +78,22 @@ func (m Message) Markdown() string {
 		fmt.Sprintf("- **时间**：%s", m.Alert.CreatedAt.Local().Format("2006-01-02 15:04:05 MST")),
 	}
 	if m.ConsoleURL != "" {
-		lines = append(lines, fmt.Sprintf("[打开 Honeynet 控制台](%s/alerts)", strings.TrimRight(m.ConsoleURL, "/")))
+		lines = append(lines, fmt.Sprintf("[%s](%s%s)", m.linkLabel(), strings.TrimRight(m.ConsoleURL, "/"), m.linkPath()))
 	}
 	return strings.Join(lines, "\n")
 }
 
 func (m Message) JSON() []byte {
+	msgType := strings.TrimSpace(m.MessageType)
+	if msgType == "" {
+		msgType = "honeynet.alert"
+	}
 	payload := struct {
 		Version   string      `json:"version"`
 		Type      string      `json:"type"`
 		Timestamp time.Time   `json:"timestamp"`
 		Data      interface{} `json:"data"`
-	}{Version: "1", Type: "honeynet.alert", Timestamp: time.Now().UTC(), Data: m}
+	}{Version: "1", Type: msgType, Timestamp: time.Now().UTC(), Data: m}
 	data, _ := json.Marshal(payload)
 	return data
 }

@@ -19,11 +19,13 @@ type ImportedRule struct {
 }
 
 var (
-	ruleStartPattern  = regexp.MustCompile(`^rule\s+([A-Za-z0-9_]+)\s*\{`)
-	metaPattern       = regexp.MustCompile(`^([A-Za-z0-9_]+)\s*=\s*(.+?)\s*$`)
-	stringPattern     = regexp.MustCompile(`^\$([A-Za-z0-9_]+)\s*=\s*(.+?)\s*$`)
-	countPattern      = regexp.MustCompile(`#([A-Za-z0-9_]+)\s*>=\s*([0-9]+)`)
-	namePrefixPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]{1,31}_(.+)$`)
+	ruleStartPattern   = regexp.MustCompile(`^rule\s+([A-Za-z0-9_]+)\s*\{`)
+	metaPattern        = regexp.MustCompile(`^([A-Za-z0-9_]+)\s*=\s*(.+?)\s*$`)
+	stringPattern      = regexp.MustCompile(`^\$([A-Za-z0-9_]+)\s*=\s*(.+?)\s*$`)
+	countPattern       = regexp.MustCompile(`#([A-Za-z0-9_]+)\s*>=\s*([0-9]+)`)
+	legacyCountCondRe  = regexp.MustCompile(`^all of them(?:\s+and\s+#[A-Za-z0-9_]+\s*>=\s*[0-9]+)+$`)
+	namePrefixPattern  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]{1,31}_(.+)$`)
+	taxonomySplitRegex = regexp.MustCompile(`[,;\s]+`)
 )
 
 // ImportRuleDirectory parses the supported Yara rule subset from a directory.
@@ -127,7 +129,7 @@ func parseRuleMeta(rule *Rule, line string) {
 			value = decoded
 		}
 	}
-	switch match[1] {
+	switch strings.ToLower(match[1]) {
 	case "id":
 		rule.ExternalID = value
 	case "name":
@@ -136,12 +138,27 @@ func parseRuleMeta(rule *Rule, line string) {
 		}
 		rule.Name = value
 	case "description", "feedback":
-		if rule.Description == "" || match[1] == "feedback" {
+		if rule.Description == "" || strings.EqualFold(match[1], "feedback") {
 			rule.Description = value
 		}
 	case "threat_level", "priority":
 		rule.Severity = normalizeSeverity(value)
+	case "mitre_techniques", "mitre", "attack":
+		rule.MITRETechniques = NormalizeTaxonomyTags(append(rule.MITRETechniques, splitTaxonomyMeta(value)...))
+	case "engage_activities", "engage":
+		rule.EngageActivities = NormalizeTaxonomyTags(append(rule.EngageActivities, splitTaxonomyMeta(value)...))
 	}
+}
+
+func splitTaxonomyMeta(value string) []string {
+	parts := taxonomySplitRegex.Split(strings.TrimSpace(value), -1)
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func parseRulePattern(line string) (Pattern, error) {
@@ -168,6 +185,16 @@ func parseRulePattern(line string) (Pattern, error) {
 		pattern.Value = expression[1 : len(expression)-1]
 		return pattern, nil
 	}
+	if strings.HasPrefix(expression, "{") && strings.HasSuffix(expression, "}") && len(expression) >= 2 {
+		inner := strings.TrimSpace(expression[1 : len(expression)-1])
+		if _, err := compileHexPattern(inner); err != nil {
+			return Pattern{}, fmt.Errorf("invalid hex value for %s: %w", id, err)
+		}
+		pattern.Operator = PatternHex
+		pattern.NoCase = false
+		pattern.Value = inner
+		return pattern, nil
+	}
 	return Pattern{}, fmt.Errorf("unsupported value for %s", id)
 }
 
@@ -185,19 +212,41 @@ func importedRuleField(id string) string {
 	}
 }
 
+func IsLegacyDefaultCondition(condition string) bool {
+	normalized := strings.Join(strings.Fields(condition), " ")
+	return normalized == "" || strings.EqualFold(normalized, "all of them")
+}
+
+func IsLegacyAbsorbedCondition(condition string) bool {
+	normalized := strings.Join(strings.Fields(condition), " ")
+	return IsLegacyDefaultCondition(normalized) || legacyCountCondRe.MatchString(normalized)
+}
+
 func finishImportedRule(item *ImportedRule) {
 	item.Original = strings.TrimSpace(item.Original)
 	condition := strings.Join(strings.Fields(item.Original), " ")
-	if condition != "all of them" && !strings.HasPrefix(condition, "all of them and #") {
-		item.ValidationError = "暂不支持该规则条件，已导入但不会自动启用"
-	}
-	for _, match := range countPattern.FindAllStringSubmatch(condition, -1) {
-		count, ok := ParsePositiveInt(match[2])
-		if !ok || !SetMinCount(item.Rule.Patterns, match[1], count) {
-			item.ValidationError = "规则条件的计数约束无效"
+	switch {
+	case IsLegacyDefaultCondition(condition):
+		item.Rule.Condition = ""
+	case legacyCountCondRe.MatchString(condition):
+		for _, match := range countPattern.FindAllStringSubmatch(condition, -1) {
+			count, ok := ParsePositiveInt(match[2])
+			if !ok || !SetMinCount(item.Rule.Patterns, match[1], count) {
+				item.ValidationError = "规则条件的计数约束无效"
+			}
+		}
+		item.Rule.Condition = ""
+	default:
+		if _, err := parseCondition(condition, item.Rule.Patterns); err != nil {
+			item.ValidationError = "暂不支持该规则条件，已导入但不会自动启用"
+			item.Rule.Condition = ""
+		} else {
+			item.Rule.Condition = condition
 		}
 	}
-	if err := ValidateRule(item.Rule); err != nil {
-		item.ValidationError = err.Error()
+	if item.ValidationError == "" {
+		if err := ValidateRule(item.Rule); err != nil {
+			item.ValidationError = err.Error()
+		}
 	}
 }

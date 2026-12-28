@@ -47,6 +47,7 @@ type Queue struct {
 	rejected              uint64
 	pendingWriteFailed    bool
 	deadLetterWriteFailed bool
+	segmented             *segmentedLog
 }
 
 // DeadLetterRequest identifies an event that exceeded a single-event upload
@@ -65,6 +66,11 @@ type DeadLetterRecord struct {
 }
 
 func Open(path string) (*Queue, error) {
+	// If this directory already contains a segmented queue cursor, reopen in
+	// segmented mode so migrated evidence is never overlooked.
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), "cursor.bin")); err == nil {
+		return OpenSegmented(path)
+	}
 	q := &Queue{
 		path:           path,
 		deadLetterPath: filepath.Join(filepath.Dir(path), "dead-letter-events.jsonl"),
@@ -132,6 +138,27 @@ func (q *Queue) Add(event protocol.Event) error {
 		q.rejected++
 		return ErrFull
 	}
+	if q.segmented != nil {
+		err := q.segmented.appendFrame(event, false)
+		if errors.Is(err, ErrFull) {
+			q.rejected++
+			return ErrFull
+		}
+		if errors.Is(err, ErrFrameTooLarge) {
+			return err
+		}
+		q.pendingWriteFailed = err != nil
+		if err != nil {
+			return err
+		}
+		q.events = append(q.events, event)
+		q.updateSegmentedWatermarkLocked()
+		select {
+		case q.notify <- struct{}{}:
+		default:
+		}
+		return nil
+	}
 	next := append(append([]protocol.Event(nil), q.events...), event)
 	if err := q.persistEventsLocked(next); err != nil {
 		return err
@@ -163,6 +190,19 @@ func (q *Queue) Ack(ids []string) error {
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.segmented != nil {
+		changed, err := q.segmented.ackIDs(ids)
+		if !changed {
+			return nil
+		}
+		q.pendingWriteFailed = err != nil
+		if err != nil {
+			return err
+		}
+		q.events = q.segmented.liveEvents()
+		q.updateSegmentedWatermarkLocked()
+		return nil
+	}
 	kept := make([]protocol.Event, 0, len(q.events))
 	for _, event := range q.events {
 		if remaining[event.EventID] > 0 {
@@ -197,6 +237,9 @@ func (q *Queue) MoveToDeadLetter(requests []DeadLetterRequest) ([]DeadLetterReco
 
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.segmented != nil {
+		return q.segmentedMoveToDeadLetterLocked(requests)
+	}
 	moved := make([]DeadLetterRecord, 0, len(reasons))
 	remove := make(map[string]struct{}, len(reasons))
 	for _, event := range q.events {
@@ -255,6 +298,9 @@ func (q *Queue) DeadLetterPath() string  { return q.deadLetterPath }
 func (q *Queue) CheckReady() error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.segmented != nil {
+		return q.segmented.checkReady()
+	}
 	if len(q.events) >= maxPendingEvents {
 		return ErrFull
 	}

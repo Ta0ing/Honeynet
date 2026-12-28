@@ -2,10 +2,12 @@ package httpapi
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -13,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -327,22 +330,28 @@ func (a *API) countDomainNodes(db *gorm.DB) map[string]int64 {
 	}
 	var primaryRows []row
 	if err := db.Model(&store.Node{}).
-		Select("CASE WHEN primary_domain_id = '' THEN ? ELSE primary_domain_id END AS domain_id, COUNT(*) AS total", store.DefaultNetworkDomainID).
+		Select("primary_domain_id AS domain_id, COUNT(*) AS total").
 		Where("status <> ?", "revoked").
-		Group("CASE WHEN primary_domain_id = '' THEN '" + store.DefaultNetworkDomainID + "' ELSE primary_domain_id END").
-		Scan(&primaryRows).Error; err == nil {
+		Group("primary_domain_id").
+		Scan(&primaryRows).Error; err != nil {
+		log.Printf("countDomainNodes primary query failed: %v", err)
+	} else {
 		for _, r := range primaryRows {
 			counts[store.EffectiveDomainID(r.DomainID)] += r.Total
 		}
 	}
-	var extraRows []row
-	if err := db.Table("node_domain_bindings b").
-		Select("b.domain_id AS domain_id, COUNT(DISTINCT b.node_id) AS total").
-		Joins("JOIN nodes n ON n.id = b.node_id AND n.deleted_at IS NULL AND n.status <> 'revoked'").
-		Where("b.deleted_at IS NULL AND (CASE WHEN n.primary_domain_id = '' THEN ? ELSE n.primary_domain_id END) <> b.domain_id", store.DefaultNetworkDomainID).
-		Group("b.domain_id").Scan(&extraRows).Error; err == nil {
-		for _, r := range extraRows {
-			counts[store.EffectiveDomainID(r.DomainID)] += r.Total
+	if dbHasTable(db, &store.NodeDomainBinding{}) {
+		var extraRows []row
+		if err := db.Table("node_domain_bindings b").
+			Select("b.domain_id AS domain_id, COUNT(DISTINCT b.node_id) AS total").
+			Joins("JOIN nodes n ON n.id = b.node_id AND n.deleted_at IS NULL AND n.status <> 'revoked'").
+			Where("b.deleted_at IS NULL AND (CASE WHEN n.primary_domain_id = '' THEN ? ELSE n.primary_domain_id END) <> b.domain_id", store.DefaultNetworkDomainID).
+			Group("b.domain_id").Scan(&extraRows).Error; err != nil {
+			log.Printf("countDomainNodes bindings query failed: %v", err)
+		} else {
+			for _, r := range extraRows {
+				counts[store.EffectiveDomainID(r.DomainID)] += r.Total
+			}
 		}
 	}
 	return counts
@@ -421,6 +430,7 @@ func (a *API) createNetworkDomain(c *gin.Context) {
 		domainFailure(c, err)
 		return
 	}
+	invalidateDomainProtectedSetCache(db, item.ID)
 	setAuditChange(c, "network_domain", item.ID, nil, auditNetworkDomain(item))
 	if a.hub != nil {
 		a.hub.Broadcast("domain.updated", gin.H{"id": item.ID, "revision": item.Revision})
@@ -494,6 +504,7 @@ func (a *API) updateNetworkDomain(c *gin.Context) {
 	}
 	var saved store.NetworkDomain
 	_ = db.First(&saved, "id = ?", id).Error
+	invalidateDomainProtectedSetCache(db, id)
 	setAuditChange(c, "network_domain", id, auditNetworkDomain(before), auditNetworkDomain(saved))
 	a.refreshDomainDarkIPNodes(id)
 	if a.hub != nil {
@@ -560,6 +571,7 @@ func (a *API) deleteNetworkDomain(c *gin.Context) {
 		domainFailure(c, err)
 		return
 	}
+	invalidateDomainProtectedSetCache(db, id)
 	setAuditChange(c, "network_domain", id, auditNetworkDomain(before), nil)
 	if a.hub != nil {
 		a.hub.Broadcast("domain.updated", gin.H{"id": id, "deleted": true})
@@ -682,6 +694,7 @@ func (a *API) importDomainKnownAssets(c *gin.Context) {
 		domainFailure(c, errDomainConflict)
 		return
 	}
+	invalidateDomainProtectedSetCache(db, id)
 	setAuditChange(c, "network_domain_known_assets", id, gin.H{"revision": before.Revision}, gin.H{"revision": nextRev, "mode": mode, "added": added, "total": len(formatted)})
 	if a.hub != nil {
 		a.hub.Broadcast("domain.updated", gin.H{"id": id, "revision": nextRev})
@@ -792,6 +805,7 @@ func (a *API) updateNodeDomains(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "保存节点网络域绑定失败")
 		return
 	}
+	invalidateAllDomainProtectedSetCaches(db)
 	setAuditChange(c, "node_domains", nodeID, gin.H{"primary_domain_id": store.EffectiveDomainID(node.PrimaryDomainID)}, gin.H{"primary_domain_id": primaryID, "binding_count": len(rows)})
 	_ = db.Preload("Sense").First(&node, "id = ?", nodeID).Error
 	views := a.enrichNodeViews(db, []nodeView{a.agents.nodeView(node, time.Now())})
@@ -936,6 +950,140 @@ func resolveEventDomainID(db *gorm.DB, node store.Node, dstIP string, prov proto
 	return store.EffectiveDomainID(node.PrimaryDomainID)
 }
 
+const (
+	domainProtectedSetCacheTTL        = 3 * time.Second
+	domainProtectedSetCacheMaxEntries = 512
+)
+
+type domainProtectedSetCacheKey struct {
+	sqlDB          *sql.DB
+	domainID       string
+	publicURL      string
+	agentPublicURL string
+}
+
+type domainProtectedSetCacheEntry struct {
+	guard     *steering.ProtectedSet
+	cidrs     []netip.Prefix
+	expiresAt time.Time
+}
+
+var domainProtectedSetCache = struct {
+	mu      sync.RWMutex
+	gen     uint64
+	now     func() time.Time
+	entries map[domainProtectedSetCacheKey]domainProtectedSetCacheEntry
+}{
+	now:     time.Now,
+	entries: make(map[domainProtectedSetCacheKey]domainProtectedSetCacheEntry, 16),
+}
+
+// invalidateDomainProtectedSetCache drops cached protected sets for domainID
+// on the underlying *sql.DB handle and advances the generation counter so any
+// concurrent in-flight rebuild cannot repopulate stale data.
+func invalidateDomainProtectedSetCache(db *gorm.DB, domainID string) {
+	if db == nil {
+		return
+	}
+	sqlDB, err := db.DB()
+	if err != nil || sqlDB == nil {
+		return
+	}
+	target := store.EffectiveDomainID(domainID)
+	domainProtectedSetCache.mu.Lock()
+	domainProtectedSetCache.gen++
+	for k := range domainProtectedSetCache.entries {
+		if k.sqlDB == sqlDB && k.domainID == target {
+			delete(domainProtectedSetCache.entries, k)
+		}
+	}
+	domainProtectedSetCache.mu.Unlock()
+}
+
+// invalidateAllDomainProtectedSetCaches drops all cached protected sets for
+// the underlying *sql.DB handle (used for global inputs such as node IPs or
+// BGP peers that apply across network domains).
+func invalidateAllDomainProtectedSetCaches(db *gorm.DB) {
+	if db == nil {
+		return
+	}
+	sqlDB, err := db.DB()
+	if err != nil || sqlDB == nil {
+		return
+	}
+	domainProtectedSetCache.mu.Lock()
+	domainProtectedSetCache.gen++
+	for k := range domainProtectedSetCache.entries {
+		if k.sqlDB == sqlDB {
+			delete(domainProtectedSetCache.entries, k)
+		}
+	}
+	domainProtectedSetCache.mu.Unlock()
+}
+
+// buildDomainProtectedSetCached returns a 3s-TTL, mutation-invalidated cached
+// ProtectedSet for read-only live-ingest guard checks. Callers MUST treat the
+// returned *steering.ProtectedSet as immutable (never call AddPassivelyObservedHosts).
+// Database errors fail closed and are NEVER cached. Control-plane mutations
+// (Dark-IP, BGP, Traction, ResponseLease creation) continue calling
+// buildDomainProtectedSet directly so they always observe fresh state.
+func (a *API) buildDomainProtectedSetCached(tx *gorm.DB, domainID string) (*steering.ProtectedSet, []netip.Prefix, error) {
+	domainID = store.EffectiveDomainID(domainID)
+	if tx == nil {
+		return a.buildDomainProtectedSet(tx, domainID, "")
+	}
+	sqlDB, err := tx.DB()
+	if err != nil || sqlDB == nil {
+		return a.buildDomainProtectedSet(tx, domainID, "")
+	}
+	key := domainProtectedSetCacheKey{
+		sqlDB:          sqlDB,
+		domainID:       domainID,
+		publicURL:      a.cfg.PublicURL,
+		agentPublicURL: a.cfg.AgentPublicURL,
+	}
+
+	domainProtectedSetCache.mu.RLock()
+	now := domainProtectedSetCache.now()
+	gen := domainProtectedSetCache.gen
+	entry, hit := domainProtectedSetCache.entries[key]
+	domainProtectedSetCache.mu.RUnlock()
+	if hit && now.Before(entry.expiresAt) {
+		return entry.guard, slices.Clone(entry.cidrs), nil
+	}
+
+	guard, cidrs, buildErr := a.buildDomainProtectedSet(tx, domainID, "")
+	if buildErr != nil {
+		// Fail closed and never cache errors.
+		return nil, nil, buildErr
+	}
+
+	domainProtectedSetCache.mu.Lock()
+	if domainProtectedSetCache.gen == gen {
+		storeNow := domainProtectedSetCache.now()
+		if len(domainProtectedSetCache.entries) >= domainProtectedSetCacheMaxEntries {
+			for k, v := range domainProtectedSetCache.entries {
+				if !storeNow.Before(v.expiresAt) {
+					delete(domainProtectedSetCache.entries, k)
+				}
+			}
+			for len(domainProtectedSetCache.entries) >= domainProtectedSetCacheMaxEntries {
+				for k := range domainProtectedSetCache.entries {
+					delete(domainProtectedSetCache.entries, k)
+					break
+				}
+			}
+		}
+		domainProtectedSetCache.entries[key] = domainProtectedSetCacheEntry{
+			guard:     guard,
+			cidrs:     slices.Clone(cidrs),
+			expiresAt: storeNow.Add(domainProtectedSetCacheTTL),
+		}
+	}
+	domainProtectedSetCache.mu.Unlock()
+	return guard, slices.Clone(cidrs), nil
+}
+
 // buildDomainProtectedSet compiles the fail-closed ProtectedSet and authorized
 // CIDRs for domainID from all control-plane tables.
 func (a *API) buildDomainProtectedSet(tx *gorm.DB, domainID, excludeDarkIPLeaseID string) (*steering.ProtectedSet, []netip.Prefix, error) {
@@ -945,92 +1093,111 @@ func (a *API) buildDomainProtectedSet(tx *gorm.DB, domainID, excludeDarkIPLeaseI
 	}
 	var domainCIDRs []netip.Prefix
 	if tx != nil {
-		var domain store.NetworkDomain
-		if err := tx.First(&domain, "id = ?", domainID).Error; err == nil {
-			inputs.DomainProtected = decodeStringArray(domain.ProtectedAddrs)
-			inputs.KnownActiveAddrs = decodeStringArray(domain.KnownActiveAddrs)
-			relay := decodeRelayMeta(domain.RelayMeta)
-			if relay.AgentPublicURL != "" {
-				inputs.ServerURLs = append(inputs.ServerURLs, relay.AgentPublicURL)
+		hasDomainTable := dbHasTable(tx, &store.NetworkDomain{})
+		if !hasDomainTable {
+			// Guard against closed/unreachable DBs where Migrator().HasTable swallows the error.
+			if pingErr := tx.Exec("SELECT 1").Error; pingErr != nil {
+				return nil, nil, pingErr
 			}
-			if relay.ProxyURL != "" {
-				inputs.ServerURLs = append(inputs.ServerURLs, relay.ProxyURL)
-			}
-			inputs.DomainProtected = append(inputs.DomainProtected, relay.NATEgressIPs...)
-			for _, rawCIDR := range decodeStringArray(domain.CIDRs) {
-				if pfx, parseErr := steering.ParseCanonicalPrefix(rawCIDR); parseErr == nil {
-					domainCIDRs = append(domainCIDRs, pfx)
+		}
+		if hasDomainTable {
+			var domain store.NetworkDomain
+			if err := tx.First(&domain, "id = ?", domainID).Error; err == nil {
+				inputs.DomainProtected = decodeStringArray(domain.ProtectedAddrs)
+				inputs.KnownActiveAddrs = decodeStringArray(domain.KnownActiveAddrs)
+				relay := decodeRelayMeta(domain.RelayMeta)
+				if relay.AgentPublicURL != "" {
+					inputs.ServerURLs = append(inputs.ServerURLs, relay.AgentPublicURL)
 				}
+				if relay.ProxyURL != "" {
+					inputs.ServerURLs = append(inputs.ServerURLs, relay.ProxyURL)
+				}
+				inputs.DomainProtected = append(inputs.DomainProtected, relay.NATEgressIPs...)
+				for _, rawCIDR := range decodeStringArray(domain.CIDRs) {
+					if pfx, parseErr := steering.ParseCanonicalPrefix(rawCIDR); parseErr == nil {
+						domainCIDRs = append(domainCIDRs, pfx)
+					}
+				}
+			} else if !errors.Is(err, gorm.ErrRecordNotFound) && !isMissingTableError(err) {
+				return nil, nil, err
 			}
-		} else if !errors.Is(err, gorm.ErrRecordNotFound) && !isMissingTableError(err) {
-			return nil, nil, err
 		}
 
 		// Trusted WAF proxy CIDRs in this domain (or default domain).
-		var connectors []store.TractionConnector
-		if err := tx.Select("trusted_proxy_cidrs").Where("domain_id = ?", domainID).Find(&connectors).Error; err == nil {
-			for _, conn := range connectors {
-				inputs.TrustedProxyCIDRs = append(inputs.TrustedProxyCIDRs, decodeStringArray(conn.TrustedProxyCIDRs)...)
+		if dbHasTable(tx, &store.TractionConnector{}) {
+			var connectors []store.TractionConnector
+			if err := tx.Select("trusted_proxy_cidrs").Where("domain_id = ?", domainID).Find(&connectors).Error; err == nil {
+				for _, conn := range connectors {
+					inputs.TrustedProxyCIDRs = append(inputs.TrustedProxyCIDRs, decodeStringArray(conn.TrustedProxyCIDRs)...)
+				}
+			} else if !isMissingTableError(err) {
+				return nil, nil, err
 			}
-		} else if !isMissingTableError(err) {
-			return nil, nil, err
 		}
 
 		// Managed Node addresses (never divert or dark-claim a Honeynet node's own primary/NIC IPs!).
-		var nodes []store.Node
-		if err := tx.Select("id", "ip", "public_ip", "public_ips", "private_ips", "interfaces", "primary_domain_id").
-			Where("status <> ?", "revoked").Find(&nodes).Error; err == nil {
-			for _, n := range nodes {
-				inputs.NodeAddresses = append(inputs.NodeAddresses, n.IP, n.PublicIP)
-				inputs.NodeAddresses = append(inputs.NodeAddresses, decodeNodeIPs(n.PrivateIPs)...)
-				inputs.NodeAddresses = append(inputs.NodeAddresses, decodePublicNodeIPs(n.PublicIPs)...)
-				for _, nic := range decodeNodeInterfaces(n.Interfaces) {
-					inputs.NodeAddresses = append(inputs.NodeAddresses, nic.IPv4CIDRs...)
-					inputs.NodeAddresses = append(inputs.NodeAddresses, nic.IPv6CIDRs...)
+		if dbHasTable(tx, &store.Node{}) {
+			var nodes []store.Node
+			if err := tx.Select("id", "ip", "public_ip", "public_ips", "private_ips", "interfaces", "primary_domain_id").
+				Where("status <> ?", "revoked").Find(&nodes).Error; err == nil {
+				for _, n := range nodes {
+					inputs.NodeAddresses = append(inputs.NodeAddresses, n.IP, n.PublicIP)
+					inputs.NodeAddresses = append(inputs.NodeAddresses, decodeNodeIPs(n.PrivateIPs)...)
+					inputs.NodeAddresses = append(inputs.NodeAddresses, decodePublicNodeIPs(n.PublicIPs)...)
+					for _, nic := range decodeNodeInterfaces(n.Interfaces) {
+						inputs.NodeAddresses = append(inputs.NodeAddresses, nic.IPv4CIDRs...)
+						inputs.NodeAddresses = append(inputs.NodeAddresses, nic.IPv6CIDRs...)
+					}
 				}
+			} else if !isMissingTableError(err) {
+				return nil, nil, err
 			}
-		} else if !isMissingTableError(err) {
-			return nil, nil, err
 		}
 
 		// CoverageScope authorized business IPs in this domain.
-		var scopes []store.CoverageScope
-		scopeQuery := tx.Select("addresses", "domain_id")
-		if domainID == store.DefaultNetworkDomainID {
-			scopeQuery = scopeQuery.Where("domain_id = '' OR domain_id = ?", domainID)
-		} else {
-			scopeQuery = scopeQuery.Where("domain_id = ?", domainID)
-		}
-		if err := scopeQuery.Find(&scopes).Error; err == nil {
-			for _, sc := range scopes {
-				inputs.CoverageAddresses = append(inputs.CoverageAddresses, decodeStringArray(sc.Addresses)...)
+		if dbHasTable(tx, &store.CoverageScope{}) {
+			var scopes []store.CoverageScope
+			scopeQuery := tx.Select("addresses", "domain_id")
+			if domainID == store.DefaultNetworkDomainID {
+				scopeQuery = scopeQuery.Where("domain_id = '' OR domain_id = ?", domainID)
+			} else {
+				scopeQuery = scopeQuery.Where("domain_id = ?", domainID)
 			}
-		} else if !isMissingTableError(err) {
-			return nil, nil, err
+			if err := scopeQuery.Find(&scopes).Error; err == nil {
+				for _, sc := range scopes {
+					inputs.CoverageAddresses = append(inputs.CoverageAddresses, decodeStringArray(sc.Addresses)...)
+				}
+			} else if !isMissingTableError(err) {
+				return nil, nil, err
+			}
 		}
 
 		// Configured BGP peer router IPs (never hijack or sinkhole a BGP peer!).
-		var bgpPeers []store.BGPPeer
-		if err := tx.Select("peer_ip", "router_id").Find(&bgpPeers).Error; err == nil {
-			for _, bp := range bgpPeers {
-				inputs.DomainProtected = append(inputs.DomainProtected, bp.PeerIP, bp.RouterID)
+		if dbHasTable(tx, &store.BGPPeer{}) {
+			var bgpPeers []store.BGPPeer
+			if err := tx.Select("peer_ip", "router_id").Find(&bgpPeers).Error; err == nil {
+				for _, bp := range bgpPeers {
+					inputs.DomainProtected = append(inputs.DomainProtected, bp.PeerIP, bp.RouterID)
+				}
+			} else if !isMissingTableError(err) {
+				return nil, nil, err
 			}
-		} else if !isMissingTableError(err) {
-			return nil, nil, err
 		}
 
 		// Active / candidate Dark-IP leases in this domain.
-		var darkLeases []store.DarkIPLease
-		dq := tx.Select("id", "dark_ip").Where("domain_id = ? AND active_slot IS NOT NULL", domainID)
-		if excludeDarkIPLeaseID != "" {
-			dq = dq.Where("id <> ?", excludeDarkIPLeaseID)
-		}
-		if err := dq.Find(&darkLeases).Error; err == nil {
-			for _, dl := range darkLeases {
-				inputs.ActiveDarkIPLeases = append(inputs.ActiveDarkIPLeases, dl.DarkIP)
+		if dbHasTable(tx, &store.DarkIPLease{}) {
+			var darkLeases []store.DarkIPLease
+			dq := tx.Select("id", "dark_ip").Where("domain_id = ? AND active_slot IS NOT NULL", domainID)
+			if excludeDarkIPLeaseID != "" {
+				dq = dq.Where("id <> ?", excludeDarkIPLeaseID)
 			}
-		} else if !isMissingTableError(err) {
-			return nil, nil, err
+			if err := dq.Find(&darkLeases).Error; err == nil {
+				for _, dl := range darkLeases {
+					inputs.ActiveDarkIPLeases = append(inputs.ActiveDarkIPLeases, dl.DarkIP)
+				}
+			} else if !isMissingTableError(err) {
+				return nil, nil, err
+			}
 		}
 	}
 	return steering.BuildProtectedSet(inputs), domainCIDRs, nil

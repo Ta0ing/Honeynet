@@ -50,6 +50,62 @@ type decoyView struct {
 	TargetPotID  string `json:"target_pot_id,omitempty"`
 }
 
+var redactedDecoySecretKeys = []string{"canary_secret", "canary_token", "canary_ssh_private_key"}
+
+func redactDecoyConfigJSON(raw datatypes.JSON) datatypes.JSON {
+	if len(raw) == 0 {
+		return raw
+	}
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil || len(m) == 0 {
+		return raw
+	}
+	changed := false
+	for _, k := range redactedDecoySecretKeys {
+		if v, ok := m[k].(string); ok && v != "" {
+			m[k] = "********"
+			changed = true
+		}
+	}
+	if !changed {
+		return raw
+	}
+	redacted, err := json.Marshal(m)
+	if err != nil {
+		return raw
+	}
+	return datatypes.JSON(redacted)
+}
+
+func restoreRedactedDecoySecrets(incoming json.RawMessage, existing datatypes.JSON) json.RawMessage {
+	if len(incoming) == 0 || len(existing) == 0 {
+		return incoming
+	}
+	var inMap, oldMap map[string]any
+	if json.Unmarshal(incoming, &inMap) != nil || json.Unmarshal(existing, &oldMap) != nil {
+		return incoming
+	}
+	changed := false
+	for _, k := range redactedDecoySecretKeys {
+		if v, ok := inMap[k].(string); ok && v == "********" {
+			if oldVal, exists := oldMap[k]; exists {
+				inMap[k] = oldVal
+			} else {
+				delete(inMap, k)
+			}
+			changed = true
+		}
+	}
+	if !changed {
+		return incoming
+	}
+	merged, err := json.Marshal(inMap)
+	if err != nil {
+		return incoming
+	}
+	return merged
+}
+
 func enrichDecoyViews(db *gorm.DB, items []store.Decoy) []decoyView {
 	views := make([]decoyView, len(items))
 	if len(items) == 0 {
@@ -57,6 +113,7 @@ func enrichDecoyViews(db *gorm.DB, items []store.Decoy) []decoyView {
 	}
 	ids := make([]string, 0, len(items))
 	for i, it := range items {
+		it.Config = redactDecoyConfigJSON(it.Config)
 		views[i] = decoyView{Decoy: it}
 		if it.ID != "" {
 			ids = append(ids, it.ID)
@@ -85,6 +142,10 @@ func enrichDecoyViews(db *gorm.DB, items []store.Decoy) []decoyView {
 		}
 	}
 	return views
+}
+
+func (a *API) listDecoyTemplates(c *gin.Context) {
+	ok(c, gin.H{"items": decoyconfig.DecoyTemplateCatalog()})
 }
 
 func (a *API) listDecoys(c *gin.Context) {
@@ -172,8 +233,14 @@ func (a *API) createDecoy(c *gin.Context) {
 				return errors.New(errCode)
 			}
 			specMap["canary_username"] = bc.Username
-			specMap["canary_secret"] = plainSecret
-			specMap["canary_token"] = plainSecret
+			if strings.Contains(plainSecret, "PRIVATE KEY-----") {
+				specMap["canary_ssh_private_key"] = plainSecret
+				delete(specMap, "canary_secret")
+				delete(specMap, "canary_token")
+			} else {
+				specMap["canary_secret"] = plainSecret
+				specMap["canary_token"] = plainSecret
+			}
 			if bc.TargetHost != "" {
 				specMap["canary_host"] = bc.TargetHost
 			}
@@ -182,7 +249,11 @@ func (a *API) createDecoy(c *gin.Context) {
 			}
 			if req.Type == "credential" {
 				specMap["username"] = bc.Username
-				specMap["password"] = plainSecret
+				if strings.Contains(plainSecret, "PRIVATE KEY-----") {
+					specMap["password"] = "Prod#" + item.ID[:8] + "!9xQv"
+				} else {
+					specMap["password"] = plainSecret
+				}
 			}
 			rawUpdated, _ := json.Marshal(specMap)
 			updatedCfg, cfgErr := normalizeDecoyConfig(req.Type, rawUpdated)
@@ -191,7 +262,7 @@ func (a *API) createDecoy(c *gin.Context) {
 				return cfgErr
 			}
 			if err := tx.Model(&item).Update("config", updatedCfg).Error; err != nil {
-				errStatus, errCode, errMsg = 500, "CREATE_FAILED", "更新染色蜜饵配置失败"
+				errStatus, errCode, errMsg = 500, "CREATE_FAILED", "更新追踪令牌配置失败"
 				return err
 			}
 			item.Config = updatedCfg
@@ -202,18 +273,23 @@ func (a *API) createDecoy(c *gin.Context) {
 			return
 		}
 		if txErr != nil {
-			fail(c, 500, "CREATE_FAILED", "创建染色蜜饵失败")
+			fail(c, 500, "CREATE_FAILED", "创建追踪令牌失败")
 			return
 		}
 		a.invalidateCanaryCache()
 		a.db.Preload("Node").First(&item, "id = ?", item.ID)
 		_ = a.agents.SendDecoyApply(item.NodeID)
-		rawView, _ := json.Marshal(item)
+		presented := item
+		presented.Config = redactDecoyConfigJSON(presented.Config)
+		rawView, _ := json.Marshal(presented)
 		view := gin.H{}
 		_ = json.Unmarshal(rawView, &view)
 		view["breadcrumb_id"] = bc.ID
 		view["target_pot_id"] = bc.TargetPotID
 		view["plaintext_token"] = plainSecret
+		if strings.Contains(plainSecret, "PRIVATE KEY-----") {
+			view["ssh_private_key"] = plainSecret
+		}
 		created(c, view)
 		return
 	}
@@ -253,7 +329,8 @@ func (a *API) updateDecoy(c *gin.Context) {
 		updates["name"] = name
 	}
 	if len(req.Config) > 0 {
-		normalized, err := normalizeDecoyConfig(item.Type, req.Config)
+		mergedCfg := restoreRedactedDecoySecrets(req.Config, item.Config)
+		normalized, err := normalizeDecoyConfig(item.Type, mergedCfg)
 		if err != nil {
 			fail(c, 400, "INVALID_DECOY_CONFIG", err.Error())
 			return

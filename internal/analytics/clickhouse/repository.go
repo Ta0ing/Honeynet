@@ -37,7 +37,180 @@ func (r *Repository) tableSQL() string {
 	return value
 }
 
-const eventColumns = `event_id,node_id,pot_id,decoy_id,service,event_type,event_time,ingested_at,src_ip,src_port,dst_ip,dst_port,geo,asn,raw_packet,payload,tags,detections,agent_rule_revision,server_rule_revision,session_id,has_credential,credential_username,credential_password,credential_auth_response,credential_mechanism,record_version`
+const eventColumns = `event_id,node_id,pot_id,decoy_id,service,event_type,event_time,ingested_at,src_ip,src_port,dst_ip,dst_port,geo,asn,raw_packet,payload,tags,detections,agent_rule_revision,server_rule_revision,session_id,has_credential,credential_username,credential_password,credential_auth_response,credential_mechanism,record_version,network_domain_id,ingress_mode,client_fp,stack_hint,canary_breadcrumb_id,artifact_sha256,episode_id`
+
+type correlationColumns struct {
+	networkDomainID    string
+	ingressMode        string
+	clientFP           string
+	stackHint          string
+	canaryBreadcrumbID string
+	artifactSHA256     string
+	episodeID          string
+}
+
+func extractCorrelationColumns(event analytics.Event) correlationColumns {
+	cols := correlationColumns{ingressMode: "direct"}
+	var payload map[string]any
+	if len(event.Payload) > 0 {
+		_ = json.Unmarshal(event.Payload, &payload)
+	}
+	var tags []string
+	if len(event.Tags) > 0 {
+		_ = json.Unmarshal(event.Tags, &tags)
+	}
+
+	nestedMap := func(m map[string]any, key string) map[string]any {
+		if m == nil {
+			return nil
+		}
+		if sub, ok := m[key].(map[string]any); ok {
+			return sub
+		}
+		return nil
+	}
+	strField := func(m map[string]any, key string) string {
+		if m == nil {
+			return ""
+		}
+		if v, ok := m[key].(string); ok {
+			return strings.TrimSpace(v)
+		}
+		return ""
+	}
+	firstNonEmpty := func(vals ...string) string {
+		for _, v := range vals {
+			if s := strings.TrimSpace(v); s != "" {
+				return s
+			}
+		}
+		return ""
+	}
+	tagValue := func(prefixes ...string) string {
+		for _, tag := range tags {
+			t := strings.TrimSpace(tag)
+			for _, prefix := range prefixes {
+				if strings.HasPrefix(t, prefix) {
+					if val := strings.TrimSpace(strings.TrimPrefix(t, prefix)); val != "" {
+						return val
+					}
+				}
+			}
+		}
+		return ""
+	}
+
+	prov := nestedMap(payload, "provenance")
+	canary := nestedMap(payload, "canary")
+	artifact := nestedMap(payload, "artifact")
+	captured := nestedMap(payload, "captured_artifact")
+	fileMap := nestedMap(payload, "file")
+	corr := nestedMap(payload, "correlation")
+
+	cols.networkDomainID = firstNonEmpty(
+		strField(payload, "network_domain_id"),
+		strField(payload, "domain_id"),
+		strField(prov, "network_domain_id"),
+		strField(prov, "domain_id"),
+		tagValue("domain:", "network_domain_id:"),
+	)
+
+	rawIngress := firstNonEmpty(
+		strField(payload, "ingress_mode"),
+		strField(prov, "ingress_mode"),
+	)
+	if rawIngress == "" {
+		for _, tag := range tags {
+			switch strings.ToLower(strings.TrimSpace(tag)) {
+			case "waf-traction", "waf_traction":
+				rawIngress = "waf_traction"
+			case "darkip-migration", "darkip_migration":
+				rawIngress = "darkip_migration"
+			case "edge-forward", "edge_forward":
+				rawIngress = "edge_forward"
+			}
+			if rawIngress != "" {
+				break
+			}
+		}
+	}
+	cols.ingressMode = normalizeIngressColumn(rawIngress)
+
+	if fpStr := strField(payload, "client_fp"); fpStr != "" {
+		cols.clientFP = fpStr
+	} else if fpMap := nestedMap(payload, "client_fp"); fpMap != nil {
+		kind := strings.ToLower(strField(fpMap, "kind"))
+		hash := strings.ToLower(strField(fpMap, "hash"))
+		switch {
+		case kind != "" && hash != "":
+			cols.clientFP = kind + ":" + hash
+		case hash != "":
+			cols.clientFP = hash
+		}
+	}
+	if cols.clientFP == "" {
+		cols.clientFP = tagValue("client_fp:")
+	}
+
+	cols.stackHint = firstNonEmpty(
+		strField(payload, "stack_hint"),
+		strField(prov, "stack_hint"),
+		strField(payload, "tcp_stack_hint"),
+		tagValue("stack_hint:"),
+	)
+
+	cols.canaryBreadcrumbID = firstNonEmpty(
+		strField(payload, "canary_breadcrumb_id"),
+		strField(payload, "breadcrumb_id"),
+		strField(canary, "breadcrumb_id"),
+		strField(canary, "id"),
+		tagValue("canary_breadcrumb_id:", "canary:"),
+	)
+
+	topSHA := strField(payload, "sha256")
+	if !isHexSHA256(topSHA) {
+		topSHA = ""
+	}
+	cols.artifactSHA256 = strings.ToLower(firstNonEmpty(
+		strField(payload, "artifact_sha256"),
+		strField(artifact, "sha256"),
+		strField(captured, "sha256"),
+		strField(fileMap, "sha256"),
+		topSHA,
+		tagValue("artifact_sha256:", "artifact:"),
+	))
+
+	cols.episodeID = firstNonEmpty(
+		event.EpisodeID,
+		strField(payload, "episode_id"),
+		strField(corr, "episode_id"),
+		tagValue("episode_id:", "episode:"),
+	)
+	return cols
+}
+
+func normalizeIngressColumn(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "waf_traction", "waf-traction":
+		return "waf_traction"
+	case "darkip_migration", "darkip-migration", "dark_ip", "darkip":
+		return "darkip_migration"
+	case "edge_forward", "edge-forward":
+		return "edge_forward"
+	case "", "direct":
+		return "direct"
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+}
+
+func isHexSHA256(v string) bool {
+	if len(v) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(v)
+	return err == nil
+}
 
 func (r *Repository) InsertEvent(ctx context.Context, event analytics.Event) error {
 	return r.InsertEvents(ctx, []analytics.Event{event})
@@ -101,12 +274,14 @@ func (r *Repository) InsertEvents(ctx context.Context, events []analytics.Event)
 				hasCredential = 1
 			}
 		}
+		corr := extractCorrelationColumns(event)
 		if err := batch.Append(
 			event.EventID, event.NodeID, event.PotID, event.DecoyID, event.Service, event.EventType,
 			event.EventTime, event.IngestedAt, event.SourceIP, event.SourcePort, event.TargetIP, event.TargetPort,
 			event.Geo, event.ASN, event.RawPacket, string(event.Payload), string(event.Tags), string(event.Detections),
 			event.AgentRuleRevision, event.ServerRuleRevision, event.SessionID, hasCredential,
 			credential.Username, credential.Password, credential.AuthResponse, credential.Mechanism, event.RecordVersion,
+			corr.networkDomainID, corr.ingressMode, corr.clientFP, corr.stackHint, corr.canaryBreadcrumbID, corr.artifactSHA256, corr.episodeID,
 		); err != nil {
 			return fmt.Errorf("append clickhouse event %q: %w", event.EventID, err)
 		}
@@ -170,12 +345,14 @@ func scanEvent(scanner interface{ Scan(...any) error }) (analytics.Event, error)
 	var payload, tags, detections string
 	var hasCredential uint8
 	var username, password, response, mechanism string
+	var networkDomainID, ingressMode, clientFP, stackHint, canaryBreadcrumbID, artifactSHA256, episodeID string
 	err := scanner.Scan(
 		&event.EventID, &event.NodeID, &event.PotID, &event.DecoyID, &event.Service, &event.EventType,
 		&event.EventTime, &event.IngestedAt, &event.SourceIP, &event.SourcePort, &event.TargetIP, &event.TargetPort,
 		&event.Geo, &event.ASN, &event.RawPacket, &payload, &tags, &detections,
 		&event.AgentRuleRevision, &event.ServerRuleRevision, &event.SessionID, &hasCredential,
 		&username, &password, &response, &mechanism, &event.RecordVersion,
+		&networkDomainID, &ingressMode, &clientFP, &stackHint, &canaryBreadcrumbID, &artifactSHA256, &episodeID,
 	)
 	if err != nil {
 		return analytics.Event{}, err
@@ -183,6 +360,7 @@ func scanEvent(scanner interface{ Scan(...any) error }) (analytics.Event, error)
 	event.Payload = json.RawMessage(payload)
 	event.Tags = json.RawMessage(tags)
 	event.Detections = json.RawMessage(detections)
+	event.EpisodeID = episodeID
 	if hasCredential != 0 {
 		event.Credential = &analytics.Credential{Username: username, Password: password, AuthResponse: response, Mechanism: mechanism}
 	}

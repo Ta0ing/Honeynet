@@ -127,3 +127,52 @@ func TestManagerQuarantinesInvalidManifest(t *testing.T) {
 		t.Fatalf("quarantined manifests = %v, want exactly one", quarantined)
 	}
 }
+
+func TestManagerSelfHealsWatchAfterAtomicEditorRename(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "atomic-secrets.env")
+	events := make(chan protocol.Event, 16)
+	manager, err := New(filepath.Join(root, "state"), func(event protocol.Event) { events <- event })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Shutdown()
+
+	target := fileTarget("decoy-atomic", path)
+	res := manager.Apply(context.Background(), []protocol.DecoyTarget{target})
+	if len(res) != 1 || !res[0].Success {
+		t.Fatalf("Apply() = %#v", res)
+	}
+
+	// Simulate vim / sed -i atomic rename replacing the decoy inode in place.
+	tmpSwap := path + ".swp"
+	if err := os.WriteFile(tmpSwap, []byte("first-atomic-save\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmpSwap, path); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-events:
+	case <-time.After(3 * time.Second):
+		t.Fatal("atomic rename did not emit decoy event")
+	}
+
+	// Give watch re-arm loop a moment, drain queued events, and modify the NEW inode!
+	time.Sleep(350 * time.Millisecond)
+	for len(events) > 0 {
+		<-events
+	}
+	if err := os.WriteFile(path, []byte("second-edit-on-new-inode\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-events:
+		if ev.DecoyID != "decoy-atomic" {
+			t.Fatalf("unexpected DecoyID after atomic replace: %#v", ev)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("file monitor did not self-heal watch on new inode after atomic rename")
+	}
+}

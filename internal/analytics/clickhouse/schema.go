@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	minimumSchemaVersion = 2
+	minimumSchemaVersion = 3
 	requiredTableEngine  = "ReplacingMergeTree"
 )
 
@@ -44,6 +44,13 @@ var requiredEventColumns = map[string]string{
 	"credential_auth_response": "String",
 	"credential_mechanism":     "LowCardinality(String)",
 	"record_version":           "UInt64",
+	"network_domain_id":        "LowCardinality(String)",
+	"ingress_mode":             "LowCardinality(String)",
+	"client_fp":                "String",
+	"stack_hint":               "String",
+	"canary_breadcrumb_id":     "String",
+	"artifact_sha256":          "String",
+	"episode_id":               "String",
 }
 
 // ValidateSchema verifies the runtime schema used by all event reads and

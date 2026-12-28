@@ -188,9 +188,17 @@ func TestCredentialRotation(t *testing.T) {
 	}
 
 	var audits []store.AuditLog
-	check(db.Find(&audits).Error)
+	check(db.Where("action IN ?", []string{"POST", "PUT", "DELETE"}).Find(&audits).Error)
 	if len(audits) != 2 || rotationID == "" || rotationID == metadataID {
 		t.Fatal("expected one metadata update and one reset")
+	}
+	var loginAudits, failedAudits, lockedAudits, deniedAudits int64
+	check(db.Model(&store.AuditLog{}).Where("action = ?", "LOGIN").Count(&loginAudits).Error)
+	check(db.Model(&store.AuditLog{}).Where("action = ?", "LOGIN_FAILED").Count(&failedAudits).Error)
+	check(db.Model(&store.AuditLog{}).Where("action = ?", "LOGIN_LOCKED").Count(&lockedAudits).Error)
+	check(db.Model(&store.AuditLog{}).Where("action = ?", "AUTH_DENIED").Count(&deniedAudits).Error)
+	if loginAudits == 0 || failedAudits == 0 || lockedAudits == 0 || deniedAudits == 0 {
+		t.Fatalf("expected auth audit entries, got login=%d failed=%d locked=%d denied=%d", loginAudits, failedAudits, lockedAudits, deniedAudits)
 	}
 	seen := map[string]bool{}
 	for _, row := range audits {

@@ -1,0 +1,23 @@
+[Unit]
+Description=Honeynet weekly isolated backup restore verification
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/honeynet/verify-backup.sh
+User=root
+Group=root
+UMask=0077
+TimeoutStartSec=70min
+Nice=10
+IOSchedulingClass=idle
+MemoryHigh=576M
+MemoryMax=768M
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/backups/honeynet /var/lib/honeynet

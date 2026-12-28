@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly Honeynet backup restore verification
+
+[Timer]
+OnCalendar=Sun *-*-* 04:30:00
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

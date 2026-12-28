@@ -150,7 +150,7 @@ export default function PlatformConfig() {
 
   const restoreDefaults = useMutation({
     mutationFn: async () => {
-      let version = settings.data?.system_version || draft.system_version;
+      let version = settings.data?.build_version || settings.data?.system_version || draft.system_version;
       try {
         const summary: any = await api.get('/dashboard/summary');
         version = summary?.version || version;
@@ -220,8 +220,8 @@ export default function PlatformConfig() {
   const documentation = publicExternalURL(draft.product_documentation_url);
   return <>
     <PageHeader
-      title="配置管理"
-      description="统一维护系统品牌、联系方式与对外入口，保存后登录页、控制台和大屏同步生效"
+      title="平台配置"
+      description="自定义平台名称、Logo、版权信息与帮助文档链接，保存后全局生效。"
       extra={<Space wrap>
         <Tag color="arcoblue">配置版本 r{revision}</Tag>
         {dirty && <Tag color="orange">有未保存更改</Tag>}
@@ -246,7 +246,16 @@ export default function PlatformConfig() {
           >
             <Grid.Row gutter={16}>
               <Grid.Col xs={24} md={12}><Form.Item label="系统名称" field="system_name" rules={[{ required: true, message: '请输入系统名称' }, { maxLength: 128 }]}><Input maxLength={128} showWordLimit placeholder="例如：企业蜜网平台" /></Form.Item></Grid.Col>
-              <Grid.Col xs={24} md={12}><Form.Item label="系统版本" field="system_version" rules={[{ required: true, message: '请输入系统版本' }, { maxLength: 64 }]}><Input maxLength={64} showWordLimit placeholder="例如：1.0.0" /></Form.Item></Grid.Col>
+              <Grid.Col xs={24} md={12}>
+                <Form.Item
+                  label="系统版本"
+                  field="system_version"
+                  extra="未自定义 OEM 版本或保留旧版 0.x 版本号时，控制台自动显示服务端实时构建版本。"
+                  rules={[{ required: true, message: '请输入系统版本' }, { maxLength: 64 }]}
+                >
+                  <Input maxLength={64} showWordLimit placeholder="例如：1.1.0" />
+                </Form.Item>
+              </Grid.Col>
             </Grid.Row>
             <Form.Item label="版权信息" field="copyright" rules={[{ required: true, message: '请输入版权信息' }, { maxLength: 512 }]}><Input.TextArea maxLength={512} showWordLimit autoSize={{ minRows: 2, maxRows: 4 }} /></Form.Item>
             <Grid.Row gutter={16}>

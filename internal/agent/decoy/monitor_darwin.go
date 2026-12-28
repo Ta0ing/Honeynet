@@ -24,6 +24,7 @@ type darwinWatch struct {
 	path       string
 	fd         int
 	callback   func(string)
+	lastIno    uint64
 	lastAtime  unix.Timespec
 	lastMtime  unix.Timespec
 	lastMode   uint16
@@ -74,12 +75,15 @@ func newDarwinMonitor() (*darwinKqueueMonitor, error) {
 	return m, nil
 }
 
-func newFileMonitor(path string, callback func(string)) (fileMonitor, error) {
+func newFileMonitor(path string, callback func(string, *AccessActor)) (fileMonitor, error) {
+	if callback == nil {
+		return nil, errors.New("decoy callback is required")
+	}
 	m, err := newDarwinMonitor()
 	if err != nil {
 		return nil, err
 	}
-	if err := m.Add(path, callback); err != nil {
+	if err := m.Add(path, func(action string) { callback(action, nil) }); err != nil {
 		_ = m.Close()
 		return nil, err
 	}
@@ -138,6 +142,7 @@ func (m *darwinKqueueMonitor) Add(path string, callback func(string)) error {
 		path:      clean,
 		fd:        fd,
 		callback:  callback,
+		lastIno:   st.Ino,
 		lastAtime: st.Atim,
 		lastMtime: st.Mtim,
 		lastMode:  st.Mode,
@@ -255,12 +260,16 @@ func (m *darwinKqueueMonitor) loop() {
 			// atime so a write is not followed by a duplicate "read".
 			var st unix.Stat_t
 			if unix.Lstat(watch.path, &st) == nil {
-				if action == "metadata_changed" && timespecAfter(st.Atim, watch.lastAtime) && st.Mtim == watch.lastMtime && st.Mode == watch.lastMode {
-					action = "read"
+				if st.Mode&unix.S_IFMT == unix.S_IFREG && st.Ino != watch.lastIno {
+					m.rebindWatchLocked(watch, st)
+				} else {
+					if action == "metadata_changed" && timespecAfter(st.Atim, watch.lastAtime) && st.Mtim == watch.lastMtime && st.Mode == watch.lastMode {
+						action = "read"
+					}
+					watch.lastAtime = st.Atim
+					watch.lastMtime = st.Mtim
+					watch.lastMode = st.Mode
 				}
-				watch.lastAtime = st.Atim
-				watch.lastMtime = st.Mtim
-				watch.lastMode = st.Mode
 			}
 			if shouldEmit(watch, action, now) {
 				watch.lastAction = action
@@ -269,11 +278,20 @@ func (m *darwinKqueueMonitor) loop() {
 			}
 		}
 
-		// Lightweight non-intrusive Atimespec poll fallback: uses Lstat only,
-		// never opens or reads the file, so it never mutates atime or content.
+		// Lightweight non-intrusive Atimespec + atomic-replace inode poll fallback:
+		// uses Lstat only, never mutates atime or content, and self-heals kqueue watch
+		// if an atomic rename/recreate swapped the file's inode at watch.path.
 		for _, watch := range m.byPath {
 			var st unix.Stat_t
 			if unix.Lstat(watch.path, &st) != nil {
+				continue
+			}
+			if st.Mode&unix.S_IFMT == unix.S_IFREG && st.Ino != watch.lastIno {
+				if m.rebindWatchLocked(watch, st) && shouldEmit(watch, "modified", now) {
+					watch.lastAction = "modified"
+					watch.lastEmit = now
+					callbacks = append(callbacks, pendingCallback{fn: watch.callback, action: "modified"})
+				}
 				continue
 			}
 			if timespecAfter(st.Atim, watch.lastAtime) {
@@ -291,6 +309,38 @@ func (m *darwinKqueueMonitor) loop() {
 			cb.fn(cb.action)
 		}
 	}
+}
+
+func (m *darwinKqueueMonitor) rebindWatchLocked(watch *darwinWatch, st unix.Stat_t) bool {
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return false
+	}
+	newFD, err := unix.Open(watch.path, unix.O_EVTONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return false
+	}
+	change := []unix.Kevent_t{{
+		Ident:  uint64(newFD),
+		Filter: unix.EVFILT_VNODE,
+		Flags:  unix.EV_ADD | unix.EV_CLEAR,
+		Fflags: darwinVnodeFlags,
+	}}
+	if _, err := unix.Kevent(m.kq, change, nil, nil); err != nil {
+		_ = unix.Close(newFD)
+		return false
+	}
+	oldFD := watch.fd
+	if oldFD >= 0 && oldFD != newFD {
+		delete(m.byFD, oldFD)
+		_ = unix.Close(oldFD)
+	}
+	watch.fd = newFD
+	watch.lastIno = st.Ino
+	watch.lastAtime = st.Atim
+	watch.lastMtime = st.Mtim
+	watch.lastMode = st.Mode
+	m.byFD[newFD] = watch
+	return true
 }
 
 func shouldEmit(w *darwinWatch, action string, now time.Time) bool {

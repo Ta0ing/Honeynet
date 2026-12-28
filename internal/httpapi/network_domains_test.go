@@ -96,6 +96,8 @@ func newSteeringTestEnv(t *testing.T) *steeringTestEnv {
 		loginLimiter: newLoginAttemptLimiter(),
 	}
 	api.agents = NewAgentGateway(tracedDB, api.hub)
+	api.agents.decryptTractionConfig = api.decryptTractionConfigBytes
+	api.alerts.SetConfigDecryptor(api.decryptAlertChannelConfig)
 	api.steering = steering.NewDispatcher(tracedDB, api.resolveSteeringEndpoint)
 	api.steering.SetOnUpdate(api.onSteeringDeliveryUpdated)
 	api.agents.protectedResolver = func(tx *gorm.DB, domainID string) []string {

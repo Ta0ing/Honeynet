@@ -1,6 +1,8 @@
 # Supply credentials from a private file or the environment.
 # Honeynet Server 原生部署配置。生产环境请替换全部 change-me 值。
 server:
+  # 可选：多副本/HA 部署时的唯一节点标识；留空则自动生成或使用主机标识。
+  id: ""
   # [::] 在支持双栈的系统上同时接受 IPv6 和 IPv4；仅 IPv4 可继续使用 :8080 或 0.0.0.0:8080。
   addr: "[::]:8080"
   # 控制台 8080 默认使用 HTTP；需要 HTTPS 时可显式启用原生 TLS 或在可信反向代理上终止 TLS。
@@ -58,6 +60,24 @@ threat_intelligence:
 detection:
   rules_dir: "/opt/honeynet/rules/builtin"
 
+# Prometheus /metrics 指标接口访问令牌。留空则关闭或仅限受控网络访问。
+observability:
+  metrics_token: ""
+
+# 攻击载荷加密存储目录与配额（HNVAULT1）。systemd ProtectSystem=strict 下须位于 /var/lib/honeynet。
+vault:
+  dir: "/var/lib/honeynet/vault"
+  quota_bytes: 10737418240
+
+# 异步事件采集预写日志（WAL）目录与容量上限（用于 ClickHouse 瞬断缓冲）。
+ingest:
+  wal_dir: "/var/lib/honeynet/ingest-wal"
+  wal_max_bytes: 536870912
+
+# WebClone 镜像包与静态站点 bundle 存储目录。
+web_bundles:
+  dir: "/var/lib/honeynet/web-bundles"
+
 # 攻击事件响应默认返回原始请求包、正文与凭据，不需要配置此项。需要在
 # 控制台默认隐藏这些数据时取消注释；启用后 admin/operator 可按事件查看原文并留下 READ 审计。
 # security:
@@ -73,6 +93,8 @@ ai:
   timeout: "45s"
   # 默认不把原始请求包发送给外部模型，只发送归一化证据与检测结论。
   send_raw_packet: false
+  # 默认关闭 MCP（/api/v1/mcp）委托接口，按需显式启用。
+  mcp_enabled: false
 
 cors:
   origins:

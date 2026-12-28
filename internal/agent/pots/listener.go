@@ -3,6 +3,7 @@ package pots
 import (
 	"context"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"sync"
@@ -76,11 +77,22 @@ func (s *httpListener) startHTTP(ctx context.Context, listener net.Listener, han
 		active.Add(1)
 		mu.Unlock()
 		defer active.Done()
+		if r.ContentLength > limit && limit > 0 {
+			body := "<html><head><title>413 Request Entity Too Large</title></head><body><center><h1>413 Request Entity Too Large</h1></center></body></html>"
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			_, _ = io.WriteString(w, body)
+			return
+		}
+		if limit > 0 {
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
+		}
 		r, _ = resolver.resolveHTTP(r)
 		handler.ServeHTTP(w, r)
 	})
 	server := &http.Server{
-		Handler:           http.MaxBytesHandler(guarded, limit),
+		Handler:           guarded,
+		ErrorLog:          log.New(io.Discard, "", 0),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -91,6 +103,9 @@ func (s *httpListener) startHTTP(ctx context.Context, listener net.Listener, han
 			ctx = context.WithValue(ctx, localAddressKey{}, c.LocalAddr())
 			if attr, ok := extractConnAttribution(c); ok {
 				ctx = context.WithValue(ctx, connAttributionKey{}, attr)
+			}
+			if fpSrc := extractClientFPSource(c); fpSrc != nil {
+				ctx = context.WithValue(ctx, connClientFPSourceKey{}, fpSrc)
 			}
 			return ctx
 		},

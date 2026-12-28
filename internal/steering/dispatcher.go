@@ -12,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -96,13 +97,16 @@ type EndpointResolver func(connectorType, connectorID string) (enabled bool, pus
 
 // Dispatcher processes durable SteeringDelivery webhook tasks asynchronously.
 type Dispatcher struct {
-	db       *gorm.DB
-	client   *http.Client
-	now      func() time.Time
-	resolve  EndpointResolver
-	onUpdate func(delivery store.SteeringDelivery)
-	wake     chan struct{}
+	db          *gorm.DB
+	client      *http.Client
+	now         func() time.Time
+	resolve     EndpointResolver
+	onUpdate    func(delivery store.SteeringDelivery)
+	leaderCheck func() bool
+	wake        chan struct{}
 }
+
+const staleSendingLease = 30 * time.Second
 
 func NewDispatcher(db *gorm.DB, resolve EndpointResolver) *Dispatcher {
 	return &Dispatcher{
@@ -130,10 +134,29 @@ func (d *Dispatcher) SetOnUpdate(fn func(store.SteeringDelivery)) {
 	d.onUpdate = fn
 }
 
+func (d *Dispatcher) SetLeaderCheck(fn func() bool) {
+	d.leaderCheck = fn
+}
+
+func (d *Dispatcher) isLeader() bool {
+	return d.leaderCheck == nil || d.leaderCheck()
+}
+
+func (d *Dispatcher) resetStaleSending(now time.Time, onlyExpired bool) {
+	q := d.db.Model(&store.SteeringDelivery{}).Where("status = ?", "sending")
+	if onlyExpired {
+		cutoff := now.Add(-staleSendingLease)
+		q = q.Where("last_attempt IS NULL OR last_attempt <= ?", cutoff)
+	}
+	if err := q.Updates(map[string]any{"status": "retrying", "next_attempt": now}).Error; err != nil {
+		log.Printf("steering dispatcher reset stale sending: %v", err)
+	}
+}
+
 func (d *Dispatcher) Start(ctx context.Context) {
-	now := d.now().UTC()
-	d.db.Model(&store.SteeringDelivery{}).Where("status = ?", "sending").
-		Updates(map[string]any{"status": "retrying", "next_attempt": now})
+	if d.isLeader() {
+		d.resetStaleSending(d.now().UTC(), d.leaderCheck != nil)
+	}
 	go d.loop(ctx)
 }
 
@@ -238,12 +261,25 @@ func (d *Dispatcher) ProcessDue(ctx context.Context) error {
 }
 
 func (d *Dispatcher) loop(ctx context.Context) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("panic recovered in steering dispatcher: %v\n%s", r, debug.Stack())
+		}
+	}()
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
+	wasLeader := d.isLeader()
 	for {
-		if err := d.ProcessDue(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("steering dispatcher: %v", err)
+		leader := d.isLeader()
+		if leader {
+			if !wasLeader {
+				d.resetStaleSending(d.now().UTC(), true)
+			}
+			if err := d.ProcessDue(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("steering dispatcher: %v", err)
+			}
 		}
+		wasLeader = leader
 		select {
 		case <-ctx.Done():
 			return

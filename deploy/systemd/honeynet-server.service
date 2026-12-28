@@ -1,7 +1,8 @@
 [Unit]
 Description=Honeynet Management Server
-After=network-online.target docker.service
+After=network-online.target mysql.service mariadb.service clickhouse-server.service
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -13,6 +14,9 @@ EnvironmentFile=-/etc/honeynet/threat-intelligence.env
 ExecStart=/opt/honeynet/bin/honeynet-server --config /etc/honeynet/server.yaml
 Restart=on-failure
 RestartSec=5
+TimeoutStopSec=30s
+LimitNOFILE=65536
+MemoryMax=1G
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true

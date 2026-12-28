@@ -120,7 +120,7 @@ try {
   page.on('pageerror', (error) => errors.push(error.message));
   const button = (name) => page.getByRole('button', { name, exact: true });
   const drawer = page.locator('.pi-briefing');
-  const enter = button('Pi 运营简报');
+  const enter = button('运营简报');
   await page.goto(new URL('/pi-test', base).href);
   async function open(role, path = '/ai', dark = false) {
     await page.evaluate(({ role, dark }) => {
@@ -177,7 +177,7 @@ try {
   status.pi_configured = true;
   status.pi_local_only = true;
   await open('operator');
-  await drawer.getByText(/本机 Pi 模型/).waitFor();
+  await drawer.getByText(/本地模型/).waitFor();
   await drawer.getByText('运行核查', { exact: true }).click();
   await drawer.getByText('本地统计摘要').waitFor();
   assert.deepEqual(snapshots.at(-1), ['POST', { objective: 'coverage' }]);
@@ -185,7 +185,7 @@ try {
   await inspect('pi-start');
   assert.equal(requests.length, 0);
   await button('开始研判').click();
-  await drawer.getByText('Pi 模型排序').waitFor();
+  await drawer.getByText('模型辅助排序').waitFor();
   assert(modules.length > 0);
   assert.deepEqual(requests, [
     ['POST', '/operations/pi/plan', { objective: 'coverage' }],
@@ -201,7 +201,7 @@ try {
   requests.length = 0;
   mode = 'healthy';
   await button('重新研判').click();
-  await drawer.getByText('Pi 已完成取证').waitFor();
+  await drawer.getByText('已完成数据汇总').waitFor();
   assert.equal(await drawer.getByText('Pi 模型排序').count(), 0);
   assert.equal(await button('加入跟进').count(), 0);
   assert.equal(requests.length, 5);
@@ -250,7 +250,7 @@ try {
   plan.topics = ['alerts', 'coverage', 'delivery'];
   requests.length = 0;
   await button('开始研判').click();
-  await drawer.getByText('Pi 模型排序').waitFor();
+  await drawer.getByText('模型辅助排序').waitFor();
   assert.equal(requests.length, 5);
   assert.deepEqual(requests[0][2], { objective: 'delivery' });
   await drawer.getByText('查看待确认告警').click();
@@ -270,7 +270,7 @@ try {
   mode = '';
   await enter.click();
   await button('开始研判').click();
-  await drawer.getByText('Pi 模型排序').waitFor();
+  await drawer.getByText('模型辅助排序').waitFor();
   assert.equal(requests.length, 7);
   assert.deepEqual(requests.at(-5)[2], { objective: 'shift' });
   await inspect('pi-report-dark-mobile');
@@ -281,7 +281,7 @@ try {
   status.enabled = true;
   status.configured = true;
   await open('operator', '/dashboard', true);
-  await drawer.getByText(/本机 Pi 模型暂不可用/).waitFor();
+  await drawer.getByText(/本地模型暂不可用/).waitFor();
   assert.equal(await button('开始研判').count(), 0);
   const inventory = value => ({ label: '授权业务 IP（去重）', value, focus: 'addresses' });
   metrics.coverage = [{ label: '运行已核实节点', value: 1 }, { label: '仅本机监听实例', value: 5 },
@@ -348,7 +348,7 @@ try {
   await open('operator', '/dashboard', true);
   requests.length = 0;
   await button('开始研判').click();
-  await drawer.getByText('Pi 模型排序').waitFor();
+  await drawer.getByText('模型辅助排序').waitFor();
   await review.getByText(/已配置 1 · 未配置 0 · 配置无效 1 · 未核实 1/).waitFor();
   await review.getByText(/其中 1 条因未配置模型而回退/).waitFor();
   const rows = name => review.getByRole('table', { name }).locator('tbody tr').evaluateAll(

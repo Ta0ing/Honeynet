@@ -27,10 +27,12 @@ func webTemplateTestRoot() string {
 
 type webTemplateTestProvider struct {
 	TLSProvider
-	root string
+	root       string
+	bundleRoot string
 }
 
-func (p webTemplateTestProvider) TemplateRoot() string { return p.root }
+func (p webTemplateTestProvider) TemplateRoot() string  { return p.root }
+func (p webTemplateTestProvider) WebBundleRoot() string { return p.bundleRoot }
 
 func newWebTemplateTestProvider(t *testing.T) webTemplateTestProvider {
 	t.Helper()
@@ -79,8 +81,8 @@ func TestWebTemplateManifestAvailabilityMatchesSuppliedPack(t *testing.T) {
 	if available["router-cmcc"] {
 		t.Fatal("router-cmcc must not be advertised while its resource directory is absent")
 	}
-	if len(SupportedCodesAt(webTemplateTestRoot())) != 103 {
-		t.Fatalf("runtime capabilities = %d, want 103", len(SupportedCodesAt(webTemplateTestRoot())))
+	if len(SupportedCodesAt(webTemplateTestRoot())) != 125 {
+		t.Fatalf("runtime capabilities = %d, want 125", len(SupportedCodesAt(webTemplateTestRoot())))
 	}
 }
 
@@ -556,8 +558,11 @@ func TestWebTemplateAuthenticHeadersBlockedMetadataAndXHRVersusFormPOST(t *testi
 	if err := json.Unmarshal(xhrBytes, &parsedXHR); err != nil {
 		t.Fatalf("invalid XHR JSON response: %v (%s)", err, string(xhrBytes))
 	}
-	if parsedXHR["code"] != float64(500) || parsedXHR["status"] != false || parsedXHR["success"] != false || parsedXHR["msg"] != "用户名或密码错误" {
-		t.Fatalf("unexpected XHR JSON fields: %#v", parsedXHR)
+	if parsedXHR["code"] != float64(500) || parsedXHR["msg"] != "用户名或密码错误" {
+		t.Fatalf("unexpected RuoYi XHR JSON fields: %#v", parsedXHR)
+	}
+	if _, hasBilingualMessage := parsedXHR["message"]; hasBilingualMessage {
+		t.Fatalf("RuoYi XHR response leaked generic bilingual message field: %#v", parsedXHR)
 	}
 
 	var sawCred bool
@@ -1158,3 +1163,177 @@ func TestWebTemplateCaseFoldFixtureAndCharsetHelpers(t *testing.T) {
 		}
 	}
 }
+
+func TestWebTemplateDynamicWebBundleMountingAndSymlinkContainment(t *testing.T) {
+	stateRoot := t.TempDir()
+	bundlesRoot := filepath.Join(stateRoot, "web-bundles")
+	bundleDir := filepath.Join(bundlesRoot, "deadbeef01")
+	bundleContentDir := filepath.Join(bundleDir, "root")
+	if err := os.MkdirAll(bundleContentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outsideDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(outsideDir, "secret.txt"), []byte("host-secret"), 0o644)
+
+	bundleHTML := `<!doctype html><html><head><title>Corp SSO</title></head><body><form method="post" action="/login"><input name="username"><input name="password" type="password"></form></body></html>`
+	_ = os.WriteFile(filepath.Join(bundleContentDir, "index.html"), []byte(bundleHTML), 0o644)
+	_ = os.WriteFile(filepath.Join(bundleContentDir, "index.html.res"), []byte(`{"status-code":200,"Server":"nginx/1.24.0","X-Powered-By":"Express"}`), 0o644)
+	_ = os.WriteFile(filepath.Join(bundleContentDir, "favicon.ico"), []byte("hello"), 0o644)
+
+	tlsProv, err := potcert.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := webTemplateTestProvider{TLSProvider: tlsProv, root: webTemplateTestRoot(), bundleRoot: bundlesRoot}
+
+	// 1. Reject outside path and symlink escape!
+	for _, badDir := range []string{
+		outsideDir,
+		bundlesRoot, // must be a child bundle directory, not the root itself
+		"relative/bundle",
+	} {
+		svc, _ := New("web-template", provider)
+		if err := svc.Start(t.Context(), protocol.PotTarget{
+			ID: "bad-bundle", Service: "web-template", Port: freePort(t),
+			Config: map[string]any{"bind": "127.0.0.1", "web_bundle_dir": badDir},
+		}, func(protocol.Event) {}); err == nil {
+			_ = svc.Stop()
+			t.Fatalf("expected Start to reject unsafe web_bundle_dir %q", badDir)
+		}
+	}
+
+	escapeLink := filepath.Join(bundlesRoot, "symlink-escape")
+	if err := os.Symlink(outsideDir, escapeLink); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	_ = os.WriteFile(filepath.Join(outsideDir, "index.html"), []byte("escaped"), 0o644)
+	svcEsc, _ := New("web-template", provider)
+	if err := svcEsc.Start(t.Context(), protocol.PotTarget{
+		ID: "sym-bundle", Service: "web-template", Port: freePort(t),
+		Config: map[string]any{"bind": "127.0.0.1", "web_bundle_dir": escapeLink},
+	}, func(protocol.Event) {}); err == nil {
+		_ = svcEsc.Stop()
+		t.Fatal("expected Start to reject symlinked web_bundle_dir escaping bundles root")
+	}
+
+	// 2. Valid WebBundle mounts cleanly via "web-template", strips X-Powered-By, captures credentials, and attaches FaviconMMH3!
+	port := freePort(t)
+	events := make(chan protocol.Event, 16)
+	svc, err := New("web-template", provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Start(t.Context(), protocol.PotTarget{
+		ID: "good-bundle", Service: "web-template", Port: port,
+		Config: map[string]any{
+			"bind":              "127.0.0.1",
+			"web_bundle_dir":    bundleDir,
+			"web_bundle_sha256": "deadbeef01",
+		},
+	}, func(ev protocol.Event) { events <- ev }); err != nil {
+		t.Fatalf("valid WebBundle Start failed: %v", err)
+	}
+	defer svc.Stop()
+
+	client := webTemplateHTTPClient()
+	base := "http://127.0.0.1:" + strconv.Itoa(port)
+	resp, err := client.Get(base + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotBody, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(gotBody) != bundleHTML {
+		t.Fatalf("GET / = %d %q", resp.StatusCode, string(gotBody))
+	}
+	if resp.Header.Get("X-Powered-By") != "" {
+		t.Fatalf("WebBundle leaked X-Powered-By header: %q", resp.Header.Get("X-Powered-By"))
+	}
+	reqEv := waitType(t, events, "web.request")
+	if reqEv.Payload["template_source"] != "web_bundle" || reqEv.Payload["web_bundle_sha256"] != "deadbeef01" {
+		t.Fatalf("unexpected WebBundle event metadata: %#v", reqEv.Payload)
+	}
+	ca, ok := protocol.ReadClientAssessment(reqEv.Payload)
+	if !ok || ca.FaviconMMH3 == 0 {
+		t.Fatalf("expected non-zero FaviconMMH3 from WebBundle favicon.ico, got %+v", ca)
+	}
+
+	// 3. Also verify webclone CAS .tar.zst unpacked layout: config.json + <svc>/root/index.html!
+	keyedBundle := filepath.Join(bundlesRoot, "cafebabe02")
+	keyedRoot := filepath.Join(keyedBundle, "corp-vpn", "root")
+	if err := os.MkdirAll(keyedRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(keyedBundle, "config.json"), []byte(`{"corp-vpn":{"https":false,"root":"root","index":"login.html"}}`), 0o644)
+	_ = os.WriteFile(filepath.Join(keyedRoot, "login.html"), []byte(`<!doctype html><title>VPN Cloned</title><h1>VPN</h1>`), 0o644)
+	svcKeyed, _ := New("web-template", provider)
+	keyedPort := freePort(t)
+	if err := svcKeyed.Start(t.Context(), protocol.PotTarget{
+		ID: "keyed-bundle", Service: "web-template", Port: keyedPort,
+		Config: map[string]any{"bind": "127.0.0.1", "web_bundle_dir": keyedBundle, "web_bundle_sha256": "cafebabe02"},
+	}, func(protocol.Event) {}); err != nil {
+		t.Fatalf("keyed WebBundle Start failed: %v", err)
+	}
+	defer svcKeyed.Stop()
+	kResp, err := client.Get("http://127.0.0.1:" + strconv.Itoa(keyedPort) + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kBody, _ := io.ReadAll(kResp.Body)
+	_ = kResp.Body.Close()
+	if kResp.StatusCode != http.StatusOK || !strings.Contains(string(kBody), "VPN Cloned") {
+		t.Fatalf("keyed WebBundle GET / = %d %q", kResp.StatusCode, string(kBody))
+	}
+
+	// 4. Regression check: StateDirProvider must restrict web_bundle_dir to <stateDir>/web-bundles
+	//    and reject sibling state paths such as <stateDir>/pki.
+	stateOnlyDir := t.TempDir()
+	pkiDir := filepath.Join(stateOnlyDir, "pki")
+	if err := os.MkdirAll(pkiDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(pkiDir, "index.html"), []byte("pki-leak"), 0o644)
+	_ = os.WriteFile(filepath.Join(pkiDir, "ca.key"), []byte("private-ca-key"), 0o600)
+
+	stateBundleDir := filepath.Join(stateOnlyDir, "web-bundles", "safe01")
+	if err := os.MkdirAll(filepath.Join(stateBundleDir, "root"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(stateBundleDir, "root", "index.html"), []byte("safe-state-bundle"), 0o644)
+
+	stateProv := stateDirOnlyTestProvider{TLSProvider: tlsProv, stateDir: stateOnlyDir}
+	svcPKI, _ := New("web-template", stateProv)
+	if err := svcPKI.Start(t.Context(), protocol.PotTarget{
+		ID: "pki-escape", Service: "web-template", Port: freePort(t),
+		Config: map[string]any{"bind": "127.0.0.1", "web_bundle_dir": pkiDir},
+	}, func(protocol.Event) {}); err == nil {
+		_ = svcPKI.Stop()
+		t.Fatal("StateDirProvider allowed web_bundle_dir pointing to <stateDir>/pki")
+	}
+
+	svcSafe, _ := New("web-template", stateProv)
+	safePort := freePort(t)
+	if err := svcSafe.Start(t.Context(), protocol.PotTarget{
+		ID: "state-bundle", Service: "web-template", Port: safePort,
+		Config: map[string]any{"bind": "127.0.0.1", "web_bundle_dir": stateBundleDir},
+	}, func(protocol.Event) {}); err != nil {
+		t.Fatalf("StateDirProvider rejected valid <stateDir>/web-bundles subdir: %v", err)
+	}
+	defer svcSafe.Stop()
+	sResp, err := client.Get("http://127.0.0.1:" + strconv.Itoa(safePort) + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sBody, _ := io.ReadAll(sResp.Body)
+	_ = sResp.Body.Close()
+	if sResp.StatusCode != http.StatusOK || string(sBody) != "safe-state-bundle" {
+		t.Fatalf("StateDirProvider bundle GET / = %d %q", sResp.StatusCode, string(sBody))
+	}
+}
+
+type stateDirOnlyTestProvider struct {
+	TLSProvider
+	stateDir string
+}
+
+func (p stateDirOnlyTestProvider) StateDir() string { return p.stateDir }

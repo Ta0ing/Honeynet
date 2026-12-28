@@ -65,6 +65,59 @@ func TestProvenanceAttachAndReadRoundTrip(t *testing.T) {
 	if tagOnly.IngressMode != IngressDarkIPMigration || tagOnly.DomainID != dark.DomainID {
 		t.Fatalf("tag-only ReadProvenance = %+v", tagOnly)
 	}
+
+	// Edge-forward provenance must normalize and round-trip without collapsing to direct.
+	if got := NormalizeIngressMode("edge-forward"); got != IngressEdgeForward {
+		t.Fatalf("NormalizeIngressMode(edge-forward) = %q, want %q", got, IngressEdgeForward)
+	}
+	if got := NormalizeIngressMode("EDGE_FORWARD"); got != IngressEdgeForward {
+		t.Fatalf("NormalizeIngressMode(EDGE_FORWARD) = %q, want %q", got, IngressEdgeForward)
+	}
+	edge := Provenance{
+		IngressMode: IngressEdgeForward,
+		DomainID:    "00000000-0000-4000-8300-000000000030",
+		VerifiedBy:  "spiffe_mtls",
+		ProxyPeerIP: "192.0.2.5",
+		LeaseID:     "00000000-0000-4000-8500-000000000003",
+		MigratedIP:  "192.0.2.200",
+		EdgeNodeID:  "edge-01",
+		EdgeRouteID: "route-https",
+		OrigDstPort: 443,
+	}
+	AttachProvenance(&decoded, edge)
+	if got := ReadProvenance(decoded.Payload, decoded.Tags); got != edge {
+		t.Fatalf("in-memory edge ReadProvenance = %+v, want %+v", got, edge)
+	}
+	for _, tag := range decoded.Tags {
+		if tag == TagDarkIPMigration || tag == TagWAFTraction || tag == DomainTagPrefix+dark.DomainID {
+			t.Fatalf("stale provenance tag retained after edge_forward: %v", decoded.Tags)
+		}
+	}
+	edgeRaw, err := json.Marshal(decoded)
+	if err != nil {
+		t.Fatalf("marshal edge event: %v", err)
+	}
+	var edgeDecoded Event
+	if err := json.Unmarshal(edgeRaw, &edgeDecoded); err != nil {
+		t.Fatalf("unmarshal edge event: %v", err)
+	}
+	if got := ReadProvenance(edgeDecoded.Payload, edgeDecoded.Tags); got != edge {
+		t.Fatalf("round-trip edge ReadProvenance = %+v, want %+v", got, edge)
+	}
+	// Verify json.Number decoding for orig_dst_port and tag-only edge-forward fallback.
+	edgeNum := ReadProvenance(map[string]any{
+		ProvenanceKey: map[string]any{
+			"ingress_mode":  IngressEdgeForward,
+			"orig_dst_port": json.Number("8443"),
+		},
+	}, nil)
+	if edgeNum.IngressMode != IngressEdgeForward || edgeNum.OrigDstPort != 8443 {
+		t.Fatalf("json.Number edge ReadProvenance = %+v", edgeNum)
+	}
+	edgeTagOnly := ReadProvenance(map[string]any{}, []string{TagEdgeForward, DomainTagPrefix + edge.DomainID})
+	if edgeTagOnly.IngressMode != IngressEdgeForward || edgeTagOnly.DomainID != edge.DomainID {
+		t.Fatalf("tag-only edge ReadProvenance = %+v", edgeTagOnly)
+	}
 }
 
 func TestTractionSignatureSignAndVerify(t *testing.T) {

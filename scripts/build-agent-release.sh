@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-VERSION=${1:-0.31.2-dev}
+VERSION=${1:-1.0.0}
 TARGET_OS=${2:-linux}
 TARGET_ARCH=${3:-amd64}
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -24,8 +24,8 @@ case "$TARGET_OS" in
     build_binary linux "$TARGET_ARCH" "$STAGE/bin/honeynet-agent-guard" agent-guard
     mkdir -p "$STAGE/deploy/systemd"
     cp "$ROOT/scripts/install-agent.sh" "$STAGE/scripts/"
-    cp "$ROOT/deploy/systemd/honeynet-node-agent.service" "$ROOT/deploy/systemd/honeynet-decoy.service" \
-      "$ROOT/deploy/systemd/40-decoy-local.conf" "$STAGE/deploy/systemd/"
+    cp "$ROOT/deploy/systemd/honeynet-node-agent.service" "$ROOT/deploy/systemd/honeynet-edge-agent.service" \
+      "$ROOT/deploy/systemd/honeynet-decoy.service" "$ROOT/deploy/systemd/40-decoy-local.conf" "$STAGE/deploy/systemd/"
     chmod 0755 "$STAGE/scripts/install-agent.sh"
     ;;
   darwin)

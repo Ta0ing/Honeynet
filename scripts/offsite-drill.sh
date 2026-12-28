@@ -50,16 +50,34 @@ for name in "${required[@]}"; do
   tar -xOzf state.tar.gz -- "$name" > "$name" 2>/dev/null
   test -s "$name"
 done
+has_agent_state=0
+if [[ $2 == --check-agent ]] || tar -tzf state.tar.gz -- etc/honeynet/builtin-agent.json >/dev/null 2>&1; then
+  has_agent_state=1
+  for name in "${optional_agent_files[@]}"; do
+    mkdir -p "$(dirname "$name")"
+    tar -xOzf state.tar.gz -- "$name" > "$name" 2>/dev/null
+    test -s "$name"
+  done
+fi
 pki=/restore/var/lib/honeynet/pki
 client=/restore/var/lib/honeynet-agent/pki
 equal_files() { [[ -s $1 && -s $2 && $(sha256sum < "$1") == "$(sha256sum < "$2")" ]]; }
-equal_files "$client/ca.crt" "$pki/ca.crt"
-openssl verify -CAfile "$pki/ca.crt" "$pki/server.crt" "$client/client.crt" >/dev/null 2>&1
-for pair in "$pki/ca" "$pki/server" "$client/client"; do
-  openssl pkey -in "$pair.key" -passin pass: -pubout >key.pub 2>/dev/null
-  openssl x509 -in "$pair.crt" -noout -pubkey >cert.pub 2>/dev/null
-  equal_files key.pub cert.pub
-done
+if (( has_agent_state == 1 )); then
+  equal_files "$client/ca.crt" "$pki/ca.crt"
+  openssl verify -CAfile "$pki/ca.crt" "$pki/server.crt" "$client/client.crt" >/dev/null 2>&1
+  for pair in "$pki/ca" "$pki/server" "$client/client"; do
+    openssl pkey -in "$pair.key" -passin pass: -pubout >key.pub 2>/dev/null
+    openssl x509 -in "$pair.crt" -noout -pubkey >cert.pub 2>/dev/null
+    equal_files key.pub cert.pub
+  done
+else
+  openssl verify -CAfile "$pki/ca.crt" "$pki/server.crt" >/dev/null 2>&1
+  for pair in "$pki/ca" "$pki/server"; do
+    openssl pkey -in "$pair.key" -passin pass: -pubout >key.pub 2>/dev/null
+    openssl x509 -in "$pair.crt" -noout -pubkey >cert.pub 2>/dev/null
+    equal_files key.pub cert.pub
+  done
+fi
 echo 'PASS state, server and Agent identities'
 step=database
 chown mysql:mysql /var/lib/mysql /run/mysqld

@@ -269,3 +269,27 @@ func TestAIChatLanguageIsolation(t *testing.T) {
 		t.Fatal("a second session inherited a language, topic or history")
 	}
 }
+
+func TestAIChatHonorsPersonaServerHeaderAndAvoidsNosniffGiveaway(t *testing.T) {
+	setDecoyModel(t, "", "", "")
+	tgt := chatTarget("http", freePort(t))
+	tgt.Config["tls_profile"] = TLSProfileIISWindows
+	tgt.Config["server_header"] = "Microsoft-IIS/10.0"
+
+	p := openStatusPortal(t, tgt)
+	resp, _ := p.request(t, "GET", chatPath, "", 200)
+	if got := resp.Header.Get("Server"); got != "Microsoft-IIS/10.0" {
+		t.Fatalf("/status/chat Server header = %q, want Microsoft-IIS/10.0", got)
+	}
+	if nosniff := resp.Header.Get("X-Content-Type-Options"); nosniff != "" {
+		t.Fatalf("/status/chat leaked X-Content-Type-Options: %q", nosniff)
+	}
+	if xpb := resp.Header.Get("X-Powered-By"); xpb != "" {
+		t.Fatalf("/status/chat leaked X-Powered-By: %q", xpb)
+	}
+
+	errResp, _ := p.request(t, "PUT", chatPath, chatForm("bad", "status"), 405)
+	if errResp.Header.Get("Server") != "Microsoft-IIS/10.0" || errResp.Header.Get("X-Content-Type-Options") != "" {
+		t.Fatalf("/status/chat error response headers leaked giveaway: %#v", errResp.Header)
+	}
+}

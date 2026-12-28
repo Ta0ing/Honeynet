@@ -77,8 +77,11 @@ func (a *aiInteraction) serveChat(w http.ResponseWriter, r *http.Request, defens
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 	w.Header().Set("Referrer-Policy", "same-origin")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Server", "nginx")
+	w.Header().Del("X-Powered-By")
+	w.Header().Del("X-Content-Type-Options")
+	if w.Header().Get("Server") == "" {
+		w.Header().Set("Server", "nginx")
+	}
 
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(5 * time.Second))
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, chatBodyLimit))
@@ -93,7 +96,7 @@ func (a *aiInteraction) serveChat(w http.ResponseWriter, r *http.Request, defens
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			code = http.StatusRequestEntityTooLarge
 		}
-		http.Error(w, http.StatusText(code), code)
+		writeChatPlainError(w, code, http.StatusText(code))
 		return
 	}
 	question, code := parseChatRequest(r, raw)
@@ -101,17 +104,17 @@ func (a *aiInteraction) serveChat(w http.ResponseWriter, r *http.Request, defens
 		if code == http.StatusMethodNotAllowed {
 			w.Header().Set("Allow", "GET, POST")
 		}
-		http.Error(w, http.StatusText(code), code)
+		writeChatPlainError(w, code, http.StatusText(code))
 		return
 	}
 	s := a.session(r, r.Method == http.MethodGet)
 	if s == nil {
-		http.Error(w, "Open the delivery assistant to start a session.", http.StatusForbidden)
+		writeChatPlainError(w, http.StatusForbidden, "Open the delivery assistant to start a session.")
 		return
 	}
 	view, source, reason, code := s.chatTurn(r.Context(), a.model, question)
 	if code != 0 {
-		http.Error(w, http.StatusText(code), code)
+		writeChatPlainError(w, code, http.StatusText(code))
 		return
 	}
 	if view.Turn == 1 {
@@ -123,6 +126,13 @@ func (a *aiInteraction) serveChat(w http.ResponseWriter, r *http.Request, defens
 	}, "http", "ai_chat"))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = reportChat.Execute(w, view)
+}
+
+func writeChatPlainError(w http.ResponseWriter, status int, message string) {
+	w.Header().Del("X-Content-Type-Options")
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = io.WriteString(w, message+"\n")
 }
 
 // Only the CSRF token, fixed intent and local display language leave the parser.

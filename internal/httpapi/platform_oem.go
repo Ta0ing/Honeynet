@@ -37,6 +37,7 @@ const (
 type platformOEMView struct {
 	SystemName              string `json:"system_name"`
 	SystemVersion           string `json:"system_version"`
+	BuildVersion            string `json:"build_version"`
 	Copyright               string `json:"copyright"`
 	SystemLogoURL           string `json:"system_logo_url"`
 	CompanyLogoURL          string `json:"company_logo_url"`
@@ -64,7 +65,7 @@ func (a *API) platformOEM(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "PLATFORM_CONFIG_READ_FAILED", "读取平台配置失败")
 		return
 	}
-	ok(c, platformOEMPublicView(item))
+	ok(c, a.platformOEMView(item))
 }
 
 func (a *API) updatePlatformOEM(c *gin.Context) {
@@ -116,8 +117,8 @@ func (a *API) updatePlatformOEM(c *gin.Context) {
 	after.OfficialWebsiteURL = normalized.OfficialWebsiteURL
 	after.ProductDocumentationURL = normalized.ProductDocumentationURL
 	after.Revision = request.Revision + 1
-	setAuditChange(c, "platform_oem", store.PlatformOEMSettingID, platformOEMPublicView(before), platformOEMPublicView(after))
-	ok(c, platformOEMPublicView(after))
+	setAuditChange(c, "platform_oem", store.PlatformOEMSettingID, a.platformOEMView(before), a.platformOEMView(after))
+	ok(c, a.platformOEMView(after))
 }
 
 func (a *API) uploadPlatformOEMLogo(c *gin.Context) {
@@ -186,7 +187,7 @@ func (a *API) uploadPlatformOEMLogo(c *gin.Context) {
 		item.CompanyLogoSize = int64(len(content))
 	}
 	setAuditChange(c, "platform_logo", kind, platformLogoAuditView(before, kind), platformLogoAuditView(item, kind))
-	ok(c, platformOEMPublicView(item))
+	ok(c, a.platformOEMView(item))
 }
 
 func (a *API) deletePlatformOEMLogo(c *gin.Context) {
@@ -243,7 +244,7 @@ func (a *API) deletePlatformOEMLogo(c *gin.Context) {
 		item.CompanyLogoSize = 0
 	}
 	setAuditChange(c, "platform_logo", kind, platformLogoAuditView(before, kind), platformLogoAuditView(item, kind))
-	ok(c, platformOEMPublicView(item))
+	ok(c, a.platformOEMView(item))
 }
 
 func (a *API) servePlatformOEMLogo(c *gin.Context) {
@@ -340,6 +341,15 @@ func (a *API) loadPlatformOEM(ctx context.Context) (store.PlatformOEMSetting, er
 }
 
 const platformOEMMetadataColumns = "id, created_at, updated_at, system_name, system_version, copyright, customer_service_phone, customer_service_email, official_website_url, product_documentation_url, system_logo_mime, system_logo_sha256, system_logo_size, company_logo_mime, company_logo_sha256, company_logo_size, revision"
+
+func (a *API) platformOEMView(item store.PlatformOEMSetting) platformOEMView {
+	view := platformOEMPublicView(item)
+	view.BuildVersion = strings.TrimSpace(a.cfg.Version)
+	if view.BuildVersion == "" {
+		view.BuildVersion = "dev"
+	}
+	return view
+}
 
 func platformOEMPublicView(item store.PlatformOEMSetting) platformOEMView {
 	view := platformOEMView{

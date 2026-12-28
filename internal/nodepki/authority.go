@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -113,6 +114,80 @@ func (a *Authority) IssueNode(nodeID, nodeName string) (Enrollment, error) {
 	}, nil
 }
 
+// IssueSandboxNode issues an ECDSA P-256 certificate for a dedicated sandbox
+// receiver node carrying both client and server TLS auth usages, the SPIFFE URI
+// spiffe://honeynet/sandbox/<nodeID>, and optional IP/DNS SANs.
+func (a *Authority) IssueSandboxNode(nodeID, nodeName string, sanNames []string) (Enrollment, error) {
+	nodeID = strings.TrimSpace(nodeID)
+	if nodeID == "" {
+		return Enrollment{}, errors.New("sandbox node ID is required")
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return Enrollment{}, err
+	}
+	serial, err := randomSerial()
+	if err != nil {
+		return Enrollment{}, err
+	}
+	var dnsNames []string
+	var ipAddresses []net.IP
+	seenIP := make(map[string]struct{}, len(sanNames))
+	for _, raw := range sanNames {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		if ip := net.ParseIP(name); ip != nil {
+			if ip4 := ip.To4(); ip4 != nil {
+				ip = ip4
+			}
+			canon := ip.String()
+			if _, dup := seenIP[canon]; !dup {
+				seenIP[canon] = struct{}{}
+				ipAddresses = append(ipAddresses, ip)
+			}
+			continue
+		}
+		if !slices.Contains(dnsNames, name) {
+			dnsNames = append(dnsNames, name)
+		}
+	}
+	now := time.Now().UTC()
+	identity, _ := url.Parse("spiffe://honeynet/sandbox/" + url.PathEscape(nodeID))
+	template := &x509.Certificate{
+		SerialNumber: serial,
+		Subject: pkix.Name{
+			CommonName:         nodeID,
+			Organization:       []string{"Honeynet Sandboxes"},
+			OrganizationalUnit: []string{strings.TrimSpace(nodeName)},
+		},
+		NotBefore:             now.Add(-5 * time.Minute),
+		NotAfter:              now.Add(a.validity),
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
+		URIs:                  []*url.URL{identity},
+		DNSNames:              dnsNames,
+		IPAddresses:           ipAddresses,
+		BasicConstraintsValid: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, a.ca, &key.PublicKey, a.caKey)
+	if err != nil {
+		return Enrollment{}, err
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return Enrollment{}, err
+	}
+	return Enrollment{
+		CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		PrivateKeyPEM:  pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}),
+		CACertificate:  append([]byte(nil), a.caPEM...),
+		Serial:         serial.Text(16),
+		ExpiresAt:      template.NotAfter,
+	}, nil
+}
+
 func (a *Authority) ServerTLSConfig() *tls.Config {
 	pool := x509.NewCertPool()
 	pool.AddCert(a.ca)
@@ -151,6 +226,28 @@ func CertificateNodeID(cert *x509.Certificate) string {
 		}
 	}
 	return cert.Subject.CommonName
+}
+
+// CertificateSandboxID extracts the sandbox node ID strictly from a
+// spiffe://honeynet/sandbox/<id> SAN URI. Returns "" for non-sandbox certs.
+func CertificateSandboxID(cert *x509.Certificate) string {
+	if cert == nil {
+		return ""
+	}
+	for _, identity := range cert.URIs {
+		if identity.Scheme == "spiffe" && identity.Host == "honeynet" && strings.HasPrefix(identity.Path, "/sandbox/") {
+			if value, err := url.PathUnescape(strings.TrimPrefix(identity.Path, "/sandbox/")); err == nil && strings.TrimSpace(value) != "" {
+				return value
+			}
+		}
+	}
+	return ""
+}
+
+// IsSandboxCertificate reports whether cert carries a valid
+// spiffe://honeynet/sandbox/<id> SAN URI issued for a sandbox receiver node.
+func IsSandboxCertificate(cert *x509.Certificate) bool {
+	return CertificateSandboxID(cert) != ""
 }
 
 func CertificateSerial(cert *x509.Certificate) string {
@@ -275,15 +372,28 @@ func createServerCertificate(dir string, ca *x509.Certificate, caKey *ecdsa.Priv
 	}
 	dnsNames := make([]string, 0, len(names))
 	ipAddresses := make([]net.IP, 0, len(names))
+	seenDNS := make(map[string]struct{}, len(names))
+	seenIP := make(map[string]struct{}, len(names))
 	for _, name := range names {
 		name = strings.TrimSpace(name)
 		if name == "" {
 			continue
 		}
 		if ip := net.ParseIP(name); ip != nil {
-			ipAddresses = append(ipAddresses, ip)
+			if ip4 := ip.To4(); ip4 != nil {
+				ip = ip4
+			}
+			canon := ip.String()
+			if _, dup := seenIP[canon]; !dup {
+				seenIP[canon] = struct{}{}
+				ipAddresses = append(ipAddresses, ip)
+			}
 		} else {
-			dnsNames = append(dnsNames, name)
+			lower := strings.ToLower(name)
+			if _, dup := seenDNS[lower]; !dup {
+				seenDNS[lower] = struct{}{}
+				dnsNames = append(dnsNames, name)
+			}
 		}
 	}
 	now := time.Now().UTC()

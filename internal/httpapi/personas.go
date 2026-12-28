@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -105,7 +106,7 @@ func builtinHostPersonas() []hostPersonaProfile {
 			ID:          protocol.PersonaLinuxApp,
 			Name:        "Linux 业务应用节点",
 			OSFamily:    "linux",
-			Description: "模拟 Ubuntu 24.04 LTS 微服务应用主机，搭配 OpenSSH 9.6、Nginx TLS 1.3 现代反向代理与有界 CoW 状态化 Redis/PostgreSQL 沙箱",
+			Description: "模拟 Ubuntu 24.04 LTS 微服务应用主机，搭配 OpenSSH 9.6、Nginx TLS 1.3 现代反向代理与独立会话 Redis/PostgreSQL 沙箱",
 			TLSProfile:  protocol.TLSProfileNginxModern,
 			SSHBanner:   "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5",
 			RecommendedPots: []personaPotTemplate{
@@ -291,6 +292,98 @@ func builtinHostPersonas() []hostPersonaProfile {
 				},
 			},
 		},
+		{
+			ID:          "ai-gpu-inference-node",
+			Name:        "AI GPU 推理与 LLMOps 节点",
+			OSFamily:    "linux",
+			Description: "模拟 Ubuntu AI 推理主机，统一部署 Ollama、vLLM 网关、Dify 与 Langflow 编排平台及 SSH 运维面",
+			TLSProfile:  protocol.TLSProfileNginxModern,
+			SSHBanner:   "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5",
+			RecommendedPots: []personaPotTemplate{
+				{ServiceCode: "ollama", Name: "ollama-api", Port: 11434, Config: map[string]any{}},
+				{ServiceCode: "vllm-gateway", Name: "vllm-openai-gw", Port: 8000, Config: map[string]any{}},
+				{ServiceCode: "dify", Name: "dify-llmops", Port: 80, Config: map[string]any{}},
+				{ServiceCode: "langflow", Name: "langflow-studio", Port: 7860, Config: map[string]any{}},
+				{ServiceCode: "ssh", Name: "gpu-node-ssh", Port: 22, Config: map[string]any{protocol.PotConfigSSHBanner: "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5"}},
+			},
+			RecommendedDecoys: []personaDecoyTemplate{
+				{
+					Type:            "env",
+					Name:            "llm-inference.env",
+					DefaultPath:     "/tmp/honeynet-decoy/llm-inference.env",
+					CanaryTokenKind: "api_token",
+				},
+			},
+		},
+		{
+			ID:          "devsecops-cicd-bastion",
+			Name:        "DevSecOps 与 CI/CD 堡垒节点",
+			OSFamily:    "linux",
+			Description: "模拟研发交付堡垒主机，聚合 SonarQube、Nexus 制品库、RabbitMQ、Vault 密钥中心与 OpenSSH 入口",
+			TLSProfile:  protocol.TLSProfileNginxModern,
+			SSHBanner:   "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u3",
+			RecommendedPots: []personaPotTemplate{
+				{ServiceCode: "ssh", Name: "cicd-bastion-ssh", Port: 22, Config: map[string]any{protocol.PotConfigSSHBanner: "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u3"}},
+				{ServiceCode: "sonarqube", Name: "sonarqube-sast", Port: 9000, Config: map[string]any{}},
+				{ServiceCode: "nexus", Name: "nexus-artifacts", Port: 8081, Config: map[string]any{}},
+				{ServiceCode: "rabbitmq", Name: "rabbitmq-mgmt", Port: 15672, Config: map[string]any{}},
+				{ServiceCode: "vault", Name: "vault-secrets", Port: 8200, Config: map[string]any{}},
+			},
+			RecommendedDecoys: []personaDecoyTemplate{
+				{
+					Type:            "docker_config",
+					Name:            "ci-docker-config.json",
+					DefaultPath:     "/tmp/honeynet-decoy/docker_config.json",
+					CanaryTokenKind: "api_token",
+				},
+			},
+		},
+		{
+			ID:          "cloud-native-control-plane",
+			Name:        "云原生控制面节点",
+			OSFamily:    "linux",
+			Description: "模拟 Kubernetes 控制面与可观测主机，协同呈现 API Server、etcd、Harbor 镜像仓、Prometheus 与 Grafana",
+			TLSProfile:  protocol.TLSProfileTomcatJava,
+			SSHBanner:   "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u3",
+			RecommendedPots: []personaPotTemplate{
+				{ServiceCode: "k8s-apiserver", Name: "k8s-apiserver", Port: 6443, Config: map[string]any{protocol.PotConfigTLSProfile: protocol.TLSProfileTomcatJava}},
+				{ServiceCode: "etcd", Name: "etcd-kv", Port: 2379, Config: map[string]any{}},
+				{ServiceCode: "harbor", Name: "harbor-registry", Port: 80, Config: map[string]any{}},
+				{ServiceCode: "prometheus", Name: "prometheus-tsdb", Port: 9090, Config: map[string]any{}},
+				{ServiceCode: "grafana", Name: "grafana-dash", Port: 3000, Config: map[string]any{}},
+				{ServiceCode: "ssh", Name: "cp-node-ssh", Port: 22, Config: map[string]any{protocol.PotConfigSSHBanner: "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u3"}},
+			},
+			RecommendedDecoys: []personaDecoyTemplate{
+				{
+					Type:            "kubeconfig",
+					Name:            "cp-admin-kubeconfig",
+					DefaultPath:     "/tmp/honeynet-decoy/cp-admin-kubeconfig",
+					CanaryTokenKind: "kube_token",
+				},
+			},
+		},
+		{
+			ID:          "enterprise-vpn-sso-gateway",
+			Name:        "企业 VPN 与 SSO 身份网关",
+			OSFamily:    "appliance",
+			Description: "模拟边界 FortiGate SSL-VPN 与 Keycloak 统一身份认证及 LDAP 目录入口",
+			TLSProfile:  protocol.TLSProfileApplianceLegacy,
+			SSHBanner:   "SSH-2.0-dropbear_2022.83",
+			RecommendedPots: []personaPotTemplate{
+				{ServiceCode: "fortigate-sslvpn", Name: "fortigate-sslvpn", Port: 443, Config: map[string]any{protocol.PotConfigTLSProfile: protocol.TLSProfileApplianceLegacy}},
+				{ServiceCode: "keycloak", Name: "keycloak-sso", Port: 8080, Config: map[string]any{}},
+				{ServiceCode: "ldap", Name: "corp-ldap", Port: 389, Config: map[string]any{}},
+				{ServiceCode: "ssh", Name: "vpn-mgmt-ssh", Port: 22, Config: map[string]any{protocol.PotConfigSSHBanner: "SSH-2.0-dropbear_2022.83"}},
+			},
+			RecommendedDecoys: []personaDecoyTemplate{
+				{
+					Type:            "aws_credentials",
+					Name:            "sso-aws-credentials",
+					DefaultPath:     "/tmp/honeynet-decoy/aws_credentials",
+					CanaryTokenKind: "api_token",
+				},
+			},
+		},
 	}
 }
 
@@ -315,28 +408,26 @@ func (a *API) listPersonas(c *gin.Context) {
 	ok(c, gin.H{"items": builtinHostPersonas()})
 }
 
-func (a *API) applyPersona(c *gin.Context) {
-	c.Header("Cache-Control", "no-store")
-	var req struct {
-		NodeID            string         `json:"node_id"`
-		PersonaID         string         `json:"persona_id"`
-		BindIP            string         `json:"bind_ip"`
-		Bind              string         `json:"bind"`
-		ReplaceExisting   bool           `json:"replace_existing"`
-		AutoStart         *bool          `json:"auto_start"`
-		DeployDecoys      bool           `json:"deploy_decoys"`
-		CanaryTargetPotID string         `json:"canary_target_pot_id"`
-		PortOverrides     map[string]int `json:"port_overrides"`
-		DryRun            bool           `json:"dry_run"`
-	}
-	if c.ShouldBindJSON(&req) != nil || strings.TrimSpace(req.NodeID) == "" || strings.TrimSpace(req.PersonaID) == "" {
-		fail(c, http.StatusBadRequest, "INVALID_ARGUMENT", "请指定目标节点与主机人格模板")
-		return
+type personaApplyInput struct {
+	NodeID            string         `json:"node_id"`
+	PersonaID         string         `json:"persona_id"`
+	BindIP            string         `json:"bind_ip"`
+	Bind              string         `json:"bind"`
+	ReplaceExisting   bool           `json:"replace_existing"`
+	AutoStart         *bool          `json:"auto_start"`
+	DeployDecoys      bool           `json:"deploy_decoys"`
+	CanaryTargetPotID string         `json:"canary_target_pot_id"`
+	PortOverrides     map[string]int `json:"port_overrides"`
+	DryRun            bool           `json:"dry_run"`
+}
+
+func (a *API) executePersonaApply(ctx context.Context, req personaApplyInput) (gin.H, int, string, string) {
+	if strings.TrimSpace(req.NodeID) == "" || strings.TrimSpace(req.PersonaID) == "" {
+		return nil, http.StatusBadRequest, "INVALID_ARGUMENT", "请指定目标节点与主机指纹配置"
 	}
 	persona, found := findHostPersona(req.PersonaID)
 	if !found {
-		fail(c, http.StatusBadRequest, "INVALID_PERSONA", "未知的主机人格标识")
-		return
+		return nil, http.StatusBadRequest, "INVALID_PERSONA", "未知的主机指纹配置标识"
 	}
 
 	rawBind := strings.TrimSpace(req.BindIP)
@@ -347,26 +438,23 @@ func (a *API) applyPersona(c *gin.Context) {
 	if rawBind != "" && rawBind != "*" {
 		addr, err := netip.ParseAddr(strings.Trim(rawBind, "[]"))
 		if err != nil || !addr.IsValid() || addr.Is4In6() {
-			fail(c, http.StatusBadRequest, "INVALID_ARGUMENT", "bind_ip 须为有效的 IPv4/IPv6 地址")
-			return
+			return nil, http.StatusBadRequest, "INVALID_ARGUMENT", "bind_ip 须为有效的 IPv4/IPv6 地址"
 		}
 		if !addr.IsUnspecified() {
 			canonicalBind = addr.WithZone("").String()
 		}
 	}
 
-	db := a.db.WithContext(c.Request.Context()).Session(&gorm.Session{Logger: logger.Discard})
+	db := a.db.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard})
 	var node store.Node
 	if err := db.First(&node, "id = ?", strings.TrimSpace(req.NodeID)).Error; err != nil {
-		fail(c, http.StatusNotFound, "NODE_NOT_FOUND", "目标节点不存在")
-		return
+		return nil, http.StatusNotFound, "NODE_NOT_FOUND", "目标节点不存在"
 	}
 
 	if req.CanaryTargetPotID != "" {
 		var targetPot store.PotInstance
 		if err := db.First(&targetPot, "id = ?", strings.TrimSpace(req.CanaryTargetPotID)).Error; err != nil {
-			fail(c, http.StatusNotFound, "POT_NOT_FOUND", "指定的诱捕蜜罐不存在")
-			return
+			return nil, http.StatusNotFound, "POT_NOT_FOUND", "指定的目标蜜罐不存在"
 		}
 	}
 
@@ -379,7 +467,6 @@ func (a *API) applyPersona(c *gin.Context) {
 		desiredStatus = "running"
 	}
 
-	// Validate node capabilities and port overrides before mutating anything.
 	type plannedPot struct {
 		tpl    personaPotTemplate
 		port   int
@@ -388,20 +475,22 @@ func (a *API) applyPersona(c *gin.Context) {
 	planned := make([]plannedPot, 0, len(persona.RecommendedPots))
 	seenPorts := map[int]bool{}
 	for _, tpl := range persona.RecommendedPots {
-		if !requireNodeServiceCapability(c, node, tpl.ServiceCode) {
-			return
+		known, supported := nodeSupportsService(node, tpl.ServiceCode)
+		if !known {
+			return nil, http.StatusConflict, "NODE_CAPABILITIES_UNKNOWN", "节点尚未上报服务能力，请先安装或升级 Agent 并等待其上线"
+		}
+		if !supported {
+			return nil, http.StatusConflict, "SERVICE_UNSUPPORTED", "当前节点 Agent 不支持该蜜罐服务"
 		}
 		port := tpl.Port
 		if override, ok := req.PortOverrides[tpl.ServiceCode]; ok {
 			port = override
 		}
 		if port < 1 || port > 65535 {
-			fail(c, http.StatusBadRequest, "INVALID_PORT", fmt.Sprintf("服务 %s 端口 %d 超出 1-65535 范围", tpl.ServiceCode, port))
-			return
+			return nil, http.StatusBadRequest, "INVALID_PORT", fmt.Sprintf("服务 %s 端口 %d 超出 1-65535 范围", tpl.ServiceCode, port)
 		}
 		if seenPorts[port] {
-			fail(c, http.StatusConflict, "PORT_CONFLICT", fmt.Sprintf("主机人格内部端口 %d 重复", port))
-			return
+			return nil, http.StatusConflict, "PORT_CONFLICT", fmt.Sprintf("主机指纹配置内部端口 %d 重复", port)
 		}
 		seenPorts[port] = true
 
@@ -413,24 +502,32 @@ func (a *API) applyPersona(c *gin.Context) {
 			cfgMap["bind"] = canonicalBind
 		}
 		rawCfg, _ := json.Marshal(cfgMap)
-		normalizedCfg, valid := a.checkedPotConfig(c, node, tpl.ServiceCode, rawCfg)
-		if !valid {
-			return
+		cfgObj, err := normalizePotConfig(rawCfg)
+		if err != nil {
+			return nil, http.StatusBadRequest, "INVALID_CONFIG", "配置须为 32 KiB 以内的对象。bind 须为 IP，AI 开关须为布尔值，交互模型只可在节点本地配置"
 		}
-		planned = append(planned, plannedPot{tpl: tpl, port: port, cfgRaw: datatypes.JSON(normalizedCfg)})
+		if err := protocol.ValidateInteraction(tpl.ServiceCode, cfgObj); err != nil {
+			return nil, http.StatusBadRequest, "INVALID_CONFIG", "开关须为布尔值。HTTP 或 HTTPS 需依次开启 AI 防御、动态业务交互和业务对话，模拟终端只适用于 SSH 或 Telnet"
+		}
+		encoded, err := json.Marshal(cfgObj)
+		if err != nil {
+			return nil, http.StatusBadRequest, "INVALID_CONFIG", "蜜罐配置必须为有效对象"
+		}
+		planned = append(planned, plannedPot{tpl: tpl, port: port, cfgRaw: datatypes.JSON(encoded)})
 	}
 
 	warnings := []string{}
-	if nodeOS := strings.ToLower(strings.TrimSpace(node.OS)); nodeOS != "" && canonicalBind == "" {
-		if (persona.OSFamily == "windows" && nodeOS != "windows") || (persona.OSFamily == "linux" && nodeOS == "windows") {
-			warnings = append(warnings, fmt.Sprintf("节点底层系统为 %s，建议配合空闲 Dark-IP 独立绑定 %s 人格以隔离宿主 TCP/IP 栈特征", node.OS, persona.ID))
+	if nodeOS := strings.ToLower(strings.TrimSpace(node.OS)); nodeOS != "" {
+		if persona.OSFamily == "windows" && nodeOS != "windows" {
+			warnings = append(warnings, fmt.Sprintf("节点底层内核为 %s (TCP/IP 栈默认 TTL=64)，运行 Windows 指纹配置 (%s, 预期 TTL=128) 会产生系统内核特征与服务版本不一致；建议迁移至 Windows 节点或在独立空闲 IP 上配置出站 TTL=128 改写", node.OS, persona.ID))
+		} else if persona.OSFamily == "linux" && nodeOS == "windows" {
+			warnings = append(warnings, fmt.Sprintf("节点底层内核为 %s (TCP/IP 栈默认 TTL=128)，运行 Linux 指纹配置 (%s, 预期 TTL=64) 会产生系统内核特征与服务版本不一致；建议迁移至 Linux 节点", node.OS, persona.ID))
 		}
 	}
 
 	var existingPots []store.PotInstance
 	if err := db.Where("node_id = ?", node.ID).Find(&existingPots).Error; err != nil {
-		fail(c, http.StatusInternalServerError, "QUERY_FAILED", "查询节点现有蜜罐失败")
-		return
+		return nil, http.StatusInternalServerError, "QUERY_FAILED", "查询节点现有蜜罐失败"
 	}
 
 	sameBindGroup := func(cfg datatypes.JSON) bool {
@@ -441,15 +538,13 @@ func (a *API) applyPersona(c *gin.Context) {
 		return explicit && addr.String() == canonicalBind
 	}
 
-	// Verify zero port conflicts against retained peer instances on the node.
 	for _, pl := range planned {
 		for _, peer := range existingPots {
 			if sameBindGroup(peer.Config) && (req.ReplaceExisting || peer.ServiceCode == pl.tpl.ServiceCode) {
 				continue
 			}
 			if peer.Port == pl.port && potsConflictOnBind(pl.cfgRaw, peer.Config) {
-				fail(c, http.StatusConflict, "PORT_CONFLICT", fmt.Sprintf("节点端口 %d 已被现有蜜罐 %s 占用", pl.port, peer.Name))
-				return
+				return nil, http.StatusConflict, "PORT_CONFLICT", fmt.Sprintf("节点端口 %d 已被现有蜜罐 %s 占用", pl.port, peer.Name)
 			}
 		}
 	}
@@ -468,7 +563,7 @@ func (a *API) applyPersona(c *gin.Context) {
 			})
 		}
 		item := evaluateBindGroupCoherence(node, canonicalBind, previewPots)
-		ok(c, gin.H{
+		return gin.H{
 			"node_id":             node.ID,
 			"persona_id":          persona.ID,
 			"bind_ip":             canonicalBind,
@@ -478,8 +573,7 @@ func (a *API) applyPersona(c *gin.Context) {
 			"created_breadcrumbs": []gin.H{},
 			"coherence_score":     item.Score,
 			"warnings":            warnings,
-		})
-		return
+		}, http.StatusOK, "", ""
 	}
 
 	appliedPots := make([]store.PotInstance, 0, len(planned))
@@ -564,7 +658,9 @@ func (a *API) applyPersona(c *gin.Context) {
 					return fmt.Errorf("mint persona decoy: %s", errCode)
 				}
 				if autoDecoy != nil {
-					appliedDecoys = append(appliedDecoys, *autoDecoy)
+					cleanDecoy := *autoDecoy
+					cleanDecoy.Config = redactDecoyConfigJSON(cleanDecoy.Config)
+					appliedDecoys = append(appliedDecoys, cleanDecoy)
 				}
 				views := a.presentCanaryBreadcrumbs(tx, []store.CanaryBreadcrumb{bc})
 				createdBreadcrumbs = append(createdBreadcrumbs, gin.H{
@@ -577,8 +673,7 @@ func (a *API) applyPersona(c *gin.Context) {
 		return nil
 	})
 	if txErr != nil {
-		fail(c, http.StatusInternalServerError, "APPLY_FAILED", "应用主机人格失败："+txErr.Error())
-		return
+		return nil, http.StatusInternalServerError, "APPLY_FAILED", "应用主机指纹配置失败：" + txErr.Error()
 	}
 
 	if len(createdBreadcrumbs) > 0 {
@@ -592,8 +687,7 @@ func (a *API) applyPersona(c *gin.Context) {
 	}
 
 	eval := evaluateBindGroupCoherence(node, canonicalBind, appliedPots)
-	setAuditChange(c, "persona_apply", node.ID, nil, gin.H{"persona_id": persona.ID, "bind_ip": canonicalBind, "pots": len(appliedPots), "decoys": len(appliedDecoys)})
-	ok(c, gin.H{
+	return gin.H{
 		"node_id":             node.ID,
 		"persona_id":          persona.ID,
 		"bind_ip":             canonicalBind,
@@ -603,7 +697,27 @@ func (a *API) applyPersona(c *gin.Context) {
 		"created_breadcrumbs": createdBreadcrumbs,
 		"coherence_score":     eval.Score,
 		"warnings":            warnings,
-	})
+	}, http.StatusOK, "", ""
+}
+
+func (a *API) applyPersona(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	var req personaApplyInput
+	if c.ShouldBindJSON(&req) != nil {
+		fail(c, http.StatusBadRequest, "INVALID_ARGUMENT", "请指定目标节点与主机指纹配置")
+		return
+	}
+	res, st, code, msg := a.executePersonaApply(c.Request.Context(), req)
+	if st != http.StatusOK {
+		fail(c, st, code, msg)
+		return
+	}
+	if !req.DryRun {
+		pots, _ := res["applied_pots"].([]store.PotInstance)
+		decoys, _ := res["applied_decoys"].([]store.Decoy)
+		setAuditChange(c, "persona_apply", req.NodeID, nil, gin.H{"persona_id": req.PersonaID, "bind_ip": res["bind_ip"], "pots": len(pots), "decoys": len(decoys)})
+	}
+	ok(c, res)
 }
 
 type coherenceFinding struct {
@@ -644,7 +758,7 @@ func (a *API) inspectPersonaCoherence(c *gin.Context) {
 	}
 	var nodes []store.Node
 	if err := nodeQuery.Order("created_at ASC").Find(&nodes).Error; err != nil {
-		fail(c, http.StatusServiceUnavailable, "COHERENCE_UNAVAILABLE", "节点反指纹巡检暂不可用")
+		fail(c, http.StatusServiceUnavailable, "COHERENCE_UNAVAILABLE", "节点指纹一致性检查暂不可用")
 		return
 	}
 
@@ -829,7 +943,7 @@ func evaluateBindGroupCoherence(node store.Node, bindIP string, pots []store.Pot
 			Severity:    "high",
 			Message:     "同一监听地址同时暴露 Windows (IIS/RDP/SMB/Windows-SSH) 与 Linux (Ubuntu/Debian/Nginx) 协议指纹，易被资产测绘引擎识破为蜜罐",
 			PotIDs:      combined,
-			Remediation: "统一应用 windows-domain-server 或 linux-app-node 主机人格，或将不同系统蜜罐拆分至独立 Dark-IP",
+			Remediation: "统一应用 windows-domain-server 或 linux-app-node 主机指纹配置，或将不同系统蜜罐拆分至独立空闲 IP",
 		})
 		score -= 48
 		status = "contradictory"
@@ -842,7 +956,7 @@ func evaluateBindGroupCoherence(node store.Node, bindIP string, pots []store.Pot
 			Severity:    "high",
 			Message:     "工控 PLC 协议 (Modbus/S7comm) 与企业办公/通用服务器指纹在同一 IP 混布，不符合真实工业网关画像",
 			PotIDs:      combined,
-			Remediation: "对该地址应用 industrial-plc-gateway 主机人格或将通用 IT 蜜罐迁移至独立 IP",
+			Remediation: "对该地址应用 industrial-plc-gateway 主机指纹配置或将通用 IT 蜜罐迁移至独立 IP",
 		})
 		score -= 42
 		status = "contradictory"
@@ -866,13 +980,46 @@ func evaluateBindGroupCoherence(node store.Node, bindIP string, pots []store.Pot
 		findings = append(findings, coherenceFinding{
 			Code:        "DEFAULT_SSH_BANNER_DRIFT",
 			Severity:    "low",
-			Message:     "SSH 蜜罐未显式绑定与当前设备人格匹配的 ssh_banner",
+			Message:     "SSH 蜜罐未显式绑定与当前设备配置匹配的 ssh_banner",
 			PotIDs:      unprofiledSSH,
 			Remediation: "设置匹配的 ssh_banner（如 SSH-2.0-OpenSSH_for_Windows_9.5 或 SSH-2.0-dropbear_2022.83）",
 		})
 		score -= 10
 		if status == "coherent" {
 			status = "warning"
+		}
+	}
+
+	// L3/L4 Kernel TCP/IP Stack vs L7 Persona OS Coherence Inspection:
+	// Non-Windows kernels (Linux/macOS/BSD default TTL=64 + Unix TCP window/timestamp options)
+	// serving Windows L7 services (IIS/SMB/RDP/MSSQL/Windows-OpenSSH, expected TTL=128) — or
+	// Windows kernels (TTL=128) serving Linux L7 services — expose cross-layer OS fingerprint drift.
+	nodeOS := strings.ToLower(strings.TrimSpace(node.OS))
+	if nodeOS != "" {
+		if nodeOS != "windows" && len(windowsPots) > 0 {
+			findings = append(findings, coherenceFinding{
+				Code:        "KERNEL_TCP_STACK_OS_MISMATCH",
+				Severity:    "medium",
+				Message:     fmt.Sprintf("系统内核特征与服务版本不一致：宿主节点内核为 %s (默认 TTL=64 及 Unix TCP 选项布局)，当前监听组却暴露 Windows 服务特征 (IIS/SMB/RDP/Windows-SSH，预期 TTL=128)，易被 Nmap -O / p0f 指纹扫描识破", node.OS),
+				PotIDs:      windowsPots,
+				Remediation: "将 windows-domain-server / Windows 协议蜜罐迁移至真实 Windows Agent 节点，或在独立空闲 IP 上通过 nftables/iptables mangle 规则将出站报文改写为 ip ttl set 128 并调整 TCP 时间戳/窗口参数，或改用与宿主内核一致的 linux-app-node / k8s-worker-node 配置",
+			})
+			score -= 15
+			if status == "coherent" {
+				status = "warning"
+			}
+		} else if nodeOS == "windows" && len(linuxPots) > 0 {
+			findings = append(findings, coherenceFinding{
+				Code:        "KERNEL_TCP_STACK_OS_MISMATCH",
+				Severity:    "medium",
+				Message:     "系统内核特征与服务版本不一致：宿主节点内核为 windows (默认 TTL=128 及 Windows TCP 窗口特征)，当前监听组却暴露 Linux 服务特征 (Ubuntu/Debian/Nginx，预期 TTL=64)，易被指纹比对识破",
+				PotIDs:      linuxPots,
+				Remediation: "将 linux-app-node / k8s-worker-node 蜜罐部署至 Linux Agent 节点，或在该 Windows 节点统一应用 windows-domain-server 配置",
+			})
+			score -= 15
+			if status == "coherent" {
+				status = "warning"
+			}
 		}
 	}
 

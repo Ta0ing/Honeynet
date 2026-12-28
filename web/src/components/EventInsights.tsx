@@ -24,7 +24,7 @@ const targets = ['service', 'pot_id', 'dst_ip'] as const;
 type Target = typeof targets[number];
 const titles = { service: '蜜罐服务', pot_id: '蜜罐实例', dst_ip: '目标 IP', event_type: '行为类型' };
 const notes = {
-  service: '蜜罐服务排行不含端口感知和蜜饵。',
+  service: '蜜罐服务排行不含全端口扫描和诱饵。',
   pot_id: '按实例 ID 统计，名称取自当前配置。',
   dst_ip: '按事件中记录的目标地址统计。',
 };
@@ -147,6 +147,8 @@ function useInsightWindow(observedAt?: string | null) {
   }, [observedAt, to]);
   return to;
 }
+
+export { SignalConvergenceFunnel } from './SignalConvergenceFunnel';
 
 export default function EventInsights({ observedAt }: { observedAt?: string | null }) {
   const [target, setTarget] = useState<Target>('service');

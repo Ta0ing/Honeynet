@@ -97,7 +97,7 @@ pages:
         </html>
 `;
 
-const previewCSP = "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; font-src 'self' data:; frame-src 'self'; frame-ancestors 'self'; form-action 'self'; object-src 'none'";
+const previewCSP = "sandbox allow-scripts allow-forms; default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; font-src 'self' data:; frame-src 'self'; frame-ancestors 'self'; form-action 'self'; object-src 'none'";
 
 const browser = await chromium.launch({
   headless: true,
@@ -169,9 +169,11 @@ try {
       const previewHeaders = {
         'X-Frame-Options': 'SAMEORIGIN',
         'Content-Security-Policy': previewCSP,
-        'Access-Control-Allow-Origin': '*',
+        'Vary': 'Origin',
+        ...(req.headers().origin === 'null' ? { 'Access-Control-Allow-Origin': 'null' } : {}),
         'Referrer-Policy': 'no-referrer',
         'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
       };
       if (subPath === '/index.html' || subPath === '/') {
         return route.fulfill({ status: 200, headers: previewHeaders, contentType: 'text/html; charset=utf-8', body: transformedPreviewHTML });
@@ -226,7 +228,7 @@ try {
         default_port: 22,
         is_web: false,
         sample_banner: 'SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.6',
-        capabilities: ['交互式口令与公钥指纹捕获', '染色凭据失陷源溯源'],
+        capabilities: ['交互式口令与公钥指纹捕获', '追踪令牌泄露源定位'],
       });
     }
     if (path === '/pot-services/ruoyi/clone-template' && method === 'POST') {
@@ -349,7 +351,7 @@ try {
     } else {
       await drawer.getByRole('button', { name: '关闭' }).click();
       await page.goto(base.origin + '/templates');
-      await page.getByRole('button', { name: '新建模板' }).click();
+      await page.locator('.page-header').getByRole('button', { name: '新建模板' }).click();
     }
 
     // 2. Templates 2-pane YAML Editor + Live Sandboxed Preview (remains sandbox="" + srcDoc)

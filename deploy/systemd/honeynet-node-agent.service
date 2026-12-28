@@ -2,20 +2,35 @@
 Description=Honeynet Node Agent
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 ExecStart=/opt/honeynet-agent/libexec/honeynet-agent-guard /opt/honeynet-agent/bin/honeynet-agent --config /etc/honeynet/agent.json --state-dir /var/lib/honeynet-agent
 Restart=always
 RestartSec=5
+TimeoutStopSec=30s
+LimitNOFILE=65536
+MemoryMax=512M
 NoNewPrivileges=true
-PrivateTmp=true
-ProtectHome=true
-ProtectSystem=strict
+# Do not enable PrivateTmp or ProtectHome: file decoys and Canary breadcrumbs
+# deployed under /tmp, /var/tmp, /opt, or user home directories must exist in
+# the real host mount namespace so attackers observe them, while ProtectSystem=full
+# keeps /usr, /boot, /efi, and system /etc read-only and CapabilityBoundingSet
+# drops kernel module, raw I/O, and sys_admin privileges.
+ProtectSystem=full
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_ADMIN CAP_NET_RAW CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER CAP_SYS_PTRACE
+ProtectKernelModules=true
+ProtectKernelLogs=true
+RestrictSUIDSGID=true
+LockPersonality=true
 # The signed updater stages an atomic replacement beside the executable. Give
 # it a dedicated writable bin directory instead of weakening /usr/local/bin or
 # the full installation tree.
+# Keep /etc/honeynet writable so atomic sibling-temp os.Rename updates to
+# agent.json succeed, while isolating server.yaml on co-located hosts.
 ReadWritePaths=/etc/honeynet /var/lib/honeynet-agent /opt/honeynet-agent/bin
+InaccessiblePaths=-/etc/honeynet/server.yaml
 ReadOnlyPaths=-/opt/honeynet-agent/templates/web
 
 [Install]

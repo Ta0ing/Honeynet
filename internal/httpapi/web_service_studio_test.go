@@ -96,10 +96,13 @@ func TestWebServiceStudioPreviewAndCloneTemplate(t *testing.T) {
 	if gotXFO := siteW.Header().Get("X-Frame-Options"); gotXFO != "SAMEORIGIN" {
 		t.Fatalf("X-Frame-Options = %q, want SAMEORIGIN", gotXFO)
 	}
-	if gotCORS := siteW.Header().Get("Access-Control-Allow-Origin"); gotCORS != "*" {
-		t.Fatalf("Access-Control-Allow-Origin = %q, want *", gotCORS)
+	if gotCORS := siteW.Header().Get("Access-Control-Allow-Origin"); gotCORS != "" {
+		t.Fatalf("Access-Control-Allow-Origin = %q, want empty", gotCORS)
 	}
-	if gotCSP := siteW.Header().Get("Content-Security-Policy"); !strings.Contains(gotCSP, "connect-src 'self'") || !strings.Contains(gotCSP, "frame-ancestors 'self'") {
+	if gotNoSniff := siteW.Header().Get("X-Content-Type-Options"); gotNoSniff != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q, want nosniff", gotNoSniff)
+	}
+	if gotCSP := siteW.Header().Get("Content-Security-Policy"); !strings.Contains(gotCSP, "sandbox allow-scripts allow-forms") || strings.Contains(gotCSP, "allow-same-origin") || !strings.Contains(gotCSP, "connect-src 'self'") || !strings.Contains(gotCSP, "frame-ancestors 'self'") {
 		t.Fatalf("unexpected preview CSP = %q", gotCSP)
 	}
 
@@ -521,15 +524,30 @@ func TestWebServiceStudioPreviewRealPackAssetResolutionAndCharset(t *testing.T) 
 		t.Fatalf("oa css.css relative url() was not clamped into the preview prefix")
 	}
 	// Opaque-origin requests (Origin: null) bypass the Console CORS allowlist and
-	// preflights succeed only with a valid ticket.
+	// receive ACAO: null (with Vary: Origin and no credentials) solely after the
+	// preview ticket verifies. Non-null origins, no-Origin requests, and invalid
+	// tickets never receive Access-Control-Allow-Origin.
 	ikuai := "/api/v1/pot-services/router-ikuai/preview-site/" + api.mintPotPreviewTicket("router-ikuai", time.Now()) + "/static/i18n/zh-CN.json"
 	req := httptest.NewRequest(http.MethodGet, ikuai, nil)
 	req.Header.Set("Origin", "null")
 	req.Header.Set("X-Requested-With", "XMLHttpRequest")
 	nullW := httptest.NewRecorder()
 	router.ServeHTTP(nullW, req)
-	if nullW.Code != http.StatusOK || nullW.Header().Get("Access-Control-Allow-Origin") != "*" {
-		t.Fatalf("Origin: null XHR = HTTP %d ACAO=%q", nullW.Code, nullW.Header().Get("Access-Control-Allow-Origin"))
+	if nullW.Code != http.StatusOK || nullW.Header().Get("Access-Control-Allow-Origin") != "null" || nullW.Header().Get("Access-Control-Allow-Credentials") != "" || !strings.Contains(nullW.Header().Get("Vary"), "Origin") || nullW.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(nullW.Header().Get("Content-Security-Policy"), "sandbox allow-scripts allow-forms") {
+		t.Fatalf("Origin: null XHR = HTTP %d ACAO=%q ACAC=%q Vary=%q XCTO=%q CSP=%q", nullW.Code, nullW.Header().Get("Access-Control-Allow-Origin"), nullW.Header().Get("Access-Control-Allow-Credentials"), nullW.Header().Get("Vary"), nullW.Header().Get("X-Content-Type-Options"), nullW.Header().Get("Content-Security-Policy"))
+	}
+	evilReq := httptest.NewRequest(http.MethodGet, ikuai, nil)
+	evilReq.Header.Set("Origin", "https://evil.example")
+	evilW := httptest.NewRecorder()
+	router.ServeHTTP(evilW, evilReq)
+	if evilW.Code != http.StatusOK || evilW.Header().Get("Access-Control-Allow-Origin") != "" || !strings.Contains(evilW.Header().Get("Vary"), "Origin") {
+		t.Fatalf("evil Origin XHR = HTTP %d ACAO=%q Vary=%q", evilW.Code, evilW.Header().Get("Access-Control-Allow-Origin"), evilW.Header().Get("Vary"))
+	}
+	noOriginReq := httptest.NewRequest(http.MethodGet, ikuai, nil)
+	noOriginW := httptest.NewRecorder()
+	router.ServeHTTP(noOriginW, noOriginReq)
+	if noOriginW.Code != http.StatusOK || noOriginW.Header().Get("Access-Control-Allow-Origin") != "" || !strings.Contains(noOriginW.Header().Get("Vary"), "Origin") {
+		t.Fatalf("no-Origin XHR = HTTP %d ACAO=%q Vary=%q", noOriginW.Code, noOriginW.Header().Get("Access-Control-Allow-Origin"), noOriginW.Header().Get("Vary"))
 	}
 	pre := httptest.NewRequest(http.MethodOptions, ikuai, nil)
 	pre.Header.Set("Origin", "null")
@@ -537,15 +555,15 @@ func TestWebServiceStudioPreviewRealPackAssetResolutionAndCharset(t *testing.T) 
 	pre.Header.Set("Access-Control-Request-Headers", "x-requested-with,content-type")
 	preW := httptest.NewRecorder()
 	router.ServeHTTP(preW, pre)
-	if preW.Code != http.StatusNoContent || preW.Header().Get("Access-Control-Allow-Origin") != "*" || preW.Header().Get("Access-Control-Allow-Headers") != "x-requested-with,content-type" {
+	if preW.Code != http.StatusNoContent || preW.Header().Get("Access-Control-Allow-Origin") != "null" || preW.Header().Get("Access-Control-Allow-Credentials") != "" || !strings.Contains(preW.Header().Get("Vary"), "Origin") || preW.Header().Get("X-Content-Type-Options") != "nosniff" || preW.Header().Get("Access-Control-Allow-Headers") != "x-requested-with,content-type" {
 		t.Fatalf("preview preflight = HTTP %d headers=%v", preW.Code, preW.Header())
 	}
 	badPre := httptest.NewRequest(http.MethodOptions, "/api/v1/pot-services/router-ikuai/preview-site/1.00000000000000000000000000000000/x", nil)
 	badPre.Header.Set("Origin", "null")
 	badW := httptest.NewRecorder()
 	router.ServeHTTP(badW, badPre)
-	if badW.Code != http.StatusForbidden {
-		t.Fatalf("preflight with forged ticket = HTTP %d, want 403", badW.Code)
+	if badW.Code != http.StatusForbidden || badW.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("preflight with forged ticket = HTTP %d headers=%v, want 403 without ACAO", badW.Code, badW.Header())
 	}
 	// Console API routes keep enforcing the CORS allowlist.
 	consoleReq := httptest.NewRequest(http.MethodGet, "/api/v1/platform/branding", nil)

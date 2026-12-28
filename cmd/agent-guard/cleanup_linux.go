@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/honeynet/honeynet/internal/agent/darkip"
+	"github.com/honeynet/honeynet/internal/agent/response"
 )
 
 // cleanupDarkIPState flushes any leftover Honeynet-owned Dark-IP routes
@@ -21,5 +22,17 @@ func cleanupDarkIPState(stateDir string) {
 	}
 	if err := darkip.CleanupStateDir(stateDir); err != nil {
 		fmt.Fprintf(os.Stderr, "honeynet-agent-guard: dark-IP cleanup warning: %v\n", err)
+	}
+}
+
+// cleanupResponseState removes the isolated active-response nftables table
+// (inet honeynet_guard_response), clears <stateDir>/response-leases.json, and
+// sweeps stale <stateDir>/pcap-tmp files without touching any host system tables.
+func cleanupResponseState(stateDir string) {
+	if stateDir == "" {
+		return
+	}
+	if err := response.CleanupStateDir(stateDir); err != nil {
+		fmt.Fprintf(os.Stderr, "honeynet-agent-guard: response cleanup warning: %v\n", err)
 	}
 }

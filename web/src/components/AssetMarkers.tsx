@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Drawer, Empty, Input, Message, Pagination, Radio } from '@arco-design/web-react';
-import { IconRefresh } from '@arco-design/web-react/icon';
+import { IconPlus, IconRefresh, IconUpload } from '@arco-design/web-react/icon';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorMessage, formatTime } from '../api';
 import { useAuth } from '../store';
@@ -120,8 +120,8 @@ function MarkerPanel() {
   return <>
     <div className="marker-tools">
       {selected ? <Button size="small" onClick={() => setSelected('')}>返回标记</Button> : <>
-        {admin && <Button type="primary" size="small" onClick={() => setForm('create')}>登记标记</Button>}
-        {staff && <Button size="small" onClick={() => setForm('import')}>手工导入</Button>}
+        {admin && <Button type="primary" size="small" icon={<IconPlus />} onClick={() => setForm('create')}>登记标记</Button>}
+        {staff && <Button size="small" icon={<IconUpload />} onClick={() => setForm('import')}>手工导入</Button>}
       </>}
       <Button size="small" aria-label="刷新标记" icon={<IconRefresh />} loading={query.isFetching} onClick={() => void query.refetch()} />
     </div>
@@ -145,7 +145,7 @@ function MarkerPanel() {
             {item.enabled && <small>启用时间 {formatTime(item.active_since ?? undefined)}</small>}
             <small>{item.last_hit_at ? '最近匹配 ' + formatTime(item.last_hit_at) : '尚无匹配'}</small>
             <div className="marker-tools">
-              <Button size="small" onClick={() => { setSelected(item.id); setHitPage(1); }}>匹配记录（{item.hit_count}）</Button>
+              <Button size="small" disabled={item.hit_count === 0} onClick={() => { setSelected(item.id); setHitPage(1); }}>匹配记录（{item.hit_count}）</Button>
               {admin && <Button size="small" disabled={toggle.isPending} onClick={() => toggle.mutate(item)}>{item.enabled ? '停用' : '启用'}</Button>}
             </div>
           </article>)}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/honeynet/honeynet/internal/alerting"
+	"github.com/honeynet/honeynet/internal/cryptoenv"
 	"github.com/honeynet/honeynet/internal/steering"
 	steeringbgp "github.com/honeynet/honeynet/internal/steering/bgp"
 	"github.com/honeynet/honeynet/internal/store"
@@ -28,21 +29,46 @@ func (a *API) ensureBGPManager() *steeringbgp.Manager {
 			a.bgp = steeringbgp.NewManager(func(snap steeringbgp.StatusSnapshot) {
 				if a.hub != nil {
 					a.hub.Broadcast("bgp.status", gin.H{
-						"peer_id":           snap.PeerID,
-						"name":              snap.Name,
-						"network_domain_id": store.EffectiveDomainID(snap.DomainID),
-						"peer_ip":           snap.PeerIP,
-						"peer_asn":          snap.PeerASN,
-						"session_state":     snap.SessionState,
-						"announced_count":   snap.AnnouncedCount,
-						"last_error":        snap.LastError,
-						"observed_at":       snap.ObservedAt,
+						"peer_id":                snap.PeerID,
+						"name":                   snap.Name,
+						"network_domain_id":      store.EffectiveDomainID(snap.DomainID),
+						"peer_ip":                snap.PeerIP,
+						"peer_asn":               snap.PeerASN,
+						"ebgp_multihop_ttl":      snap.EBGPMultihopTTL,
+						"md5_enforced":           snap.MD5Enforced,
+						"md5_unsupported_reason": snap.MD5UnsupportedReason,
+						"session_state":          snap.SessionState,
+						"announced_count":        snap.AnnouncedCount,
+						"last_error":             snap.LastError,
+						"observed_at":            snap.ObservedAt,
 					})
 				}
 			})
 		}
 	})
 	return a.bgp
+}
+
+func (a *API) encryptBGPPassword(plain string) (string, error) {
+	if plain == "" || cryptoenv.IsEncrypted(plain) {
+		return plain, nil
+	}
+	key, hasKey := a.envelopeKey()
+	if !hasKey {
+		return plain, nil
+	}
+	return cryptoenv.Encrypt(key, plain)
+}
+
+func (a *API) decryptBGPPassword(stored string) (string, error) {
+	if stored == "" || !cryptoenv.IsEncrypted(stored) {
+		return stored, nil
+	}
+	key, hasKey := a.envelopeKey()
+	if !hasKey {
+		return "", errors.New("missing envelope key for encrypted BGP MD5 password")
+	}
+	return cryptoenv.Decrypt(key, stored)
 }
 
 func (a *API) startBGP(ctx context.Context) {
@@ -56,7 +82,7 @@ func (a *API) startBGP(ctx context.Context) {
 		return
 	}
 	for _, peer := range peers {
-		cfg, ok := parseStoredBGPPeerConfig(peer)
+		cfg, ok := a.parseStoredBGPPeerConfig(peer)
 		if !ok {
 			continue
 		}
@@ -68,10 +94,15 @@ func (a *API) startBGP(ctx context.Context) {
 	}
 }
 
-func parseStoredBGPPeerConfig(peer store.BGPPeer) (steeringbgp.PeerConfig, bool) {
+func (a *API) parseStoredBGPPeerConfig(peer store.BGPPeer) (steeringbgp.PeerConfig, bool) {
 	peerIP, err1 := netip.ParseAddr(strings.TrimSpace(peer.PeerIP))
 	routerID, err2 := netip.ParseAddr(strings.TrimSpace(peer.RouterID))
-	if err1 != nil || err2 != nil || !peerIP.Is4() || !routerID.Is4() {
+	if err1 != nil || err2 != nil || peerIP.Is4In6() || (!peerIP.Is4() && !peerIP.Is6()) || !routerID.Is4() || routerID.Is4In6() {
+		return steeringbgp.PeerConfig{}, false
+	}
+	md5Plain, decErr := a.decryptBGPPassword(peer.MD5Password)
+	if decErr != nil {
+		// Fail closed: never feed raw enc:v1:... ciphertext into TCP-MD5 sockopts.
 		return steeringbgp.PeerConfig{}, false
 	}
 	var commStrings []string
@@ -96,14 +127,16 @@ func parseStoredBGPPeerConfig(peer store.BGPPeer) (steeringbgp.PeerConfig, bool)
 		RouterID:         routerID,
 		HoldTimeSeconds:  peer.HoldTimeSeconds,
 		KeepaliveSeconds: peer.KeepaliveSeconds,
+		EBGPMultihopTTL:  peer.EBGPMultihopTTL,
 		Communities:      comms,
 		LocalPref:        peer.LocalPref,
-		MD5Password:      peer.MD5Password,
+		MD5Password:      md5Plain,
 	}, true
 }
 
-// computePeerDesiredRoutes derives fail-safe /32 IPv4 host routes from active
-// Dark-IP leases in the peer's network domain, double-checking domain guardrails.
+// computePeerDesiredRoutes derives fail-safe single-host (/32 IPv4 and /128 IPv6)
+// routes from active Dark-IP leases in the peer's network domain, double-checking
+// domain guardrails.
 func (a *API) computePeerDesiredRoutes(db *gorm.DB, peer store.BGPPeer) []steeringbgp.HostRoute {
 	if db == nil {
 		return nil
@@ -123,7 +156,7 @@ func (a *API) computePeerDesiredRoutes(db *gorm.DB, peer store.BGPPeer) []steeri
 	seen := map[netip.Prefix]bool{}
 	for _, lease := range leases {
 		addr, err := netip.ParseAddr(strings.TrimSpace(lease.DarkIP))
-		if err != nil || !addr.Is4() || addr.Is4In6() || addr == peerAddr {
+		if err != nil || addr.Is4In6() || (!addr.Is4() && !addr.Is6()) || addr == peerAddr {
 			continue
 		}
 		// Guardrail check excluding this lease's own active slot.
@@ -135,28 +168,53 @@ func (a *API) computePeerDesiredRoutes(db *gorm.DB, peer store.BGPPeer) []steeri
 				}
 			}
 		}
-		pfx := netip.PrefixFrom(addr, 32)
+		bits := 32
+		if addr.Is6() {
+			bits = 128
+		}
+		pfx := netip.PrefixFrom(addr, bits)
 		if steeringbgp.ValidateHostRoutePrefix(pfx) != nil || seen[pfx] {
 			continue
 		}
 		var nh netip.Addr
-		switch peer.NextHopMode {
-		case "explicit":
-			if hasExplicitNH == nil && explicitNH.Is4() {
-				nh = explicitNH
+		if addr.Is4() {
+			switch peer.NextHopMode {
+			case "explicit":
+				if hasExplicitNH == nil && explicitNH.Is4() && !explicitNH.Is4In6() {
+					nh = explicitNH
+				}
+			case "self":
+				if hasRouterID == nil && routerID.Is4() {
+					nh = routerID
+				}
+			default: // "node_ip"
+				if parsedNH, nhErr := netip.ParseAddr(strings.TrimSpace(lease.NextHopIP)); nhErr == nil && parsedNH.Is4() && !parsedNH.Is4In6() {
+					nh = parsedNH
+				} else if hasRouterID == nil && routerID.Is4() {
+					nh = routerID
+				}
 			}
-		case "self":
-			if hasRouterID == nil && routerID.Is4() {
-				nh = routerID
-			}
-		default: // "node_ip"
-			if parsedNH, nhErr := netip.ParseAddr(strings.TrimSpace(lease.NextHopIP)); nhErr == nil && parsedNH.Is4() {
-				nh = parsedNH
-			} else if hasRouterID == nil && routerID.Is4() {
-				nh = routerID
+		} else {
+			switch peer.NextHopMode {
+			case "explicit":
+				if hasExplicitNH == nil && explicitNH.Is6() && !explicitNH.Is4In6() {
+					nh = explicitNH
+				}
+			case "self":
+				if hasExplicitNH == nil && explicitNH.Is6() && !explicitNH.Is4In6() {
+					nh = explicitNH
+				} else if parsedNH, nhErr := netip.ParseAddr(strings.TrimSpace(lease.NextHopIP)); nhErr == nil && parsedNH.Is6() && !parsedNH.Is4In6() {
+					nh = parsedNH
+				}
+			default: // "node_ip"
+				if parsedNH, nhErr := netip.ParseAddr(strings.TrimSpace(lease.NextHopIP)); nhErr == nil && parsedNH.Is6() && !parsedNH.Is4In6() {
+					nh = parsedNH
+				} else if hasExplicitNH == nil && explicitNH.Is6() && !explicitNH.Is4In6() {
+					nh = explicitNH
+				}
 			}
 		}
-		if !nh.IsValid() || !nh.Is4() || nh.IsUnspecified() {
+		if !nh.IsValid() || nh.Is4In6() || nh.IsUnspecified() || nh.IsMulticast() || nh.Is4() != addr.Is4() {
 			continue
 		}
 		seen[pfx] = true
@@ -171,6 +229,9 @@ func (a *API) reconcileDomainBGPPeers(domainID string) {
 	if a.db == nil {
 		return
 	}
+	if a.ha != nil && !a.ha.IsLeader(haLeaseKeyBGP) {
+		return
+	}
 	dID := store.EffectiveDomainID(domainID)
 	var peers []store.BGPPeer
 	if err := a.db.Where("domain_id = ? AND enabled = ? AND auto_announce_dark_ips = ?", dID, true, true).Find(&peers).Error; err != nil {
@@ -183,7 +244,7 @@ func (a *API) reconcileDomainBGPPeers(domainID string) {
 	for _, peer := range peers {
 		routes := a.computePeerDesiredRoutes(a.db, peer)
 		if _, exists := mgr.Status(peer.ID); !exists {
-			if cfg, ok := parseStoredBGPPeerConfig(peer); ok {
+			if cfg, ok := a.parseStoredBGPPeerConfig(peer); ok {
 				mgr.UpsertPeer(cfg, routes)
 			}
 			continue
@@ -229,6 +290,14 @@ func (a *API) presentBGPPeer(item store.BGPPeer, domainName string) gin.H {
 	var uptime int64
 	var lastKA any
 	lastErr := ""
+	md5Enforced := false
+	md5UnsupportedReason := ""
+	if md5Plain, decErr := a.decryptBGPPassword(item.MD5Password); decErr != nil {
+		md5UnsupportedReason = "BGP MD5 密钥解密失败"
+	} else {
+		md5UnsupportedReason = steeringbgp.MD5UnsupportedReason(md5Plain)
+	}
+	warnings := []string{}
 
 	if a.bgp != nil {
 		if snap, ok := a.bgp.Status(item.ID); ok {
@@ -242,7 +311,19 @@ func (a *API) presentBGPPeer(item store.BGPPeer, domainName string) gin.H {
 				lastKA = snap.LastKeepaliveAt
 			}
 			lastErr = snap.LastError
+			md5Enforced = snap.MD5Enforced
+			if snap.MD5UnsupportedReason != "" {
+				md5UnsupportedReason = snap.MD5UnsupportedReason
+			} else if md5Enforced {
+				md5UnsupportedReason = ""
+			}
+			if len(snap.Warnings) > 0 {
+				warnings = append(warnings, snap.Warnings...)
+			}
 		}
+	}
+	if md5UnsupportedReason != "" && !slices.Contains(warnings, md5UnsupportedReason) {
+		warnings = append(warnings, md5UnsupportedReason)
 	}
 
 	return gin.H{
@@ -265,6 +346,9 @@ func (a *API) presentBGPPeer(item store.BGPPeer, domainName string) gin.H {
 		"local_pref":             item.LocalPref,
 		"has_md5_password":       hasMD5,
 		"md5_password":           maskedMD5,
+		"md5_enforced":           md5Enforced,
+		"md5_unsupported_reason": md5UnsupportedReason,
+		"warnings":               warnings,
 		"auto_announce_dark_ips": item.AutoAnnounceDarkIPs,
 		"session_state":          sessionState,
 		"announced_count":        announcedCount,
@@ -306,8 +390,8 @@ func validateBGPPeerFields(peer *store.BGPPeer, rawCommunities []string, hasComm
 		return errors.New("BGP 对等体名称须为 1-128 个有效字符")
 	}
 	peerAddr, err := netip.ParseAddr(strings.TrimSpace(peer.PeerIP))
-	if err != nil || !peerAddr.Is4() || peerAddr.Is4In6() || peerAddr.IsUnspecified() || peerAddr.IsMulticast() {
-		return errors.New("peer_ip 须为有效的 IPv4 单播地址")
+	if err != nil || (!peerAddr.Is4() && !peerAddr.Is6()) || peerAddr.Is4In6() || peerAddr.IsUnspecified() || peerAddr.IsMulticast() || peerAddr.Zone() != "" {
+		return errors.New("peer_ip 须为有效的 IPv4 或 IPv6 单播地址")
 	}
 	peer.PeerIP = peerAddr.String()
 	if peer.PeerPort <= 0 {
@@ -333,8 +417,8 @@ func validateBGPPeerFields(peer *store.BGPPeer, rawCommunities []string, hasComm
 	case "node_ip", "self":
 	case "explicit":
 		nh, nhErr := netip.ParseAddr(strings.TrimSpace(peer.ExplicitNextHop))
-		if nhErr != nil || !nh.Is4() || nh.Is4In6() || nh.IsUnspecified() || nh.IsMulticast() {
-			return errors.New("explicit 模式下必须提供有效的 IPv4 explicit_next_hop")
+		if nhErr != nil || (!nh.Is4() && !nh.Is6()) || nh.Is4In6() || nh.IsUnspecified() || nh.IsMulticast() || nh.Zone() != "" {
+			return errors.New("explicit 模式下必须提供有效的 IPv4 或 IPv6 explicit_next_hop")
 		}
 		peer.ExplicitNextHop = nh.String()
 	default:
@@ -512,6 +596,13 @@ func (a *API) createBGPPeer(c *gin.Context) {
 		return
 	}
 
+	encMD5, encErr := a.encryptBGPPassword(item.MD5Password)
+	if encErr != nil {
+		fail(c, http.StatusInternalServerError, "ENCRYPT_FAILED", "加密 BGP MD5 密钥失败")
+		return
+	}
+	item.MD5Password = encMD5
+
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&item).Error; err != nil {
 			return err
@@ -533,7 +624,7 @@ func (a *API) createBGPPeer(c *gin.Context) {
 	}
 
 	mgr := a.ensureBGPManager()
-	if cfg, ok := parseStoredBGPPeerConfig(item); ok {
+	if cfg, ok := a.parseStoredBGPPeerConfig(item); ok {
 		var routes []steeringbgp.HostRoute
 		if item.Enabled && item.AutoAnnounceDarkIPs {
 			routes = a.computePeerDesiredRoutes(db, item)
@@ -563,6 +654,12 @@ func (a *API) updateBGPPeer(c *gin.Context) {
 		fail(c, http.StatusConflict, "REVISION_CONFLICT", "BGP 对等体配置已变更，请刷新后重试")
 		return
 	}
+	plainMD5, decErr := a.decryptBGPPassword(item.MD5Password)
+	if decErr != nil {
+		fail(c, http.StatusInternalServerError, "DECRYPT_FAILED", "解密现有 BGP MD5 密钥失败")
+		return
+	}
+	item.MD5Password = plainMD5
 
 	candidate := item
 	if strings.TrimSpace(in.Name) != "" {
@@ -634,6 +731,11 @@ func (a *API) updateBGPPeer(c *gin.Context) {
 		return
 	}
 
+	encMD5, encErr := a.encryptBGPPassword(candidate.MD5Password)
+	if encErr != nil {
+		fail(c, http.StatusInternalServerError, "ENCRYPT_FAILED", "加密 BGP MD5 密钥失败")
+		return
+	}
 	candidate.Revision = item.Revision + 1
 	res := db.Model(&store.BGPPeer{}).Where("id = ? AND revision = ?", item.ID, item.Revision).Updates(map[string]any{
 		"name":                   candidate.Name,
@@ -651,7 +753,7 @@ func (a *API) updateBGPPeer(c *gin.Context) {
 		"ebgp_multihop_ttl":      candidate.EBGPMultihopTTL,
 		"communities":            candidate.Communities,
 		"local_pref":             candidate.LocalPref,
-		"md5_password":           candidate.MD5Password,
+		"md5_password":           encMD5,
 		"auto_announce_dark_ips": candidate.AutoAnnounceDarkIPs,
 		"revision":               candidate.Revision,
 	})
@@ -666,7 +768,7 @@ func (a *API) updateBGPPeer(c *gin.Context) {
 	_ = db.First(&candidate, "id = ?", item.ID).Error
 
 	mgr := a.ensureBGPManager()
-	if cfg, ok := parseStoredBGPPeerConfig(candidate); ok {
+	if cfg, ok := a.parseStoredBGPPeerConfig(candidate); ok {
 		var routes []steeringbgp.HostRoute
 		if candidate.Enabled && candidate.AutoAnnounceDarkIPs {
 			routes = a.computePeerDesiredRoutes(db, candidate)
@@ -722,7 +824,7 @@ func (a *API) resyncBGPPeer(c *gin.Context) {
 	mgr := a.ensureBGPManager()
 	routes := a.computePeerDesiredRoutes(db, item)
 	if _, exists := mgr.Status(item.ID); !exists {
-		if cfg, ok := parseStoredBGPPeerConfig(item); ok {
+		if cfg, ok := a.parseStoredBGPPeerConfig(item); ok {
 			mgr.UpsertPeer(cfg, routes)
 		}
 	}

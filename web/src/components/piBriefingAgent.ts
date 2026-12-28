@@ -29,7 +29,7 @@ function requestError(error: unknown) {
   if (isAxiosError(error)) {
     const status = error.response?.status;
     if (error.response?.data?.code === 'AI_DISABLED') return 'AI 未启用或配置不完整，请重新检查模型状态。';
-    if (error.response?.data?.code === 'PI_INVALID_RESPONSE') return 'Pi 排序无法核验，未采用模型结果。';
+    if (error.response?.data?.code === 'PI_INVALID_RESPONSE') return '模型排序结果无法核验，未采用。';
     if (status === 403) return '当前账号没有运营研判权限。';
     if (status === 404 || status === 410) return '本次取证已过期或不可用，请重新生成。';
     if (status === 429) return '研判请求过于频繁，请稍后重试。';

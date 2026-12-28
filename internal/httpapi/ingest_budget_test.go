@@ -120,3 +120,74 @@ func TestIngestEventBatchBudgetsAndReplay(t *testing.T) {
 		t.Fatalf("replayed event: hits=%d inserts=%d err=%v", decoy.HitCount, analytics.insertCalls, err)
 	}
 }
+
+func TestIngestPerNodeSlidingWindowAntiPoisoningRateLimiter(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	analytics := newIngestAnalyticsStub()
+	api, db := newIngestTestAPI(t, analytics)
+	if err := db.AutoMigrate(&store.AuditLog{}); err != nil {
+		t.Fatal(err)
+	}
+
+	api.SetNodeIngestRateLimit(NodeIngestRateConfig{
+		Window:     5 * time.Second,
+		MaxBatches: 3,
+		MaxEvents:  5,
+	})
+
+	floodingNode := uuid.NewString()
+	healthyNode := uuid.NewString()
+
+	// 1. Flooding node consumes 3 batches (2 + 2 + 1 = 5 events) within window -> all 3 succeed.
+	for _, batchSize := range []int{2, 2, 1} {
+		items := make([]map[string]any, batchSize)
+		for i := range items {
+			items[i] = eventPayload(uuid.NewString(), time.Now().Unix())
+		}
+		code, resp := ingestBatchRequest(t, api, floodingNode, items)
+		if code != http.StatusOK || len(responseData(t, resp)["ack_ids"].([]any)) != batchSize {
+			t.Fatalf("expected initial burst within budget to succeed, code=%d resp=%#v", code, resp)
+		}
+	}
+
+	// 2. Subsequent flood requests from floodingNode MUST be throttled with HTTP 429 NODE_RATE_LIMITED
+	// without committing forged events or flooding audit/alert rows on repeated attempts.
+	for attempt := 0; attempt < 10; attempt++ {
+		forgedBody, _ := json.Marshal([]map[string]any{eventPayload(uuid.NewString(), time.Now().Unix())})
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/agent/v1/events:batch", bytes.NewReader(forgedBody))
+		c.Set("agent.node", store.Node{Base: store.Base{ID: floodingNode}, Name: "compromised-host"})
+		api.ingestEvents(c)
+		if rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), "NODE_RATE_LIMITED") {
+			t.Fatalf("attempt %d: expected 429 NODE_RATE_LIMITED, got %d %s", attempt, rec.Code, rec.Body.String())
+		}
+		if rec.Header().Get("Retry-After") == "" {
+			t.Fatal("expected Retry-After header on 429 throttle response")
+		}
+	}
+
+	if analytics.insertCalls != 5 {
+		t.Fatalf("throttled flood committed events: inserts=%d, want 5", analytics.insertCalls)
+	}
+	telemetry := api.NodeIngestTelemetry(floodingNode)
+	if telemetry.ThrottledBatches != 10 || telemetry.ThrottledEvents != 10 || telemetry.LastThrottledAt == nil {
+		t.Fatalf("unexpected rate guard telemetry: %+v", telemetry)
+	}
+
+	// Coalesced telemetry: 10 throttled requests within cooldown window must produce exactly 1 AuditLog and 1 Alert.
+	var throttleAudits, throttleAlerts int64
+	db.Model(&store.AuditLog{}).Where("action = ?", "THROTTLE").Count(&throttleAudits)
+	db.Model(&store.Alert{}).Where("service = ? AND node_id = ?", "ingest-guard", floodingNode).Count(&throttleAlerts)
+	if throttleAudits != 1 || throttleAlerts != 1 {
+		t.Fatalf("expected coalesced 1 audit & 1 alert, got audits=%d alerts=%d", throttleAudits, throttleAlerts)
+	}
+
+	// 3. Per-node isolation: healthyNode MUST still be able to ingest normally while floodingNode is throttled!
+	healthyCode, healthyResp := ingestBatchRequest(t, api, healthyNode, []map[string]any{
+		eventPayload(uuid.NewString(), time.Now().Unix()),
+	})
+	if healthyCode != http.StatusOK || len(responseData(t, healthyResp)["ack_ids"].([]any)) != 1 {
+		t.Fatalf("healthy node was impacted by compromised node flood: code=%d resp=%#v", healthyCode, healthyResp)
+	}
+}

@@ -104,6 +104,30 @@ func eventConditions(filter analytics.EventFilter) (queryBuilder, error) {
 	if filter.ExactTargetIP != "" {
 		builder.add("dst_ip = ?", filter.ExactTargetIP)
 	}
+	if episodeID := strings.TrimSpace(filter.EpisodeID); episodeID != "" {
+		builder.add("episode_id = ?", episodeID)
+	}
+	if ingress := strings.TrimSpace(filter.IngressMode); ingress != "" {
+		builder.add("ingress_mode = ?", normalizeIngressColumn(ingress))
+	}
+	if domainID := strings.TrimSpace(filter.NetworkDomainID); domainID != "" {
+		builder.add("network_domain_id = ?", domainID)
+	}
+	if fp := strings.TrimSpace(filter.ClientFP); fp != "" {
+		builder.add("client_fp = ?", fp)
+	}
+	if stackHint := strings.TrimSpace(filter.StackHint); stackHint != "" {
+		builder.add("stack_hint = ?", stackHint)
+	}
+	if bcID := strings.TrimSpace(filter.CanaryBreadcrumbID); bcID != "" {
+		builder.add("canary_breadcrumb_id = ?", bcID)
+	}
+	if sha := strings.ToLower(strings.TrimSpace(filter.ArtifactSHA256)); sha != "" {
+		builder.add("artifact_sha256 = ?", sha)
+	}
+	if actor := strings.ToLower(strings.TrimSpace(filter.ActorClass)); actor != "" {
+		builder.add("if(JSONExtractString(payload, 'client_assessment', 'actor_class') != '', JSONExtractString(payload, 'client_assessment', 'actor_class'), JSONExtractString(payload, 'actor_class')) = ?", actor)
+	}
 	builder.eventTimeRange(filter.From, filter.To)
 	if filter.Cursor != nil {
 		at := filter.Cursor.EventTime.UnixMilli()
@@ -283,6 +307,39 @@ func (r *Repository) CountByNodes(ctx context.Context, nodeIDs []string) (map[st
 	}
 	return result, rows.Err()
 }
+
+// AggregateSourceActivity computes per-source event and ingress-mode counts
+// in a single ClickHouse GROUP BY src_ip query.
+func (r *Repository) AggregateSourceActivity(ctx context.Context, since time.Time, limit int) ([]analytics.SourceActivityRow, error) {
+	limit = analytics.ClampLimit(limit, 10, 1000)
+	builder := queryBuilder{}
+	builder.add("trimBoth(src_ip) != ''")
+	builder.eventTimeRange(since, time.Time{})
+	query := `SELECT src_ip,
+		count() AS events,
+		countIf(ingress_mode = 'edge_forward') AS edge_forward,
+		countIf(ingress_mode = 'waf_traction') AS waf_traction,
+		countIf(ingress_mode = 'darkip_migration') AS darkip_migration
+		FROM ` + r.tableSQL() + ` FINAL` + builder.where() + `
+		GROUP BY src_ip ORDER BY events DESC, src_ip ASC LIMIT ?`
+	args := append(append([]any(nil), builder.arguments...), uint64(limit))
+	rows, err := r.conn.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("aggregate clickhouse source activity: %w", err)
+	}
+	defer rows.Close()
+	items := make([]analytics.SourceActivityRow, 0, min(limit, 64))
+	for rows.Next() {
+		var row analytics.SourceActivityRow
+		if err := rows.Scan(&row.SourceIP, &row.Events, &row.EdgeForward, &row.WAFTraction, &row.DarkIPMigration); err != nil {
+			return nil, err
+		}
+		items = append(items, row)
+	}
+	return items, rows.Err()
+}
+
+var _ analytics.SourceActivityAggregator = (*Repository)(nil)
 
 func rangeConditions(from, to time.Time) queryBuilder {
 	builder := queryBuilder{}

@@ -1,0 +1,32 @@
+[Unit]
+Description=Honeynet Zero-Footprint Edge L4 Projection Agent
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=honeynet-edge
+Group=honeynet-edge
+ExecStart=/opt/honeynet-agent/libexec/honeynet-agent-guard /opt/honeynet-agent/bin/honeynet-agent --role edge_lite --config /etc/honeynet-edge/agent.json --state-dir /var/lib/honeynet-agent
+Restart=always
+RestartSec=5
+TimeoutStopSec=30s
+LimitNOFILE=65536
+MemoryMax=256M
+NoNewPrivileges=true
+# Retain only network forwarding capabilities; edge_lite runs zero local
+# protocol pots and zero local web template files.
+AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_ADMIN CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_ADMIN CAP_NET_RAW
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/honeynet-agent /etc/honeynet-edge /opt/honeynet-agent/bin
+
+[Install]
+WantedBy=multi-user.target

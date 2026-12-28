@@ -56,6 +56,9 @@ func (g *AgentGateway) nodeView(node store.Node, now time.Time) nodeView {
 	if node.TransportMode == "" {
 		node.TransportMode = protocol.TransportDirect
 	}
+	if node.Role == "" {
+		node.Role = protocol.AgentRoleFull
+	}
 	v := nodeView{
 		Node:             node,
 		ParsedInterfaces: decodeNodeInterfaces(node.Interfaces),
@@ -209,14 +212,19 @@ func (a *API) agentHeartbeat(c *gin.Context) {
 	if len(req.Interfaces) > 0 {
 		hbUpdates["interfaces"] = normalizeNodeInterfaces(req.Interfaces)
 	}
-	a.db.Model(&node).Updates(hbUpdates)
 	reportedIPs := req.IPs
 	if req.IP != "" {
 		reportedIPs = append(append([]string(nil), reportedIPs...), req.IP)
 	}
-	updated, err := updateNodeAddressReport(a.db, node.ID, requestRemoteIP(c.Request), reportedIPs)
-	if err == nil {
-		node = updated
+	prevAddr := nodeAddressSnapshot(node)
+	mergeNodeAddressReport(&node, requestRemoteIP(c.Request), reportedIPs)
+	for k, v := range addressReportUpdates(node) {
+		hbUpdates[k] = v
+	}
+	if err := a.db.Model(&store.Node{}).Where("id = ?", node.ID).Updates(hbUpdates).Error; err == nil {
+		if len(req.Interfaces) > 0 || prevAddr != nodeAddressSnapshot(node) {
+			invalidateAllDomainProtectedSetCaches(a.db)
+		}
 	}
 	node.Status, node.Version, node.OS, node.Arch, node.LastHeartbeatAt = status, req.Version, req.OS, req.Arch, &now
 	a.hub.Broadcast("node.status", a.agents.nodeView(node, now))

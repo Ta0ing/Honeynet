@@ -24,6 +24,7 @@ import (
 	"github.com/honeynet/honeynet/internal/agent/protocol"
 	"github.com/honeynet/honeynet/internal/alerting"
 	"github.com/honeynet/honeynet/internal/analytics"
+	"github.com/honeynet/honeynet/internal/cryptoenv"
 	"github.com/honeynet/honeynet/internal/detection"
 	"github.com/honeynet/honeynet/internal/steering"
 	"github.com/honeynet/honeynet/internal/store"
@@ -102,7 +103,10 @@ func (a *API) resolveSteeringEndpoint(connectorType, connectorID string) (bool, 
 		if err := a.db.First(&item, "id = ?", connectorID).Error; err != nil {
 			return false, "", "", err
 		}
-		secrets := decodeTractionSecrets(item.Config)
+		secrets, decErr := a.decodeTractionSecrets(item.Config)
+		if decErr != nil {
+			return false, "", "", decErr
+		}
 		enabled := item.Enabled && (item.SyncMode == "push" || item.SyncMode == "dual") && secrets.PushURL != ""
 		return enabled, secrets.PushURL, secrets.InboundSecret, nil
 	case steering.ConnectorTypeNetDevice:
@@ -110,7 +114,10 @@ func (a *API) resolveSteeringEndpoint(connectorType, connectorID string) (bool, 
 		if err := a.db.First(&item, "id = ?", connectorID).Error; err != nil {
 			return false, "", "", err
 		}
-		secrets := decodeNetDeviceSecrets(item.Config)
+		secrets, decErr := a.decodeNetDeviceSecrets(item.Config)
+		if decErr != nil {
+			return false, "", "", decErr
+		}
 		enabled := item.Enabled && item.ConnectorMode == "webhook" && secrets.URL != ""
 		return enabled, secrets.URL, secrets.Secret, nil
 	default:
@@ -124,6 +131,38 @@ func decodeTractionSecrets(raw datatypes.JSON) tractionConnectorSecrets {
 		_ = json.Unmarshal(raw, &out)
 	}
 	return out
+}
+
+func (a *API) encodeTractionSecrets(s tractionConnectorSecrets) (datatypes.JSON, error) {
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	key, hasKey := a.envelopeKey()
+	if !hasKey {
+		return datatypes.JSON(raw), nil
+	}
+	enc, err := cryptoenv.EncryptJSONFields(key, raw, "push_url", "inbound_secret", "agent_hmac_secret")
+	if err != nil {
+		return nil, err
+	}
+	return datatypes.JSON(enc), nil
+}
+
+func (a *API) decryptTractionConfigBytes(raw []byte) ([]byte, error) {
+	key, hasKey := a.envelopeKey()
+	if !hasKey || len(raw) == 0 {
+		return raw, nil
+	}
+	return cryptoenv.DecryptJSONFields(key, raw, "push_url", "inbound_secret", "agent_hmac_secret")
+}
+
+func (a *API) decodeTractionSecrets(raw datatypes.JSON) (tractionConnectorSecrets, error) {
+	plain, err := a.decryptTractionConfigBytes(raw)
+	if err != nil {
+		return tractionConnectorSecrets{}, err
+	}
+	return decodeTractionSecrets(datatypes.JSON(plain)), nil
 }
 
 func generateSteeringSecret() (string, error) {
@@ -150,7 +189,7 @@ func queryDomainFilter(c *gin.Context) string {
 }
 
 func expireDueTractionLeases(db *gorm.DB, now time.Time) {
-	if db == nil {
+	if db == nil || !dbHasTable(db, &store.TractionLease{}) {
 		return
 	}
 	expCol, expBound := sqlClock(db, "expires_at")
@@ -159,14 +198,71 @@ func expireDueTractionLeases(db *gorm.DB, now time.Time) {
 		Updates(map[string]any{"status": "expired", "active_slot": nil}).Error
 }
 
+func expireDueDarkIPLeasesAffected(db *gorm.DB, now time.Time) (nodeIDs, domainIDs []string) {
+	if db == nil || !dbHasTable(db, &store.DarkIPLease{}) {
+		return nil, nil
+	}
+	now = now.UTC()
+	expCol, expBound := sqlClock(db, "expires_at")
+	var due []struct {
+		TargetNodeID string
+		DomainID     string
+	}
+	_ = db.Model(&store.DarkIPLease{}).
+		Select("target_node_id, domain_id").
+		Where("active_slot IS NOT NULL AND expires_at IS NOT NULL AND "+expCol+" <= "+expBound, now).
+		Scan(&due).Error
+	if len(due) == 0 {
+		return nil, nil
+	}
+	res := db.Model(&store.DarkIPLease{}).
+		Where("active_slot IS NOT NULL AND expires_at IS NOT NULL AND "+expCol+" <= "+expBound, now).
+		Updates(map[string]any{"status": "expired", "active_slot": nil})
+	if res.Error != nil || res.RowsAffected == 0 {
+		return nil, nil
+	}
+	seenNodes := make(map[string]struct{}, len(due))
+	seenDomains := make(map[string]struct{}, len(due))
+	for _, r := range due {
+		if nid := strings.TrimSpace(r.TargetNodeID); nid != "" {
+			if _, ok := seenNodes[nid]; !ok {
+				seenNodes[nid] = struct{}{}
+				nodeIDs = append(nodeIDs, nid)
+			}
+		}
+		dID := store.EffectiveDomainID(r.DomainID)
+		if _, ok := seenDomains[dID]; !ok {
+			seenDomains[dID] = struct{}{}
+			domainIDs = append(domainIDs, dID)
+		}
+	}
+	return nodeIDs, domainIDs
+}
+
 func expireDueDarkIPLeases(db *gorm.DB, now time.Time) {
-	if db == nil {
+	_, _ = expireDueDarkIPLeasesAffected(db, now)
+}
+
+func (a *API) sweepExpiredLeases(ctx context.Context, now time.Time) {
+	if a == nil || a.db == nil {
 		return
 	}
-	expCol, expBound := sqlClock(db, "expires_at")
-	_ = db.Model(&store.DarkIPLease{}).
-		Where("active_slot IS NOT NULL AND expires_at IS NOT NULL AND "+expCol+" <= "+expBound, now.UTC()).
-		Updates(map[string]any{"status": "expired", "active_slot": nil}).Error
+	db := a.db.WithContext(ctx)
+	respNodes := expireDueResponseLeasesAffected(db, now)
+	darkNodes, darkDomains := expireDueDarkIPLeasesAffected(db, now)
+	expireDueTractionLeases(db, now)
+	expireDueCanaryBreadcrumbs(db, now)
+	if a.agents != nil {
+		for _, nodeID := range respNodes {
+			_ = a.agents.SendResponseApply(nodeID)
+		}
+		for _, nodeID := range darkNodes {
+			_ = a.agents.SendDarkIPApply(nodeID)
+		}
+	}
+	for _, domainID := range darkDomains {
+		a.reconcileDomainBGPPeers(domainID)
+	}
 }
 
 func (a *API) steeringSummary(c *gin.Context) {
@@ -515,12 +611,16 @@ func (a *API) createTractionConnector(c *gin.Context) {
 		requireSig = *in.RequireSignature
 	}
 	proxiesJSON, _ := json.Marshal(proxyStrings)
-	cfgJSON, _ := json.Marshal(tractionConnectorSecrets{
+	cfgJSON, encErr := a.encodeTractionSecrets(tractionConnectorSecrets{
 		PushURL:         pushURL,
 		PullTokenHash:   hashBearerToken(pullToken),
 		InboundSecret:   inboundSecret,
 		AgentHMACSecret: agentHMACSecret,
 	})
+	if encErr != nil {
+		fail(c, http.StatusInternalServerError, "ENCRYPT_FAILED", "加密连接器凭据失败")
+		return
+	}
 	item := store.TractionConnector{
 		Base:              store.NewBase(),
 		Name:              name,
@@ -652,7 +752,11 @@ func (a *API) updateTractionConnector(c *gin.Context) {
 		return
 	}
 
-	secrets := decodeTractionSecrets(before.Config)
+	secrets, decErr := a.decodeTractionSecrets(before.Config)
+	if decErr != nil {
+		fail(c, http.StatusInternalServerError, "DECRYPT_FAILED", "解密现有连接器凭据失败")
+		return
+	}
 	if in.Config != nil {
 		if v := strings.TrimSpace(in.Config.PushURL); v != "" && v != alerting.Mask {
 			secrets.PushURL = v
@@ -688,7 +792,11 @@ func (a *API) updateTractionConnector(c *gin.Context) {
 		requireSig = *in.RequireSignature
 	}
 	proxiesJSON, _ := json.Marshal(proxyStrings)
-	cfgJSON, _ := json.Marshal(secrets)
+	cfgJSON, encErr := a.encodeTractionSecrets(secrets)
+	if encErr != nil {
+		fail(c, http.StatusInternalServerError, "ENCRYPT_FAILED", "加密连接器凭据失败")
+		return
+	}
 	nextRev := in.Revision + 1
 
 	var prevNodeID string
@@ -821,11 +929,19 @@ func (a *API) rotateTractionConnectorSecrets(c *gin.Context) {
 	}
 	inboundSecret, _ := generateSteeringSecret()
 	agentHMACSecret, _ := generateSteeringSecret()
-	secrets := decodeTractionSecrets(item.Config)
+	secrets, decErr := a.decodeTractionSecrets(item.Config)
+	if decErr != nil {
+		fail(c, http.StatusInternalServerError, "DECRYPT_FAILED", "解密现有连接器凭据失败")
+		return
+	}
 	secrets.PullTokenHash = hashBearerToken(pullToken)
 	secrets.InboundSecret = inboundSecret
 	secrets.AgentHMACSecret = agentHMACSecret
-	cfgJSON, _ := json.Marshal(secrets)
+	cfgJSON, encErr := a.encodeTractionSecrets(secrets)
+	if encErr != nil {
+		fail(c, http.StatusInternalServerError, "ENCRYPT_FAILED", "加密连接器凭据失败")
+		return
+	}
 
 	var targetNodeID string
 	if item.TargetPotID != nil {
@@ -878,7 +994,11 @@ func (a *API) testTractionConnector(c *gin.Context) {
 		fail(c, http.StatusConflict, "CONNECTOR_DISABLED", "请先启用连接器再测试推送")
 		return
 	}
-	secrets := decodeTractionSecrets(item.Config)
+	secrets, decErr := a.decodeTractionSecrets(item.Config)
+	if decErr != nil {
+		fail(c, http.StatusInternalServerError, "DECRYPT_FAILED", "解密连接器凭据失败")
+		return
+	}
 	if secrets.PushURL == "" {
 		fail(c, http.StatusBadRequest, "PUSH_URL_MISSING", "当前连接器未配置 HTTPS 推送地址")
 		return
@@ -1891,6 +2011,10 @@ func matchesInternalTractionPolicy(event store.AttackEvent, hits []detection.Hit
 // injectWireTractionConfig attaches transient PotTarget.Config["traction"] on
 // the mTLS Agent wire snapshot without persisting secrets in pot_instances.config.
 func injectWireTractionConfig(tx *gorm.DB, pot store.PotInstance, target *protocol.PotTarget) {
+	injectWireTractionConfigWithDecrypt(tx, pot, target, nil)
+}
+
+func injectWireTractionConfigWithDecrypt(tx *gorm.DB, pot store.PotInstance, target *protocol.PotTarget, decrypt func([]byte) ([]byte, error)) {
 	if tx == nil || target == nil {
 		return
 	}
@@ -1907,7 +2031,16 @@ func injectWireTractionConfig(tx *gorm.DB, pot store.PotInstance, target *protoc
 				proxies = append(proxies, p)
 			}
 		}
-		s := decodeTractionSecrets(conn.Config)
+		rawCfg := []byte(conn.Config)
+		if decrypt != nil && len(rawCfg) > 0 {
+			plain, decErr := decrypt(rawCfg)
+			if decErr != nil {
+				// Fail closed: never transmit raw enc:v1:... ciphertext to Agents.
+				continue
+			}
+			rawCfg = plain
+		}
+		s := decodeTractionSecrets(datatypes.JSON(rawCfg))
 		if conn.RequireSignature && s.AgentHMACSecret != "" {
 			requireSig = true
 			if secret == "" {

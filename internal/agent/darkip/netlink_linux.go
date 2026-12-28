@@ -487,10 +487,55 @@ func encodeAddrPayload(ifIndex int, prefix netip.Prefix, withFlags bool) []byte 
 	appendRtAttr(&buf, unix.IFA_LOCAL, raw)
 	appendRtAttr(&buf, unix.IFA_ADDRESS, raw)
 	if withFlags {
-		flags := uint32(unix.IFA_F_SECONDARY | unix.IFA_F_NOPREFIXROUTE)
+		var flags uint32
+		if addr.Is6() {
+			flags = uint32(unix.IFA_F_NODAD | unix.IFA_F_NOPREFIXROUTE)
+		} else {
+			flags = uint32(unix.IFA_F_SECONDARY | unix.IFA_F_NOPREFIXROUTE)
+		}
 		appendRtAttrUint32(&buf, unix.IFA_FLAGS, flags)
 	}
 	return buf.Bytes()
+}
+
+func readTrimmedSysctl(path string) string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func maxSysctlValue(a, b string) string {
+	ai, errA := strconv.Atoi(a)
+	bi, errB := strconv.Atoi(b)
+	switch {
+	case errA != nil && errB != nil:
+		return ""
+	case errA != nil:
+		return b
+	case errB != nil:
+		return a
+	case bi > ai:
+		return b
+	default:
+		return a
+	}
+}
+
+func checkL2SysctlPreflightWarnings(iface string, isIPv6 bool) []string {
+	if isIPv6 {
+		return nil
+	}
+	iface = strings.TrimSpace(iface)
+	if iface == "" || strings.ContainsAny(iface, "/\\") {
+		return nil
+	}
+	base := "/proc/sys/net/ipv4/conf/"
+	arpIgnore := maxSysctlValue(readTrimmedSysctl(base+iface+"/arp_ignore"), readTrimmedSysctl(base+"all/arp_ignore"))
+	arpAnnounce := maxSysctlValue(readTrimmedSysctl(base+iface+"/arp_announce"), readTrimmedSysctl(base+"all/arp_announce"))
+	rpFilter := maxSysctlValue(readTrimmedSysctl(base+iface+"/rp_filter"), readTrimmedSysctl(base+"all/rp_filter"))
+	return evaluateSysctlPreflightWarnings(iface, arpIgnore, arpAnnounce, rpFilter)
 }
 
 func checkStrictRPFilterWarnings() []string {
@@ -504,16 +549,12 @@ func checkStrictRPFilterWarnings() []string {
 		if name == "lo" || name == "default" {
 			continue
 		}
-		raw, err := os.ReadFile("/proc/sys/net/ipv4/conf/" + name + "/rp_filter")
-		if err != nil {
-			continue
-		}
-		if strings.TrimSpace(string(raw)) == "1" {
+		if readTrimmedSysctl("/proc/sys/net/ipv4/conf/"+name+"/rp_filter") == "1" {
 			strict = append(strict, name)
 		}
 	}
 	if len(strict) == 0 {
 		return nil
 	}
-	return []string{fmt.Sprintf("strict rp_filter=1 detected on %s; asymmetric PBR return traffic may be dropped unless set to 2 (loose) or 0", strings.Join(strict, ","))}
+	return evaluateSysctlPreflightWarnings(strings.Join(strict, ","), "", "", "1")
 }

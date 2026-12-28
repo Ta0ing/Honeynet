@@ -610,9 +610,9 @@ try {
   assert.equal(policyPut.body.target_pot_id, '');
 
   // 4. Steering Dark-IP Tab: Candidate preview, Lease, Apply/Rollback commands & 409 DIGEST_MISMATCH
-  await page.getByText('空闲 IP 迁移', { exact: true }).first().click();
+  await page.locator('.view-tabs').getByText('空闲 IP 引流', { exact: true }).click();
   await page.getByText('192.0.2.200').first().waitFor();
-  await page.getByRole('button', { name: /候选空闲 IP 预览/ }).click();
+  await page.getByRole('button', { name: /空闲 IP 候选测算/ }).click();
   await page.getByPlaceholder('目标网段 CIDR，如 192.0.2.0/28').fill('192.0.2.0/28');
   await page.getByRole('button', { name: '计算候选' }).click();
   await page.getByText('受保护关键地址').waitFor();
@@ -642,7 +642,7 @@ try {
   assert.equal(devPut.body.config.url, 'https://netops.example.invalid/hook');
 
   // 5. Deliveries Tab
-  await page.getByText('联动投递', { exact: true }).first().click();
+  await page.locator('.view-tabs').getByText(/^设备下发记录(?:\s*\(\d+\))?$/).click();
   await page.getByText('webhook timeout').waitFor();
   await page.getByText('3 次', { exact: true }).waitFor();
   await page.getByRole('button', { name: '重试' }).click();
@@ -652,7 +652,7 @@ try {
   // 6. Provenance visibility in Events, Evidence Drawer, and Intel
   await page.goto(base.origin + '/events?view=raw');
   await page.getByText('WAF 牵引', { exact: true }).first().waitFor();
-  await page.getByText('空闲 IP 迁移', { exact: true }).first().waitFor();
+  await page.getByText('空闲 IP 引流', { exact: true }).first().waitFor();
   await page.getByRole('button', { name: '详情' }).first().click();
   const drawer = page.locator('.evidence-drawer');
   await drawer.getByText('流量来源').waitFor();
@@ -666,7 +666,7 @@ try {
 
   // 6b. Pi Briefing steering summary check
   await page.goto(base.origin + '/dashboard');
-  await page.getByRole('button', { name: 'Pi 运营简报', exact: true }).click();
+  await page.getByRole('button', { name: '运营简报', exact: true }).click();
   await page.getByText('流量牵引与网络域').waitFor();
   await page.getByText('冲突已让位').waitFor();
   await page.locator('.arco-drawer:visible .arco-drawer-close-icon').last().click();
@@ -674,7 +674,7 @@ try {
   // 7. Viewer RBAC + Dark Mode + Mobile viewport overflow check
   await loginAs('viewer', '/steering');
   await page.getByText('203.0.113.55').first().waitFor();
-  assert.equal(await page.getByRole('button', { name: /^(手动牵引|紧急熔断|吊销)$/ }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: /^(手动牵引|紧急停用|吊销)$/ }).count(), 0);
   await page.getByRole('button', { name: '切换主题', exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(200);

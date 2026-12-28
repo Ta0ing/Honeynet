@@ -102,6 +102,9 @@ type Provenance struct {
 	MigratedIP     string `json:"migrated_ip,omitempty"`
 	OriginalHost   string `json:"original_host,omitempty"`
 	OriginalURI    string `json:"original_uri,omitempty"`
+	EdgeNodeID     string `json:"edge_node_id,omitempty"`
+	EdgeRouteID    string `json:"edge_route_id,omitempty"`
+	OrigDstPort    uint16 `json:"orig_dst_port,omitempty"`
 }
 
 // NormalizeIngressMode maps aliases or empty strings to canonical ingress modes.
@@ -111,6 +114,8 @@ func NormalizeIngressMode(mode string) string {
 		return IngressWAFTraction
 	case IngressDarkIPMigration, TagDarkIPMigration, "dark_ip", "darkip":
 		return IngressDarkIPMigration
+	case IngressEdgeForward, TagEdgeForward:
+		return IngressEdgeForward
 	default:
 		return IngressDirect
 	}
@@ -137,12 +142,17 @@ func AttachProvenance(ev *Event, p Provenance) {
 	putNonEmpty(doc, "migrated_ip", p.MigratedIP)
 	putNonEmpty(doc, "original_host", p.OriginalHost)
 	putNonEmpty(doc, "original_uri", p.OriginalURI)
+	putNonEmpty(doc, "edge_node_id", p.EdgeNodeID)
+	putNonEmpty(doc, "edge_route_id", p.EdgeRouteID)
+	if p.OrigDstPort > 0 {
+		doc["orig_dst_port"] = p.OrigDstPort
+	}
 	ev.Payload[ProvenanceKey] = doc
 
 	tags := make([]string, 0, len(ev.Tags)+2)
 	for _, tag := range ev.Tags {
 		tag = strings.TrimSpace(tag)
-		if tag == "" || tag == TagWAFTraction || tag == TagDarkIPMigration {
+		if tag == "" || tag == TagWAFTraction || tag == TagDarkIPMigration || tag == TagEdgeForward {
 			continue
 		}
 		if p.DomainID != "" && strings.HasPrefix(tag, DomainTagPrefix) {
@@ -157,6 +167,8 @@ func AttachProvenance(ev *Event, p Provenance) {
 		tags = append(tags, TagWAFTraction)
 	case IngressDarkIPMigration:
 		tags = append(tags, TagDarkIPMigration)
+	case IngressEdgeForward:
+		tags = append(tags, TagEdgeForward)
 	}
 	if p.DomainID != "" {
 		tags = append(tags, DomainTagPrefix+p.DomainID)
@@ -175,6 +187,8 @@ func ReadProvenance(payload map[string]any, tags []string) Provenance {
 			out.IngressMode = IngressWAFTraction
 		case tag == TagDarkIPMigration && out.IngressMode == IngressDirect:
 			out.IngressMode = IngressDarkIPMigration
+		case tag == TagEdgeForward && out.IngressMode == IngressDirect:
+			out.IngressMode = IngressEdgeForward
 		case strings.HasPrefix(tag, DomainTagPrefix) && out.DomainID == "":
 			out.DomainID = strings.TrimSpace(strings.TrimPrefix(tag, DomainTagPrefix))
 		}
@@ -229,6 +243,8 @@ func sanitizeProvenance(p Provenance) Provenance {
 	p.MigratedIP = strings.TrimSpace(p.MigratedIP)
 	p.OriginalHost = strings.TrimSpace(p.OriginalHost)
 	p.OriginalURI = strings.TrimSpace(p.OriginalURI)
+	p.EdgeNodeID = strings.TrimSpace(p.EdgeNodeID)
+	p.EdgeRouteID = strings.TrimSpace(p.EdgeRouteID)
 	return p
 }
 
@@ -249,7 +265,56 @@ func provenanceFromMap(m map[string]any) Provenance {
 		MigratedIP:     str("migrated_ip"),
 		OriginalHost:   str("original_host"),
 		OriginalURI:    str("original_uri"),
+		EdgeNodeID:     str("edge_node_id"),
+		EdgeRouteID:    str("edge_route_id"),
+		OrigDstPort:    uint16FromAny(m["orig_dst_port"]),
 	}
+}
+
+func uint16FromAny(value any) uint16 {
+	switch v := value.(type) {
+	case uint16:
+		return v
+	case uint8:
+		return uint16(v)
+	case uint:
+		if v <= 65535 {
+			return uint16(v)
+		}
+	case uint32:
+		if v <= 65535 {
+			return uint16(v)
+		}
+	case uint64:
+		if v <= 65535 {
+			return uint16(v)
+		}
+	case int:
+		if v >= 0 && v <= 65535 {
+			return uint16(v)
+		}
+	case int32:
+		if v >= 0 && v <= 65535 {
+			return uint16(v)
+		}
+	case int64:
+		if v >= 0 && v <= 65535 {
+			return uint16(v)
+		}
+	case float64:
+		if v >= 0 && v <= 65535 && v == float64(uint16(v)) {
+			return uint16(v)
+		}
+	case float32:
+		if v >= 0 && v <= 65535 && v == float32(uint16(v)) {
+			return uint16(v)
+		}
+	case json.Number:
+		if n, err := v.Int64(); err == nil && n >= 0 && n <= 65535 {
+			return uint16(n)
+		}
+	}
+	return 0
 }
 
 func putNonEmpty(target map[string]any, key, value string) {

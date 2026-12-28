@@ -9,10 +9,33 @@ type AuthState = {
   logout: () => void;
 };
 
-const savedUser = localStorage.getItem('honeynet_user');
+function readSavedUser(): AuthUser | null {
+  try {
+    const raw = localStorage.getItem('honeynet_user');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      localStorage.removeItem('honeynet_user');
+      return null;
+    }
+    return parsed as AuthUser;
+  } catch {
+    try { localStorage.removeItem('honeynet_user'); } catch { /* ignore storage errors */ }
+    return null;
+  }
+}
+
+function readSavedToken(): string | null {
+  try {
+    return localStorage.getItem('honeynet_token');
+  } catch {
+    return null;
+  }
+}
+
 export const useAuth = create<AuthState>((set) => ({
-  token: localStorage.getItem('honeynet_token'),
-  user: savedUser ? JSON.parse(savedUser) : null,
+  token: readSavedToken(),
+  user: readSavedUser(),
   login: (token, user) => {
     localStorage.setItem('honeynet_token', token);
     localStorage.setItem('honeynet_user', JSON.stringify(user));
@@ -34,7 +57,14 @@ type ThemeState = {
 };
 
 function savedTheme(): ThemeMode {
-  return localStorage.getItem('honeynet_theme') === 'dark' ? 'dark' : 'light';
+  try {
+    const saved = localStorage.getItem('honeynet_theme');
+    if (saved === 'dark' || saved === 'light') return saved;
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
+      return 'dark';
+    }
+  } catch { /* ignore storage errors */ }
+  return 'light';
 }
 
 export function applyTheme(mode: ThemeMode) {

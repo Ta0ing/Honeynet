@@ -1,0 +1,48 @@
+groups:
+  - name: honeynet.self_health
+    interval: 30s
+    rules:
+      - alert: CertExpiringSoon
+        expr: honeynet_tls_cert_expiry_days < 7
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Honeynet TLS certificate {{ $labels.cert }} expires in less than 7 days"
+          description: "Certificate {{ $labels.cert }} has {{ $value | printf \"%.1f\" }} days remaining before expiration."
+
+      - alert: NodeOfflineOver5m
+        expr: honeynet_nodes_offline_over_5m > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "One or more Honeynet nodes offline over 5 minutes"
+          description: "{{ $value }} node(s) have remained in offline status for more than 5 minutes."
+
+      - alert: WALHighUsage
+        expr: honeynet_ingest_wal_capacity_bytes > 0 and (honeynet_ingest_wal_used_bytes / honeynet_ingest_wal_capacity_bytes) > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Honeynet ingest WAL usage above 80%"
+          description: "Ingest WAL utilization is {{ $value | humanizePercentage }} of configured capacity."
+
+      - alert: BackupStaleOrFailed
+        expr: honeynet_backup_ok == 0 or (time() - honeynet_backup_last_success_timestamp_seconds) > 129600
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Honeynet local backup failed or is stale (>36h)"
+          description: "Backup status is failing or the last successful snapshot is older than 36 hours."
+
+      - alert: HighServerRSS
+        expr: honeynet_process_rss_bytes > 786432000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Honeynet server RSS exceeds 750 MiB"
+          description: "Server resident memory is {{ $value | humanize1024 }}B, approaching the 1 GiB systemd MemoryMax limit."

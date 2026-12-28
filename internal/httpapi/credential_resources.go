@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"log"
 	"net"
 	"sort"
 	"strings"
@@ -67,25 +68,43 @@ func redactCredentialCounts(items []credentialTopValue) []credentialTopValue {
 	return result
 }
 
-func wantsSensitiveCredentials(c *gin.Context) (requested, permitted bool) {
+func resolveCredentialDisclosure(c *gin.Context, redactEnabled bool) (includeSensitive, auditReveal, permitted bool) {
 	wants := c.Query("include_sensitive") == "1" || strings.EqualFold(c.Query("include_sensitive"), "true")
-	if !wants {
-		return false, true
-	}
 	role := currentUser(c).Role
-	return true, role == "admin" || role == "operator"
+	isPrivileged := role == "admin" || role == "operator"
+	if !redactEnabled {
+		if wants && !isPrivileged {
+			return false, false, false
+		}
+		if isPrivileged {
+			return true, false, true
+		}
+		return false, false, true
+	}
+	if !wants {
+		return false, false, true
+	}
+	if !isPrivileged {
+		return false, false, false
+	}
+	return true, true, true
 }
 
-func (a *API) auditCredentialReveal(c *gin.Context) {
+func (a *API) auditCredentialReveal(c *gin.Context) error {
 	user := currentUser(c)
 	detail, _ := json.Marshal(map[string]any{
+		"request_id":    c.GetString("request_id"),
 		"query_present": strings.TrimSpace(c.Query("q")) != "",
 		"service":       strings.TrimSpace(c.Query("service")),
 		"page":          c.Query("page"),
 		"page_size":     c.Query("page_size"),
 	})
-	log := store.AuditLog{Base: store.Base{ID: uuid.NewString()}, UserID: user.ID, Username: user.Username, Action: "READ", Object: "/api/v1/credential-resources:sensitive", IP: c.ClientIP(), Detail: datatypes.JSON(detail)}
-	_ = a.db.Create(&log).Error
+	entry := store.AuditLog{Base: store.Base{ID: uuid.NewString()}, UserID: user.ID, Username: user.Username, Action: "READ", Object: "/api/v1/credential-resources:sensitive", IP: c.ClientIP(), Detail: datatypes.JSON(detail)}
+	if err := a.db.WithContext(c.Request.Context()).Create(&entry).Error; err != nil {
+		log.Printf("audit credential reveal failed: %v", err)
+		return err
+	}
+	return nil
 }
 
 var credentialPlaceholders = map[string]struct{}{
@@ -259,19 +278,23 @@ func paginateCredentialResources(items []credentialResource, pageNumber, pageSiz
 }
 
 func (a *API) listCredentialResources(c *gin.Context) {
-	includeSensitive, allowed := wantsSensitiveCredentials(c)
+	includeSensitive, auditReveal, allowed := resolveCredentialDisclosure(c, a.cfg.RedactSensitiveEvents)
 	if !allowed {
 		fail(c, 403, "SENSITIVE_CREDENTIALS_FORBIDDEN", "当前账号无权查看敏感认证数据")
 		return
 	}
-	if includeSensitive {
-		a.auditCredentialReveal(c)
+	if auditReveal {
+		if err := a.auditCredentialReveal(c); err != nil {
+			fail(c, 500, "AUDIT_LOG_FAILED", "记录敏感访问审计日志失败，已拒绝返回明文")
+			return
+		}
 	}
 	pageNumber, pageSize := page(c)
 	keyword := c.Query("q")
 	if keyword == "" {
 		keyword = c.Query("keyword")
 	}
+	serviceFilter := strings.TrimSpace(c.Query("service"))
 	var serviceRows []struct {
 		Code string
 		Name string
@@ -318,9 +341,16 @@ func (a *API) listCredentialResources(c *gin.Context) {
 	}
 
 	query := a.db.Model(&store.AttackEvent{}).
-		Where("event_type NOT LIKE ? AND service <> ?", "decoy.%", "decoy").
-		Where("(JSON_SEARCH(tags, 'one', ?) IS NOT NULL OR event_type LIKE ? OR event_type LIKE ? OR event_type LIKE ? OR event_type LIKE ?)", "credential", "%.credential", "%.authentication", "%.username", "%.community").
-		Order("ts DESC")
+		Where("event_type NOT LIKE ? AND service <> ?", "decoy.%", "decoy")
+	if a.db.Dialector != nil && a.db.Dialector.Name() == "sqlite" {
+		query = query.Where("(tags LIKE ? OR event_type LIKE ? OR event_type LIKE ? OR event_type LIKE ? OR event_type LIKE ?)", `%"credential"%`, "%.credential", "%.authentication", "%.username", "%.community")
+	} else {
+		query = query.Where("(JSON_SEARCH(tags, 'one', ?) IS NOT NULL OR event_type LIKE ? OR event_type LIKE ? OR event_type LIKE ? OR event_type LIKE ?)", "credential", "%.credential", "%.authentication", "%.username", "%.community")
+	}
+	if serviceFilter != "" {
+		query = query.Where("service = ?", serviceFilter)
+	}
+	query = query.Order("ts DESC")
 	rows, err := query.Rows()
 	if err != nil {
 		fail(c, 500, "QUERY_FAILED", "查询账号资源失败")
@@ -333,9 +363,14 @@ func (a *API) listCredentialResources(c *gin.Context) {
 	total := 0
 	for rows.Next() {
 		var event store.AttackEvent
-		a.db.ScanRows(rows, &event)
+		if scanErr := a.db.ScanRows(rows, &event); scanErr != nil {
+			continue
+		}
 		item, valid := buildCredentialResource(event, serviceNames)
 		if !valid || !credentialResourceMatches(item, keyword, includeSensitive) {
+			continue
+		}
+		if serviceFilter != "" && !strings.EqualFold(item.ServiceCode, serviceFilter) {
 			continue
 		}
 		if item.Username != "" {

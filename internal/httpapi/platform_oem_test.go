@@ -36,7 +36,7 @@ func TestPlatformOEMPublicDefaultsAndRasterAsset(t *testing.T) {
 		t.Fatalf("branding status=%d body=%s", response.Code, response.Body.String())
 	}
 	view := decodePlatformOEMView(t, response.Body.Bytes())
-	if view.SystemName != "Honeynet" || view.SystemVersion != "0.24.0-test" || view.Revision != 1 {
+	if view.SystemName != "Honeynet" || view.SystemVersion != "0.24.0-test" || view.BuildVersion != "0.24.0-test" || view.Revision != 1 {
 		t.Fatalf("unexpected default branding: %#v", view)
 	}
 	if view.SystemLogoURL == "" || view.CompanyLogoURL == "" {
@@ -154,7 +154,7 @@ func TestPlatformOEMAdminUpdateValidationConcurrencyAndAudit(t *testing.T) {
 	}
 
 	var audits []store.AuditLog
-	if err := db.Find(&audits).Error; err != nil || len(audits) != 1 {
+	if err := db.Where("action <> ?", "AUTH_DENIED").Find(&audits).Error; err != nil || len(audits) != 1 {
 		t.Fatalf("audits=%d err=%v", len(audits), err)
 	}
 	if strings.Contains(strings.ToLower(string(audits[0].Detail)), "blob") || strings.Contains(string(audits[0].Detail), "system_logo\"") {
@@ -349,7 +349,7 @@ func platformOEMTestRouter(t *testing.T) (*gin.Engine, *gorm.DB, string, string)
 	}
 	api := &API{cfg: config.Config{Version: "0.24.0-test"}, db: db, tokens: manager}
 	router := gin.New()
-	router.Use(requestID(), securityHeaders())
+	router.Use(requestID(), securityHeaders(false))
 	v1 := router.Group("/api/v1")
 	v1.GET("/platform/branding", api.platformOEM)
 	v1.GET("/platform/assets/:kind", api.servePlatformOEMLogo)

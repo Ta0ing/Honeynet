@@ -1,11 +1,13 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +18,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/honeynet/honeynet/internal/agent/protocol"
 	"github.com/honeynet/honeynet/internal/alerting"
+	"github.com/honeynet/honeynet/internal/analytics"
+	"github.com/honeynet/honeynet/internal/cryptoenv"
 	"github.com/honeynet/honeynet/internal/steering"
 	"github.com/honeynet/honeynet/internal/store"
 	"gorm.io/datatypes"
@@ -23,6 +27,8 @@ import (
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 )
+
+const passiveLiveHostLookback = 7 * 24 * time.Hour
 
 type netDeviceSecrets struct {
 	URL    string `json:"url,omitempty"`
@@ -35,6 +41,34 @@ func decodeNetDeviceSecrets(raw datatypes.JSON) netDeviceSecrets {
 		_ = json.Unmarshal(raw, &out)
 	}
 	return out
+}
+
+func (a *API) encodeNetDeviceSecrets(s netDeviceSecrets) (datatypes.JSON, error) {
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	key, hasKey := a.envelopeKey()
+	if !hasKey {
+		return datatypes.JSON(raw), nil
+	}
+	enc, err := cryptoenv.EncryptJSONFields(key, raw, "url", "secret")
+	if err != nil {
+		return nil, err
+	}
+	return datatypes.JSON(enc), nil
+}
+
+func (a *API) decodeNetDeviceSecrets(raw datatypes.JSON) (netDeviceSecrets, error) {
+	key, hasKey := a.envelopeKey()
+	if !hasKey || len(raw) == 0 {
+		return decodeNetDeviceSecrets(raw), nil
+	}
+	plain, err := cryptoenv.DecryptJSONFields(key, raw, "url", "secret")
+	if err != nil {
+		return netDeviceSecrets{}, err
+	}
+	return decodeNetDeviceSecrets(datatypes.JSON(plain)), nil
 }
 
 func decodeDeviceMeta(raw datatypes.JSON) steering.DeviceMeta {
@@ -198,7 +232,11 @@ func (a *API) createNetworkDevice(c *gin.Context) {
 		enabled = *in.Enabled
 	}
 	metaJSON, _ := json.Marshal(validMeta)
-	cfgJSON, _ := json.Marshal(secrets)
+	cfgJSON, encErr := a.encodeNetDeviceSecrets(secrets)
+	if encErr != nil {
+		fail(c, http.StatusInternalServerError, "ENCRYPT_FAILED", "加密网络设备凭据失败")
+		return
+	}
 	item := store.NetworkDevice{
 		Base:          store.NewBase(),
 		Name:          name,
@@ -287,7 +325,11 @@ func (a *API) updateNetworkDevice(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "INVALID_DEVICE", "联动执行方式无效")
 		return
 	}
-	secrets := decodeNetDeviceSecrets(before.Config)
+	secrets, decErr := a.decodeNetDeviceSecrets(before.Config)
+	if decErr != nil {
+		fail(c, http.StatusInternalServerError, "DECRYPT_FAILED", "解密现有网络设备凭据失败")
+		return
+	}
 	if in.Config != nil {
 		if v := strings.TrimSpace(in.Config.URL); v != "" && v != alerting.Mask {
 			secrets.URL = v
@@ -311,7 +353,11 @@ func (a *API) updateNetworkDevice(c *gin.Context) {
 		enabled = *in.Enabled
 	}
 	metaJSON, _ := json.Marshal(validMeta)
-	cfgJSON, _ := json.Marshal(secrets)
+	cfgJSON, encErr := a.encodeNetDeviceSecrets(secrets)
+	if encErr != nil {
+		fail(c, http.StatusInternalServerError, "ENCRYPT_FAILED", "加密网络设备凭据失败")
+		return
+	}
 	nextRev := in.Revision + 1
 
 	res := db.Model(&store.NetworkDevice{}).Where("id = ? AND revision = ?", id, in.Revision).Updates(map[string]any{
@@ -376,7 +422,11 @@ func (a *API) testNetworkDevice(c *gin.Context) {
 		fail(c, http.StatusConflict, "DEVICE_DISABLED", "请先启用设备联动配置再测试")
 		return
 	}
-	secrets := decodeNetDeviceSecrets(item.Config)
+	secrets, decErr := a.decodeNetDeviceSecrets(item.Config)
+	if decErr != nil {
+		fail(c, http.StatusInternalServerError, "DECRYPT_FAILED", "解密网络设备凭据失败")
+		return
+	}
 	if a.steering == nil {
 		fail(c, http.StatusServiceUnavailable, "STEERING_UNAVAILABLE", "联动投递服务未就绪")
 		return
@@ -411,11 +461,16 @@ func (a *API) previewDarkIPCandidates(c *gin.Context) {
 		fail(c, http.StatusNotFound, "DOMAIN_NOT_FOUND", "所属网络域不存在")
 		return
 	}
-	expireDueDarkIPLeases(db, time.Now().UTC())
+	now := time.Now().UTC()
+	expireDueDarkIPLeases(db, now)
 	guard, domainCIDRs, err := a.buildDomainProtectedSet(db, dID, "")
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "GUARDRAIL_UNAVAILABLE", "受保护地址台账暂不可用")
 		return
+	}
+	if targetPfx, pfxErr := steering.ParseCanonicalPrefix(in.CIDR); pfxErr == nil {
+		observed := a.collectPassivelyObservedDomainHosts(c.Request.Context(), db, dID, targetPfx, now)
+		guard.AddPassivelyObservedHosts(observed)
 	}
 	preview, err := steering.PreviewDarkIPCandidates(in.CIDR, domainCIDRs, guard)
 	if err != nil {
@@ -428,6 +483,79 @@ func (a *API) previewDarkIPCandidates(c *gin.Context) {
 		"candidates":        preview.Candidates,
 		"excluded":          preview.Excluded,
 	})
+}
+
+// collectPassivelyObservedDomainHosts queries recent passive sense/event ledgers
+// (zero active network scanning!) for live source IPs observed inside targetCIDR
+// on nodes belonging to domainID.
+func (a *API) collectPassivelyObservedDomainHosts(ctx context.Context, db *gorm.DB, domainID string, targetCIDR netip.Prefix, now time.Time) []string {
+	domainID = store.EffectiveDomainID(domainID)
+	domainNodes := map[string]bool{}
+	if db != nil {
+		var nodes []store.Node
+		if err := db.Select("id", "primary_domain_id").Where("status <> ?", "revoked").Find(&nodes).Error; err == nil {
+			for _, n := range nodes {
+				if nodeBelongsToDomain(db, n, domainID) {
+					domainNodes[n.ID] = true
+				}
+			}
+		}
+	}
+
+	since := now.Add(-passiveLiveHostLookback)
+	seen := map[netip.Addr]bool{}
+	var out []string
+	recordHost := func(nodeID, rawIP string) {
+		nodeID = strings.TrimSpace(nodeID)
+		if nodeID != "" {
+			if !domainNodes[nodeID] {
+				return
+			}
+		} else if domainID != store.DefaultNetworkDomainID {
+			return
+		}
+		addr, err := netip.ParseAddr(strings.TrimSpace(rawIP))
+		if err != nil || !addr.IsValid() || addr.Is4In6() || !targetCIDR.Contains(addr) || seen[addr] {
+			return
+		}
+		seen[addr] = true
+		out = append(out, addr.String())
+	}
+
+	if db != nil {
+		var rows []struct {
+			NodeID string
+			SrcIP  string
+		}
+		tsCol, tsBound := sqlClock(db, "ts")
+		if err := db.Model(&store.AttackEvent{}).
+			Select("node_id", "src_ip").
+			Where("src_ip <> '' AND "+tsCol+" >= "+tsBound, since).
+			Order(tsCol + " DESC").
+			Limit(2048).
+			Scan(&rows).Error; err == nil {
+			for _, r := range rows {
+				recordHost(r.NodeID, r.SrcIP)
+			}
+		}
+	}
+
+	if a.analytics != nil {
+		if res, err := a.analytics.List(ctx, analytics.EventFilter{
+			From:      since,
+			To:        now,
+			SkipTotal: true,
+			Limit:     2048,
+		}); err == nil {
+			for _, ev := range res.Items {
+				ae := analytics.ToAttackEvent(ev)
+				recordHost(ae.NodeID, ae.SrcIP)
+			}
+		}
+	}
+
+	slices.Sort(out)
+	return out
 }
 
 type darkIPLeaseView struct {
@@ -504,7 +632,7 @@ func (a *API) listDarkIPLeases(c *gin.Context) {
 	ok(c, res)
 }
 
-func requireNodeDarkIPCapability(node store.Node, mode string) error {
+func requireNodeDarkIPCapability(node store.Node, mode string, catchAllPorts bool) error {
 	if len(node.Capabilities) == 0 {
 		// Allow creating candidate leases on newly registered/offline nodes that
 		// have not sent their first hello yet; Agent will verify on connect.
@@ -519,7 +647,8 @@ func requireNodeDarkIPCapability(node store.Node, mode string) error {
 		_, l3 := nodeSupportsCapability(node, protocol.DarkIPL3Capability)
 		_, fb := nodeSupportsCapability(node, protocol.DarkIPFreebindCapability)
 		_, sec := nodeSupportsCapability(node, protocol.DarkIPSecondaryCapability)
-		if !l3 && !fb && !sec {
+		_, ca := nodeSupportsCapability(node, protocol.DarkIPCatchAllCapability)
+		if !l3 && !fb && !sec && !(catchAllPorts && ca) {
 			return errors.New("目标节点未上报三层空闲 IP 牵引终结能力 (darkip.l3_sinkhole / darkip.freebind)")
 		}
 	}
@@ -612,7 +741,7 @@ func (a *API) createDarkIPLeases(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "INVALID_MODE", "不支持的空闲 IP 迁移模式")
 		return
 	}
-	if err := requireNodeDarkIPCapability(node, mode); err != nil {
+	if err := requireNodeDarkIPCapability(node, mode, in.CatchAllPorts); err != nil {
 		fail(c, http.StatusConflict, "DARKIP_CAPABILITY_MISSING", err.Error())
 		return
 	}

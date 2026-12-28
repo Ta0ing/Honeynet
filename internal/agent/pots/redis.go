@@ -9,15 +9,38 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/honeynet/honeynet/internal/agent/protocol"
 )
 
 type RedisService struct {
-	listener net.Listener
-	once     sync.Once
-	sandbox  *EphemeralSandbox
+	listener  net.Listener
+	once      sync.Once
+	sandbox   *EphemeralSandbox
+	seed      string
+	runID     string
+	cmdCount  int
+	clientSeq atomic.Uint64
+}
+
+func redisCommandCountForVersion(version string) int {
+	v := strings.TrimSpace(version)
+	switch {
+	case strings.HasPrefix(v, "7.4"):
+		return 268
+	case strings.HasPrefix(v, "7.2"):
+		return 256
+	case strings.HasPrefix(v, "7.0"):
+		return 242
+	case strings.HasPrefix(v, "6.2"):
+		return 222
+	case strings.HasPrefix(v, "6.0"):
+		return 207
+	default:
+		return 222
+	}
 }
 
 func (s *RedisService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
@@ -46,6 +69,10 @@ func (s *RedisService) Start(ctx context.Context, target protocol.PotTarget, sin
 	}
 	version := sanitizeHeaderOrSubject(configString(target.Config, "redis_version", ""), "6.2.14")
 	osInfo := sanitizeHeaderOrSubject(configString(target.Config, "os", ""), "Linux 5.15.0 x86_64")
+	s.seed = personaSeedFromConfig(fmt.Sprintf("redis|%s|%s|%d", target.ID, target.Name, target.Port), target.Config)
+	s.runID = personaSeedHex(s.seed, "redis-run-id", 20)
+	s.cmdCount = redisCommandCountForVersion(version)
+	s.clientSeq.Store(10 + personaSeedUint64(s.seed, "redis-client-seq")%480)
 	go acceptLoop(ctx, listener, func(conn net.Conn) {
 		s.handle(conn, sinkForConn(conn, sink), version, osInfo)
 	})
@@ -68,6 +95,18 @@ func (s *RedisService) handle(conn net.Conn, sink Sink, version, osInfo string) 
 	src, dst := endpoint(conn.RemoteAddr()), endpoint(conn.LocalAddr())
 	selectedDB := 0
 	clientName := ""
+	clientID := s.clientSeq.Add(1)
+	if clientID == 0 {
+		clientID = 1
+	}
+	runID := s.runID
+	if runID == "" {
+		runID = personaSeedHex("redis", "redis-run-id", 20)
+	}
+	cmdCount := s.cmdCount
+	if cmdCount < 200 {
+		cmdCount = redisCommandCountForVersion(version)
+	}
 
 	dbScope := func() string {
 		if selectedDB == 0 {
@@ -107,9 +146,10 @@ func (s *RedisService) handle(conn net.Conn, sink Sink, version, osInfo string) 
 			_, _ = writeRESPBulk(conn, args[1])
 
 		case "AUTH":
+			password := ""
+			username := "default"
 			if len(args) > 1 {
-				username := "default"
-				password := args[1]
+				password = args[1]
 				if len(args) >= 3 {
 					username = args[1]
 					password = args[2]
@@ -118,7 +158,31 @@ func (s *RedisService) handle(conn net.Conn, sink Sink, version, osInfo string) 
 				attachAuthAttempt(credPayload, "redis", "password", username, password, nil)
 				sink(protocol.NewEvent("redis.credential", src, dst, credPayload, "credential"))
 			}
+			sleepJitterRange(15*time.Millisecond, 50*time.Millisecond)
+			if isObviousHoneypotProbeCredential(username, password) {
+				_, _ = io.WriteString(conn, "-WRONGPASS invalid username-password pair or user is disabled.\r\n")
+				continue
+			}
 			_, _ = io.WriteString(conn, "+OK\r\n")
+
+		case "HELLO":
+			proto := "2"
+			if len(args) >= 2 {
+				proto = args[1]
+			}
+			if proto != "2" {
+				_, _ = io.WriteString(conn, "-NOPROTO sorry, this protocol version is not supported.\r\n")
+				continue
+			}
+			items := []string{
+				"server", "redis",
+				"version", version,
+				"proto", "2",
+				"id", strconv.FormatUint(clientID, 10),
+				"mode", "standalone",
+				"role", "master",
+			}
+			_, _ = writeRESPArray(conn, items)
 
 		case "SELECT":
 			if len(args) != 2 {
@@ -134,7 +198,21 @@ func (s *RedisService) handle(conn net.Conn, sink Sink, version, osInfo string) 
 			_, _ = io.WriteString(conn, "+OK\r\n")
 
 		case "INFO":
-			value := fmt.Sprintf("# Server\r\nredis_version:%s\r\nos:%s\r\narch_bits:64\r\ntcp_port:%d\r\n# Replication\r\nrole:master\r\nconnected_slaves:0\r\n", version, osInfo, dst.Port)
+			uptimeSec := personaUptimeSeconds(s.seed, "redis-uptime", time.Now())
+			usedMem := 948224 + int(personaSeedUint64(s.seed, "redis-mem")%8000000)
+			keys := 0
+			if s.sandbox != nil {
+				keys = s.sandbox.DBSize(dbScope())
+			}
+			value := fmt.Sprintf(
+				"# Server\r\nredis_version:%s\r\nos:%s\r\narch_bits:64\r\nrun_id:%s\r\ntcp_port:%d\r\nuptime_in_seconds:%d\r\nuptime_in_days:%d\r\n# Clients\r\nconnected_clients:%d\r\n# Memory\r\nused_memory:%d\r\nused_memory_human:%.2fM\r\nmaxmemory:0\r\nmaxmemory_policy:noeviction\r\n# Persistence\r\nloading:0\r\nrdb_bgsave_in_progress:0\r\naof_enabled:0\r\n# Stats\r\ntotal_connections_received:%d\r\ntotal_commands_processed:%d\r\n# Replication\r\nrole:master\r\nconnected_slaves:0\r\n# CPU\r\nused_cpu_sys:%.2f\r\nused_cpu_user:%.2f\r\n# Keyspace\r\n",
+				version, osInfo, runID, dst.Port, uptimeSec, uptimeSec/86400, 1+(int(clientID)%3),
+				usedMem, float64(usedMem)/(1024*1024), clientID+12, clientID*9+42,
+				float64(uptimeSec)/900.0, float64(uptimeSec)/1400.0,
+			)
+			if keys > 0 {
+				value += fmt.Sprintf("db%d:keys=%d,expires=0,avg_ttl=0\r\n", selectedDB, keys)
+			}
 			_, _ = writeRESPBulk(conn, value)
 
 		case "SET":
@@ -166,7 +244,7 @@ func (s *RedisService) handle(conn net.Conn, sink Sink, version, osInfo string) 
 				continue
 			}
 			if s.sandbox == nil {
-				_, _ = io.WriteString(conn, "+OK\r\n")
+				_, _ = io.WriteString(conn, "$-1\r\n")
 				continue
 			}
 			val, ok := s.sandbox.Get(dbScope(), args[1])
@@ -214,7 +292,7 @@ func (s *RedisService) handle(conn net.Conn, sink Sink, version, osInfo string) 
 				continue
 			}
 			if s.sandbox == nil {
-				_, _ = io.WriteString(conn, "+OK\r\n")
+				_, _ = io.WriteString(conn, ":0\r\n")
 				continue
 			}
 			removed := s.sandbox.Del(dbScope(), args[1:]...)
@@ -226,7 +304,7 @@ func (s *RedisService) handle(conn net.Conn, sink Sink, version, osInfo string) 
 				continue
 			}
 			if s.sandbox == nil {
-				_, _ = io.WriteString(conn, "+OK\r\n")
+				_, _ = io.WriteString(conn, ":0\r\n")
 				continue
 			}
 			count := s.sandbox.Exists(dbScope(), args[1:]...)
@@ -402,7 +480,7 @@ func (s *RedisService) handle(conn net.Conn, sink Sink, version, osInfo string) 
 				}
 				_, _ = io.WriteString(conn, "+OK\r\n")
 			default:
-				_, _ = io.WriteString(conn, "+OK\r\n")
+				_, _ = fmt.Fprintf(conn, "-ERR unknown subcommand '%s'. Try CONFIG HELP.\r\n", strings.ToLower(args[1]))
 			}
 
 		case "SAVE":
@@ -434,12 +512,12 @@ func (s *RedisService) handle(conn net.Conn, sink Sink, version, osInfo string) 
 						_, _ = writeRESPBulk(conn, clientName)
 					}
 				case "ID":
-					_, _ = io.WriteString(conn, ":1\r\n")
+					_, _ = fmt.Fprintf(conn, ":%d\r\n", clientID)
 				case "LIST":
-					info := fmt.Sprintf("id=1 addr=%s:%d name=%s db=%d cmd=client\n", src.IP, src.Port, clientName, selectedDB)
+					info := fmt.Sprintf("id=%d addr=%s:%d name=%s db=%d cmd=client\n", clientID, src.IP, src.Port, clientName, selectedDB)
 					_, _ = writeRESPBulk(conn, info)
 				default:
-					_, _ = io.WriteString(conn, "+OK\r\n")
+					_, _ = fmt.Fprintf(conn, "-ERR unknown subcommand '%s'. Try CLIENT HELP.\r\n", strings.ToLower(args[1]))
 				}
 			} else {
 				_, _ = io.WriteString(conn, "-ERR wrong number of arguments for 'client' command\r\n")
@@ -447,9 +525,13 @@ func (s *RedisService) handle(conn net.Conn, sink Sink, version, osInfo string) 
 
 		case "COMMAND":
 			if len(args) >= 2 && strings.EqualFold(args[1], "COUNT") {
-				_, _ = io.WriteString(conn, ":28\r\n")
+				_, _ = fmt.Fprintf(conn, ":%d\r\n", cmdCount)
 			} else {
-				_, _ = io.WriteString(conn, "*0\r\n")
+				cmds := []string{"ping", "echo", "auth", "hello", "select", "info", "get", "set", "mget", "mset", "del", "exists", "incr", "expire", "ttl", "hget", "hset", "hgetall", "lpush", "rpush", "lrange", "keys", "dbsize", "flushdb", "flushall", "config", "save", "bgsave", "client", "command", "quit"}
+				_, _ = fmt.Fprintf(conn, "*%d\r\n", len(cmds))
+				for _, name := range cmds {
+					_, _ = fmt.Fprintf(conn, "*6\r\n$%d\r\n%s\r\n:-1\r\n*0\r\n:0\r\n:0\r\n:0\r\n", len(name), name)
+				}
 			}
 
 		case "QUIT":
@@ -457,7 +539,7 @@ func (s *RedisService) handle(conn net.Conn, sink Sink, version, osInfo string) 
 			return
 
 		default:
-			_, _ = fmt.Fprintf(conn, "-ERR unknown command `%s`\r\n", args[0])
+			_, _ = fmt.Fprintf(conn, "-ERR unknown command '%s', with args beginning with: \r\n", args[0])
 		}
 	}
 }

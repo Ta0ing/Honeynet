@@ -79,7 +79,7 @@ def inspect_archive(identity, path):
                     "invalid snapshot member")
             if expected == "SNAPSHOT":
                 marker = stream.read(item.size)
-                match = re.fullmatch("honeynet-native-v1 " + SNAPSHOT + r"\n", marker.decode("ascii"))
+                match = re.fullmatch(r"honeynet-(?:native|portable)-v1 " + SNAPSHOT + r"\n", marker.decode("ascii"))
                 require(match, "invalid snapshot marker")
                 date = datetime.strptime(match[1], "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc)
                 name = "honeynet-" + match[1]

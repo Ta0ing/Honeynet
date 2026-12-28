@@ -138,7 +138,7 @@ try {
   if (out) await page.screenshot({ path: join(out, 'comparison-dark-390.png'), animations: 'disabled' });
   await drawer.getByText('已结束（1）').click();
   const done = drawer.locator(':scope > details');
-  await done.getByText('Pi 模型排序').waitFor();
+  await done.getByText('模型辅助排序').waitFor();
   assert.equal(await done.getByRole('button').count(), 0);
   await page.setViewportSize({ width: 320, height: 720 });
   await fit();

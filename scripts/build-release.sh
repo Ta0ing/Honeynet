@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-VERSION=${1:-0.31.2-dev}
+VERSION=${1:-1.1.0}
 TARGET_OS=${2:-linux}
 TARGET_ARCH=${3:-amd64}
 PACKAGE_MODE=${4:-full}
@@ -67,15 +67,23 @@ cp -R "$ROOT/cve-rules-decrypted/Yara/." "$STAGE/rules/builtin/"
 copy_release_docs "$STAGE"
 
 if [ "$TARGET_OS" = linux ]; then
-  mkdir -p "$STAGE/deploy/systemd" "$STAGE/deploy/clickhouse/init" "$STAGE/scripts/lib"
+  mkdir -p "$STAGE/deploy/systemd" "$STAGE/deploy/clickhouse/init" "$STAGE/deploy/grafana" "$STAGE/deploy/prometheus" "$STAGE/scripts/lib"
+  cp "$ROOT/deploy/grafana/honeynet-overview.json" "$STAGE/deploy/grafana/"
+  cp "$ROOT/deploy/prometheus/honeynet-alerts.rules.yml" "$ROOT/deploy/prometheus/honeynet-alerts.test.yml" "$STAGE/deploy/prometheus/"
   cp "$ROOT/scripts/install-server.sh" "$STAGE/scripts/"
+  cp "$ROOT/scripts/uninstall-server.sh" "$STAGE/scripts/"
+  cp "$ROOT/scripts/one-click-deploy.sh" "$STAGE/scripts/"
   cp "$ROOT/scripts/check-migration.sh" "$STAGE/scripts/"
+  for script in backup-honeynet.sh verify-backup.sh export-backup.sh offsite.py offsite-drill.sh; do
+    cp "$ROOT/scripts/$script" "$STAGE/scripts/"
+    chmod 0755 "$STAGE/scripts/$script"
+  done
+  cp "$ROOT/deploy/systemd/honeynet-backup.service" "$ROOT/deploy/systemd/honeynet-backup.timer" \
+    "$ROOT/deploy/systemd/honeynet-verify-backup.service" "$ROOT/deploy/systemd/honeynet-verify-backup.timer" \
+    "$STAGE/deploy/systemd/"
   if [ "$PACKAGE_MODE" = full ]; then
-    for script in check-first-boot.py backup-honeynet.sh verify-backup.sh export-backup.sh offsite.py offsite-drill.sh; do
-      cp "$ROOT/scripts/$script" "$STAGE/scripts/"
-      chmod 0755 "$STAGE/scripts/$script"
-    done
-    cp "$ROOT/deploy/systemd/honeynet-backup.service" "$ROOT/deploy/systemd/honeynet-backup.timer" "$STAGE/deploy/systemd/"
+    cp "$ROOT/scripts/check-first-boot.py" "$STAGE/scripts/"
+    chmod 0755 "$STAGE/scripts/check-first-boot.py"
   fi
   chmod 0755 "$STAGE/scripts/check-migration.sh"
   cp "$ROOT/scripts/lib/network.sh" "$STAGE/scripts/lib/"
@@ -88,10 +96,10 @@ if [ "$TARGET_OS" = linux ]; then
     chmod 0755 "$STAGE/scripts/$clickhouse_script"
   done
   if [ "$PACKAGE_MODE" = full ]; then
-    cp "$ROOT/deploy/systemd/honeynet-agent.service" "$ROOT/deploy/systemd/honeynet-decoy.service" \
-      "$ROOT/deploy/systemd/40-decoy-local.conf" "$STAGE/deploy/systemd/"
+    cp "$ROOT/deploy/systemd/honeynet-agent.service" "$ROOT/deploy/systemd/honeynet-edge-agent.service" \
+      "$ROOT/deploy/systemd/honeynet-decoy.service" "$ROOT/deploy/systemd/40-decoy-local.conf" "$STAGE/deploy/systemd/"
   fi
-  chmod 0755 "$STAGE/scripts/install-server.sh"
+  chmod 0755 "$STAGE/scripts/install-server.sh" "$STAGE/scripts/uninstall-server.sh" "$STAGE/scripts/one-click-deploy.sh"
 else
   cp "$ROOT/scripts/install-server.ps1" "$STAGE/scripts/"
 fi

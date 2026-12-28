@@ -187,19 +187,39 @@ func mergeNodeAddressReport(node *store.Node, observed string, reported []string
 	node.IP = selected
 }
 
+type nodeAddressSnapshotKey struct {
+	ip         string
+	publicIP   string
+	publicIPs  string
+	privateIPs string
+}
+
+func nodeAddressSnapshot(node store.Node) nodeAddressSnapshotKey {
+	return nodeAddressSnapshotKey{
+		ip:         node.IP,
+		publicIP:   node.PublicIP,
+		publicIPs:  string(node.PublicIPs),
+		privateIPs: string(node.PrivateIPs),
+	}
+}
+
+func addressReportUpdates(node store.Node) map[string]any {
+	return map[string]any{
+		"address_mode": node.AddressMode,
+		"public_ip":    node.PublicIP,
+		"public_ips":   node.PublicIPs,
+		"private_ips":  node.PrivateIPs,
+		"ip":           node.IP,
+	}
+}
+
 func updateNodeAddressReport(db *gorm.DB, nodeID, observed string, reported []string) (store.Node, error) {
 	var node store.Node
 	if err := db.First(&node, "id = ?", nodeID).Error; err != nil {
 		return node, err
 	}
 	mergeNodeAddressReport(&node, observed, reported)
-	err := db.Model(&store.Node{}).Where("id = ?", nodeID).Updates(map[string]any{
-		"address_mode": node.AddressMode,
-		"public_ip":    node.PublicIP,
-		"public_ips":   node.PublicIPs,
-		"private_ips":  node.PrivateIPs,
-		"ip":           node.IP,
-	}).Error
+	err := db.Model(&store.Node{}).Where("id = ?", nodeID).Updates(addressReportUpdates(node)).Error
 	return node, err
 }
 

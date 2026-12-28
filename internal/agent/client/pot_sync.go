@@ -18,6 +18,13 @@ func (c *Client) applyPotCommand(ctx context.Context, session *wsSession, envelo
 		// snapshot. Reconnect for a complete one and restart observation.
 		return errors.New("invalid pot command envelope")
 	}
+	if c.runtime == nil {
+		receipt := protocol.PotReceipt{
+			Operation: "pot", RefID: envelope.ID, NodeID: c.cfg.NodeID, Revision: cmd.Revision,
+			Results: []protocol.PotResult{}, Error: "edge_lite forbids local pots",
+		}
+		return session.write("result", receipt)
+	}
 	// Older servers sent a timestamp rather than a node-scoped revision.
 	legacy := cmd.NodeID == ""
 	if legacy {
@@ -58,7 +65,53 @@ func (c *Client) reconcilePots(ctx context.Context, session *wsSession, ref stri
 	for i, pot := range cmd.Pots {
 		cmd.Pots[i] = pot.LocalTarget()
 	}
-	receipt.Results = c.runtime.Apply(ctx, cmd.Pots)
+	applyTargets := make([]protocol.PotTarget, 0, len(cmd.Pots))
+	bundleErrors := make([]protocol.PotResult, 0)
+	for _, pot := range cmd.Pots {
+		if pot.DesiredStatus == "running" {
+			if rawSHA, ok := pot.Config["web_bundle_sha256"].(string); ok && strings.TrimSpace(rawSHA) != "" {
+				bundleDir, err := c.ensureWebBundle(ctx, rawSHA)
+				if err != nil {
+					bundleErrors = append(bundleErrors, protocol.PotResult{
+						PotID: pot.ID, Status: "error", Success: false,
+						Error: "web bundle sync: " + err.Error(),
+					})
+					continue
+				}
+				clonedCfg := make(map[string]any, len(pot.Config)+2)
+				for k, v := range pot.Config {
+					clonedCfg[k] = v
+				}
+				clonedCfg["web_bundle_dir"] = bundleDir
+				clonedCfg["web_bundle_sha256"] = strings.ToLower(strings.TrimSpace(rawSHA))
+				pot.Config = clonedCfg
+			}
+		}
+		applyTargets = append(applyTargets, pot)
+	}
+	results := c.runtime.Apply(ctx, applyTargets)
+	if len(bundleErrors) > 0 {
+		c.runtime.MarkApplyFailed()
+		seen := make(map[string]int, len(results))
+		for i, res := range results {
+			seen[res.PotID] = i
+		}
+		for _, bErr := range bundleErrors {
+			if idx, exists := seen[bErr.PotID]; exists {
+				results[idx].Status = "error"
+				results[idx].Success = false
+				if results[idx].Error == "" {
+					results[idx].Error = bErr.Error
+				} else {
+					results[idx].Error += "; " + bErr.Error
+				}
+				continue
+			}
+			seen[bErr.PotID] = len(results)
+			results = append(results, bErr)
+		}
+	}
+	receipt.Results = results
 	session.potRevision, session.potRefID = cmd.Revision, ref
 	session.readiness.potsApplied(cmd.Revision, cmd.Pots, receipt.Results)
 	for _, result := range receipt.Results {

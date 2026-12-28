@@ -105,11 +105,7 @@ func (m *Manager) run(ctx context.Context, generation uint64, capture packetCapt
 }
 
 func (m *Manager) emit(detection Detection) {
-	payload := map[string]any{
-		"mode": "passive", "protocol": detection.Protocol, "ports": detection.Ports,
-		"distinct_ports": detection.DistinctPorts, "attempts": detection.Attempts,
-		"first_seen": detection.FirstSeen.Unix(), "last_seen": detection.LastSeen.Unix(),
-	}
+	payload := BuildDetectionPayload(detection)
 	event := protocol.NewEvent("port.scan",
 		protocol.Endpoint{IP: detection.SourceIP, Port: detection.SourcePort},
 		protocol.Endpoint{IP: detection.DestIP, Port: detection.DestPort},

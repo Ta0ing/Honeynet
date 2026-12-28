@@ -293,6 +293,13 @@ func routeSegmentsMatch(candidate, registered []string) bool {
 				continue
 			}
 		}
+		// Handle Gin mid-segment colon action dispatch (e.g. `web-bundles:action` matching `web-bundles:clone-url`).
+		if idx := strings.IndexByte(reg, ':'); idx > 0 {
+			prefix := reg[:idx+1]
+			if strings.HasPrefix(cand, prefix) && len(cand) > len(prefix) {
+				continue
+			}
+		}
 		if cand != reg {
 			return false
 		}

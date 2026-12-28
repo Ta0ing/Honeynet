@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -16,20 +17,63 @@ import (
 )
 
 const maxAttempts = 4
+const staleSendingLease = 30 * time.Second
 
 type Dispatcher struct {
-	db         *gorm.DB
-	sender     *Sender
-	consoleURL string
-	wake       chan struct{}
+	db            *gorm.DB
+	sender        *Sender
+	consoleURL    string
+	leaderCheck   func() bool
+	decryptConfig func([]byte) ([]byte, error)
+	wake          chan struct{}
 }
 
 func NewDispatcher(db *gorm.DB, consoleURL string) *Dispatcher {
 	return &Dispatcher{db: db, sender: NewSender(), consoleURL: strings.TrimRight(consoleURL, "/"), wake: make(chan struct{}, 1)}
 }
 
+func (d *Dispatcher) SetLeaderCheck(fn func() bool) {
+	d.leaderCheck = fn
+}
+
+// SetConfigDecryptor registers an optional hook to decrypt AlertChannel.Config
+// secrets before validation, outbound delivery, and error redaction. On error
+// delivery fails closed so raw ciphertext is never transmitted.
+func (d *Dispatcher) SetConfigDecryptor(fn func([]byte) ([]byte, error)) {
+	d.decryptConfig = fn
+}
+
+func (d *Dispatcher) decryptChannel(channel store.AlertChannel) (store.AlertChannel, error) {
+	if d.decryptConfig == nil || len(channel.Config) == 0 {
+		return channel, nil
+	}
+	plain, err := d.decryptConfig(channel.Config)
+	if err != nil {
+		return store.AlertChannel{}, errors.New("alert channel secret decryption failed")
+	}
+	channel.Config = plain
+	return channel, nil
+}
+
+func (d *Dispatcher) isLeader() bool {
+	return d.leaderCheck == nil || d.leaderCheck()
+}
+
+func (d *Dispatcher) resetStaleSending(now time.Time, onlyExpired bool) {
+	q := d.db.Model(&store.AlertDelivery{}).Where("status = ?", "sending")
+	if onlyExpired {
+		cutoff := now.Add(-staleSendingLease)
+		q = q.Where("last_attempt IS NULL OR last_attempt <= ?", cutoff)
+	}
+	if err := q.Updates(map[string]any{"status": "retrying", "next_attempt": now}).Error; err != nil {
+		log.Printf("alert dispatcher reset stale sending: %v", err)
+	}
+}
+
 func (d *Dispatcher) Start(ctx context.Context) {
-	d.db.Model(&store.AlertDelivery{}).Where("status = ?", "sending").Updates(map[string]any{"status": "retrying", "next_attempt": time.Now()})
+	if d.isLeader() {
+		d.resetStaleSending(time.Now().UTC(), d.leaderCheck != nil)
+	}
 	go d.loop(ctx)
 }
 
@@ -74,8 +118,12 @@ func (d *Dispatcher) Notify() { d.notify() }
 func (d *Dispatcher) Test(ctx context.Context, channel store.AlertChannel) error {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	if err := d.sender.Send(ctx, channel, TestMessage(d.consoleURL)); err != nil {
-		return fmt.Errorf("%s", redactError(channel, err))
+	decrypted, decErr := d.decryptChannel(channel)
+	if decErr != nil {
+		return decErr
+	}
+	if err := d.sender.Send(ctx, decrypted, TestMessage(d.consoleURL)); err != nil {
+		return fmt.Errorf("%s", redactError(decrypted, err))
 	}
 	return nil
 }
@@ -110,12 +158,25 @@ func (d *Dispatcher) ProcessDue(ctx context.Context) error {
 }
 
 func (d *Dispatcher) loop(ctx context.Context) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("panic recovered in alert dispatcher: %v\n%s", r, debug.Stack())
+		}
+	}()
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
+	wasLeader := d.isLeader()
 	for {
-		if err := d.ProcessDue(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("alert dispatcher: %v", err)
+		leader := d.isLeader()
+		if leader {
+			if !wasLeader {
+				d.resetStaleSending(time.Now().UTC(), true)
+			}
+			if err := d.ProcessDue(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("alert dispatcher: %v", err)
+			}
 		}
+		wasLeader = leader
 		select {
 		case <-ctx.Done():
 			return
@@ -170,14 +231,19 @@ func (d *Dispatcher) process(parent context.Context, delivery *store.AlertDelive
 			return
 		}
 	}
+	decrypted, decErr := d.decryptChannel(channel)
+	if decErr != nil {
+		d.failPermanently(delivery.ID, "告警通道密钥解密失败")
+		return
+	}
 	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
-	err := d.sender.Send(ctx, channel, Message{Alert: alert, ConsoleURL: d.consoleURL})
+	err := d.sender.Send(ctx, decrypted, Message{Alert: alert, ConsoleURL: d.consoleURL})
 	cancel()
 	if err == nil {
 		d.db.Model(delivery).Updates(map[string]any{"status": "sent", "last_error": "", "delivered_at": time.Now()})
 		return
 	}
-	d.retryFailure(delivery, redactError(channel, err))
+	d.retryFailure(delivery, redactError(decrypted, err))
 }
 
 func (d *Dispatcher) retryFailure(delivery *store.AlertDelivery, message string) {

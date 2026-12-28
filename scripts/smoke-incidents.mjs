@@ -90,11 +90,11 @@ try {
   await button(alert.title).click();
   await button('关联告警').click();
   await box(1).waitFor();
-  assert.ok(await button('建立档案').isDisabled());
+  assert.ok(await button('创建工单').isDisabled());
   await box(1).press('Space');
-  await button('建立档案').click();
+  await button('创建工单').click();
   await page.getByText('候选已变化，请重新选择。').waitFor();
-  assert.ok(await button('建立档案').isDisabled());
+  assert.ok(await button('创建工单').isDisabled());
   await box(1).check();
   await page.locator('.incident-center .arco-pagination-item').last().click();
   await box(11).check();
@@ -102,7 +102,7 @@ try {
   await page.locator('.incident-picked').getByText(entry(1).alert_id).waitFor();
   await page.getByText('已选 2 / 49 条关联告警').waitFor();
   await shot('selection');
-  await button('建立档案').click();
+  await button('创建工单').click();
   await button('归档').waitFor();
   const createdPath = page.url();
   assert.ok(createdPath.includes('incident=' + incident.id));
@@ -127,18 +127,18 @@ try {
   await button('归档').click();
   await button('确认归档').click();
   await page.getByText(/^已归档 ·/).waitFor();
-  await button('事件档案').click();
-  await button('查看档案').waitFor();
+  await button('调查工单').click();
+  await button('查看工单').waitFor();
   await page.setViewportSize({ width: 320, height: 780 });
   await shot('archive-mobile');
-  await page.getByRole('combobox', { name: '档案状态' }).click();
+  await page.getByRole('combobox', { name: '工单状态' }).click();
   await page.getByRole('option', { name: '待核查' }).click();
-  await page.getByText('暂无符合条件的档案').waitFor();
+  await page.getByText('暂无符合条件的工单').waitFor();
   await button('返回告警').click();
   await page.waitForURL(queue);
   await button(alert.title).click();
   await button('关联告警').click();
-  await button('查看档案').click();
+  await button('查看工单').click();
   await page.getByText(/^已归档 ·/).waitFor();
   await page.evaluate(() => localStorage.setItem('role', 'viewer'));
   // A viewer cannot archive even when the fixture returns an open record.
@@ -153,8 +153,8 @@ try {
   await button(alert.title).click();
   assert.equal(await button('关联告警').count(), 0);
   unavailable = true;
-  await button('事件档案').click();
-  await page.getByText('档案列表暂不可用，请稍后重试。').waitFor();
+  await button('调查工单').click();
+  await page.getByText('工单列表暂不可用，请稍后重试。').waitFor();
   assert.ok(!requests.slice(beforeViewer).some((r) => r.path.endsWith('related') || r.method !== 'GET'));
   assert.deepEqual(requests.filter((r) => r.method === 'PUT').map((r) => r.path), ['/incidents/' + incident.id + '/archive']);
   assert.ok(!requests.some((r) => r.query.includes('include_sensitive') || r.path.endsWith('/ack')));

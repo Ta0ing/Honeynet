@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/honeynet/honeynet/internal/store"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
 
@@ -118,11 +121,14 @@ func bearerToken(header string) (string, bool) {
 }
 
 const (
-	loginIPFailureLimit = 12
-	loginFailureWindow  = 15 * time.Minute
-	loginIPLockDuration = 15 * time.Minute
-	accountFailureLimit = 6
-	accountLockDuration = 15 * time.Minute
+	loginIPFailureLimit       = 12
+	loginFailureWindow        = 15 * time.Minute
+	loginIPLockDuration       = 15 * time.Minute
+	accountFailureLimit       = 6
+	accountLockDuration       = 15 * time.Minute
+	loginAttemptSweepThresh   = 4096
+	loginAttemptMaxEntries    = 16384
+	loginAttemptSweepInterval = time.Second
 )
 
 type loginAttempt struct {
@@ -135,9 +141,11 @@ type loginAttempt struct {
 // Per-account locks are persisted on store.User; this in-memory IP guard is an
 // additional DoS-resistant first line and does not contain credentials.
 type loginAttemptLimiter struct {
-	mu       sync.Mutex
-	attempts map[string]loginAttempt
-	now      func() time.Time
+	mu         sync.Mutex
+	attempts   map[string]loginAttempt
+	now        func() time.Time
+	lastSweep  time.Time
+	sweepCount int64
 }
 
 func newLoginAttemptLimiter() *loginAttemptLimiter {
@@ -164,30 +172,189 @@ func (l *loginAttemptLimiter) allow(key string) bool {
 	return true
 }
 
-func (l *loginAttemptLimiter) failure(key string) bool {
+func (a *API) authMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		raw, ok := bearerToken(c.GetHeader("Authorization"))
+		if !ok {
+			a.recordAudit(c, "", "", "AUTH_DENIED", auditRouteObject(c), map[string]any{
+				"method": c.Request.Method, "status": http.StatusUnauthorized, "code": "UNAUTHORIZED",
+			}, true)
+			fail(c, 401, "UNAUTHORIZED", "请先登录")
+			c.Abort()
+			return
+		}
+		user, err := a.tokens.Parse(raw)
+		if err != nil {
+			a.recordAudit(c, "", "", "AUTH_DENIED", auditRouteObject(c), map[string]any{
+				"method": c.Request.Method, "status": http.StatusUnauthorized, "code": "TOKEN_INVALID",
+			}, true)
+			fail(c, 401, "TOKEN_INVALID", "登录状态已失效")
+			c.Abort()
+			return
+		}
+		c.Set(userContextKey, user)
+		c.Next()
+	}
+}
+
+const (
+	authAuditWindow     = time.Minute
+	authAuditLimit      = 10
+	authAuditMaxEntries = 4096
+)
+
+type authAuditBucket struct {
+	windowStart time.Time
+	count       int
+}
+
+type authAuditRateLimiter struct {
+	mu      sync.Mutex
+	now     func() time.Time
+	buckets map[string]authAuditBucket
+}
+
+func newAuthAuditRateLimiter() *authAuditRateLimiter {
+	return &authAuditRateLimiter{now: time.Now, buckets: map[string]authAuditBucket{}}
+}
+
+func (l *authAuditRateLimiter) allow(key string) bool {
+	if l == nil {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	b, exists := l.buckets[key]
+	if b.windowStart.IsZero() || now.Sub(b.windowStart) >= authAuditWindow {
+		b = authAuditBucket{windowStart: now}
+	}
+	b.count++
+	if !exists && len(l.buckets) >= authAuditMaxEntries {
+		for k, v := range l.buckets {
+			if now.Sub(v.windowStart) >= authAuditWindow {
+				delete(l.buckets, k)
+			}
+		}
+		for len(l.buckets) >= authAuditMaxEntries {
+			for k := range l.buckets {
+				delete(l.buckets, k)
+				break
+			}
+		}
+	}
+	l.buckets[key] = b
+	return b.count <= authAuditLimit
+}
+
+func auditRouteObject(c *gin.Context) string {
+	if p := c.FullPath(); p != "" {
+		return p
+	}
+	return clampVARCHAR(c.Request.URL.Path, 255)
+}
+
+func (a *API) recordAudit(c *gin.Context, userID, username, action, object string, detail map[string]any, rateLimit bool) {
+	if a == nil || a.db == nil || !dbHasTable(a.db, &store.AuditLog{}) {
+		return
+	}
+	ip := ""
+	reqID := ""
+	if c != nil {
+		ip = c.ClientIP()
+		reqID = c.GetString("request_id")
+		if reqID == "" {
+			reqID = sanitizeRequestID(c.GetHeader("X-Request-ID"))
+		}
+	}
+	if rateLimit && a.authAuditLimiter != nil {
+		if !a.authAuditLimiter.allow(action + "|" + ip + "|" + object) {
+			return
+		}
+	}
+	payload := map[string]any{}
+	for k, v := range detail {
+		payload[k] = v
+	}
+	if reqID != "" {
+		payload["request_id"] = reqID
+	}
+	encoded, _ := json.Marshal(payload)
+	entry := store.AuditLog{
+		Base:     store.NewBase(),
+		UserID:   userID,
+		Username: clampVARCHAR(username, 64),
+		Action:   clampVARCHAR(action, 16),
+		Object:   clampVARCHAR(object, 255),
+		IP:       clampVARCHAR(ip, 64),
+		Detail:   datatypes.JSON(encoded),
+	}
+	_ = a.db.Create(&entry).Error
+}
+
+func (l *loginAttemptLimiter) hasFailures(key string) bool {
 	if l == nil {
 		return false
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	attempt := l.attempts[key]
+	attempt, exists := l.attempts[key]
+	if !exists {
+		return false
+	}
+	if now.Sub(attempt.WindowStart) >= loginFailureWindow && (attempt.LockedUntil.IsZero() || !now.Before(attempt.LockedUntil)) {
+		delete(l.attempts, key)
+		return false
+	}
+	return attempt.Failures > 0 || (!attempt.LockedUntil.IsZero() && now.Before(attempt.LockedUntil))
+}
+
+func (l *loginAttemptLimiter) failure(key string) bool {
+	return l.failureWithLimit(key, loginIPFailureLimit)
+}
+
+func (l *loginAttemptLimiter) failureWithLimit(key string, limit int) bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	attempt, exists := l.attempts[key]
 	if attempt.WindowStart.IsZero() || now.Sub(attempt.WindowStart) >= loginFailureWindow {
 		attempt = loginAttempt{WindowStart: now}
 	}
 	attempt.Failures++
-	if attempt.Failures >= loginIPFailureLimit {
+	if limit > 0 && attempt.Failures >= limit {
 		attempt.LockedUntil = now.Add(loginIPLockDuration)
 	}
-	l.attempts[key] = attempt
-	if len(l.attempts) > 4096 {
-		for candidate, value := range l.attempts {
-			if now.Sub(value.WindowStart) >= loginFailureWindow && now.After(value.LockedUntil) {
+	if !exists && len(l.attempts) >= loginAttemptMaxEntries {
+		l.sweepExpiredLocked(now)
+		for len(l.attempts) >= loginAttemptMaxEntries {
+			for candidate := range l.attempts {
 				delete(l.attempts, candidate)
+				break
 			}
 		}
+	} else if len(l.attempts) > loginAttemptSweepThresh {
+		l.sweepExpiredLocked(now)
 	}
+	l.attempts[key] = attempt
 	return !attempt.LockedUntil.IsZero() && now.Before(attempt.LockedUntil)
+}
+
+func (l *loginAttemptLimiter) sweepExpiredLocked(now time.Time) {
+	if !l.lastSweep.IsZero() && now.Sub(l.lastSweep) < loginAttemptSweepInterval {
+		return
+	}
+	l.lastSweep = now
+	l.sweepCount++
+	for candidate, value := range l.attempts {
+		if now.Sub(value.WindowStart) >= loginFailureWindow && now.After(value.LockedUntil) {
+			delete(l.attempts, candidate)
+		}
+	}
 }
 
 func (l *loginAttemptLimiter) success(key string) {

@@ -32,7 +32,7 @@ export function riskMeta(value?: unknown) {
 
 const exactEventLabels: Record<string, string> = {
   '*.credential': '所有凭据尝试',
-  'decoy.*': '所有蜜饵命中',
+  'decoy.*': '所有诱饵命中',
   'web.request': 'Web 访问请求',
   'web.ai_defense': 'AI 防御',
   'web.ai_interaction': '动态业务交互',
@@ -43,8 +43,8 @@ const exactEventLabels: Record<string, string> = {
   'ssh.credential': 'SSH 凭据尝试',
   'ssh.command': 'SSH 命令交互',
   'ssh.session': 'SSH 会话建立',
-  'decoy.file': '文件蜜饵命中',
-  'decoy.network': '网络蜜饵命中',
+  'decoy.file': '文件诱饵命中',
+  'decoy.network': '网络诱饵命中',
   'darkip_catchall_probe': '空闲 IP 全端口探测',
 };
 
@@ -54,7 +54,7 @@ const protocolLabels: Record<string, string> = {
   mssql: 'SQL Server', oracle: 'Oracle', redis: 'Redis', mongodb: 'MongoDB',
   elasticsearch: 'Elasticsearch', memcached: 'Memcached', zookeeper: 'ZooKeeper', kafka: 'Kafka',
   ldap: 'LDAP', dns: 'DNS', smb: 'SMB', vnc: 'VNC', rdp: 'RDP', rtsp: 'RTSP', mqtt: 'MQTT',
-  snmp: 'SNMP', coap: 'CoAP', modbus: 'Modbus', s7: 'S7', bacnet: 'BACnet', decoy: '蜜饵',
+  snmp: 'SNMP', coap: 'CoAP', modbus: 'Modbus', s7: 'S7', bacnet: 'BACnet', decoy: '诱饵',
 };
 
 const actionLabels: Record<string, string> = {
@@ -65,7 +65,9 @@ const actionLabels: Record<string, string> = {
   read: '读取操作', discovery: '设备发现', read_property: '属性读取',
   write_property: '属性写入', bind: '目录绑定', search: '目录搜索', unbind: '目录解绑',
   operation: '协议操作', prelogin: '登录前探测', negotiate: '协议协商', scan: '扫描',
-  community: '社区字符串尝试', file: '文件蜜饵命中', network: '网络蜜饵命中',
+  community: '社区字符串尝试', upload: '文件上传捕获', file: '文件诱饵命中', network: '网络诱饵命中',
+  env: '环境变量诱饵命中', ssh_config: 'SSH 配置诱饵命中', kubeconfig: 'K8s 凭据诱饵命中',
+  git_credentials: 'Git 凭据诱饵命中', db_profile: '数据库配置诱饵命中', rdp_profile: 'RDP 配置诱饵命中',
 };
 
 export function eventTypeLabel(value?: unknown) {
@@ -86,8 +88,8 @@ export function buildServiceNameMap(items?: ServiceCatalogItem[]) {
     const name = String(item.name || '').trim();
     if (code && name) result.set(code, name);
   });
-  result.set('decoy', '蜜饵服务');
-  result.set('sense', '全端口扫描感知');
+  result.set('decoy', '诱饵服务');
+  result.set('sense', '全端口被动扫描');
   return result;
 }
 

@@ -2,7 +2,6 @@ package pots
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
@@ -18,10 +17,15 @@ import (
 
 func TestSupportedCodesCreateServices(t *testing.T) {
 	got := SupportedCodes()
-	if len(got) != 104 {
-		t.Fatalf("SupportedCodes() contains %d services, want 104: %v", len(got), got)
+	if len(got) != 126 {
+		t.Fatalf("SupportedCodes() contains %d services, want 126: %v", len(got), got)
 	}
-	for _, code := range []string{"tomcat", "edr-sangfor", "oa-tongda", "nas-qnap", "router-openwrt"} {
+	wanted := []string{
+		"tomcat", "edr-sangfor", "oa-tongda", "nas-qnap", "router-openwrt",
+		ServiceK8sAPIServer, ServiceDockerRegistry, ServiceSpringActuator, ServiceNacos, ServiceXXLJob, ServiceMinIOConsole,
+	}
+	wanted = append(wanted, EnterprisePersonaCodes()...)
+	for _, code := range wanted {
 		if !containsString(got, code) {
 			t.Errorf("SupportedCodes() is missing %q", code)
 		}
@@ -85,8 +89,14 @@ func TestSMTPServiceCapturesPlainCredential(t *testing.T) {
 	reader := bufio.NewReader(conn)
 	_, _ = reader.ReadString('\n')
 	_, _ = io.WriteString(conn, "EHLO scanner.local\r\n")
-	for index := 0; index < 3; index++ {
-		_, _ = reader.ReadString('\n')
+	for {
+		line, readErr := reader.ReadString('\n')
+		if readErr != nil {
+			t.Fatalf("read EHLO line: %v", readErr)
+		}
+		if strings.HasPrefix(line, "250 ") {
+			break
+		}
 	}
 	credential := base64.StdEncoding.EncodeToString([]byte("\x00backup\x00secret"))
 	_, _ = io.WriteString(conn, "AUTH PLAIN "+credential+"\r\n")
@@ -130,12 +140,34 @@ func TestDNSServiceAnswersAQuery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if count < 12 || binary.BigEndian.Uint16(response[6:8]) != 1 || !bytes.Equal(response[count-4:count], []byte{192, 0, 2, 10}) {
+	if count < 16 || binary.BigEndian.Uint16(response[6:8]) != 1 {
 		t.Fatalf("DNS response = %x", response[:count])
+	}
+	ip := net.IP(response[count-4 : count]).To4()
+	if ip == nil || ip[0] != 172 || ip[1] < 16 || ip[1] > 31 {
+		t.Fatalf("DNS internal A answer = %v, want RFC 1918 172.16.0.0/12", ip)
 	}
 	event := waitType(t, events, "dns.query")
 	if event.Payload["name"] != "db.corp.local" || event.Payload["query_type"] != "A" {
 		t.Fatalf("DNS event = %#v", event.Payload)
+	}
+
+	// External open-resolver query must return REFUSED (RCODE=5).
+	extQuery := []byte{0x56, 0x78, 0x01, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0}
+	for _, label := range strings.Split("example.com", ".") {
+		extQuery = append(extQuery, byte(len(label)))
+		extQuery = append(extQuery, label...)
+	}
+	extQuery = append(extQuery, 0, 0, 1, 0, 1)
+	if _, err = client.Write(extQuery); err != nil {
+		t.Fatal(err)
+	}
+	extCount, err := client.Read(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if extCount < 12 || response[3]&0x0f != 5 {
+		t.Fatalf("DNS external query expected REFUSED (rcode=5), got %x", response[:extCount])
 	}
 }
 

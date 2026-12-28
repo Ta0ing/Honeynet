@@ -8,29 +8,41 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/honeynet/honeynet/internal/agent/potcert"
 	"github.com/honeynet/honeynet/internal/agent/protocol"
 )
 
 func TestTLSProfilesDistinctParametersAndCerts(t *testing.T) {
+	retiredCNs := map[string]bool{
+		"web-edge-01.internal":     true,
+		"WIN-IIS-SRV01.corp.local": true,
+		"app-tomcat-01.internal":   true,
+		"gw-appliance.local":       true,
+	}
+	retiredOrgs := map[string]bool{
+		"Nginx Edge Operations":       true,
+		"Microsoft Corporation":       true,
+		"Apache Software Foundation":  true,
+		"Embedded Network Appliance":  true,
+	}
 	profiles := []struct {
 		name         string
 		wantMaxVer   uint16
 		wantServer   string
-		wantCN       string
 		wantH2       bool
 		wantMinProto string
 	}{
-		{TLSProfileNginxModern, tls.VersionTLS13, "nginx/1.24.0", "web-edge-01.internal", true, "h2"},
-		{TLSProfileIISWindows, tls.VersionTLS13, "Microsoft-IIS/10.0", "WIN-IIS-SRV01.corp.local", true, "h2"},
-		{TLSProfileTomcatJava, tls.VersionTLS13, "Apache-Coyote/1.1", "app-tomcat-01.internal", true, "http/1.1"},
-		{TLSProfileApplianceLegacy, tls.VersionTLS12, "WebServer/1.0", "gw-appliance.local", false, "http/1.1"},
+		{TLSProfileNginxModern, tls.VersionTLS13, "nginx/1.24.0", true, "h2"},
+		{TLSProfileIISWindows, tls.VersionTLS13, "Microsoft-IIS/10.0", true, "h2"},
+		{TLSProfileTomcatJava, tls.VersionTLS13, "Apache-Coyote/1.1", true, "http/1.1"},
+		{TLSProfileApplianceLegacy, tls.VersionTLS12, "WebServer/1.0", false, "http/1.1"},
 	}
 
 	for _, tc := range profiles {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := BuildTLSProfileConfig(map[string]any{"tls_profile": tc.name}, nil)
+			cfg, err := BuildTLSProfileConfig(map[string]any{"tls_profile": tc.name, "persona_seed": "inst-a"}, nil)
 			if err != nil {
 				t.Fatalf("BuildTLSProfileConfig(%s): %v", tc.name, err)
 			}
@@ -55,12 +67,46 @@ func TestTLSProfilesDistinctParametersAndCerts(t *testing.T) {
 			if len(cfg.Certificates) != 1 || cfg.Certificates[0].Leaf == nil {
 				t.Fatalf("expected 1 generated leaf certificate")
 			}
-			if gotCN := cfg.Certificates[0].Leaf.Subject.CommonName; gotCN != tc.wantCN {
-				t.Fatalf("cert CN = %q, want %q", gotCN, tc.wantCN)
+			gotCN := cfg.Certificates[0].Leaf.Subject.CommonName
+			gotOrg := ""
+			if len(cfg.Certificates[0].Leaf.Subject.Organization) > 0 {
+				gotOrg = cfg.Certificates[0].Leaf.Subject.Organization[0]
 			}
-			persona := resolveHTTPPersona(map[string]any{"tls_profile": tc.name})
+			if gotCN == "" || retiredCNs[gotCN] {
+				t.Fatalf("cert CN = %q (retired or empty)", gotCN)
+			}
+			if gotOrg == "" || retiredOrgs[gotOrg] {
+				t.Fatalf("cert Org = %q (retired or empty)", gotOrg)
+			}
+			// Different instance seeds must yield distinct deterministic subjects across a small set.
+			distinct := map[string]bool{gotCN + "|" + gotOrg: true}
+			for _, s := range []string{"inst-b", "inst-c", "inst-d", "inst-e"} {
+				alt, err := BuildTLSProfileConfig(map[string]any{"tls_profile": tc.name, "persona_seed": s}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				altOrg := ""
+				if len(alt.Certificates[0].Leaf.Subject.Organization) > 0 {
+					altOrg = alt.Certificates[0].Leaf.Subject.Organization[0]
+				}
+				distinct[alt.Certificates[0].Leaf.Subject.CommonName+"|"+altOrg] = true
+			}
+			if len(distinct) < 3 {
+				t.Fatalf("expected distinct seeded CN/Org variants for %s, got %d", tc.name, len(distinct))
+			}
+
+			persona := resolveHTTPPersona(map[string]any{"tls_profile": tc.name, "persona_seed": "inst-a"})
 			if persona.ServerHeader != tc.wantServer {
 				t.Fatalf("ServerHeader = %q, want %q", persona.ServerHeader, tc.wantServer)
+			}
+			if tc.name == TLSProfileIISWindows {
+				if strings.Contains(persona.WWWAuthenticate, "WIN-IIS-SRV01") {
+					t.Fatalf("IIS realm still uses retired static host: %q", persona.WWWAuthenticate)
+				}
+				shortHost, _, _ := strings.Cut(gotCN, ".")
+				if !strings.Contains(persona.WWWAuthenticate, shortHost) {
+					t.Fatalf("IIS realm %q does not match seeded cert host %q", persona.WWWAuthenticate, shortHost)
+				}
 			}
 		})
 	}
@@ -114,8 +160,9 @@ func TestHTTPSServiceWithApplianceLegacyTLSProfileAndPersonaResponses(t *testing
 	if resp.TLS.NegotiatedProtocol == "h2" {
 		t.Fatalf("appliance-legacy should not negotiate h2")
 	}
-	if len(resp.TLS.PeerCertificates) == 0 || resp.TLS.PeerCertificates[0].Subject.CommonName != "gw-appliance.local" {
-		t.Fatalf("unexpected peer cert CN: %+v", resp.TLS.PeerCertificates)
+	wantCN, _ := seededPersonaCertSubject(TLSProfileApplianceLegacy, personaSeedFromConfig(TLSProfileApplianceLegacy, tgt.Config))
+	if len(resp.TLS.PeerCertificates) == 0 || resp.TLS.PeerCertificates[0].Subject.CommonName != wantCN || resp.TLS.PeerCertificates[0].Subject.CommonName == "gw-appliance.local" {
+		t.Fatalf("unexpected peer cert CN: got %+v, want %q", resp.TLS.PeerCertificates, wantCN)
 	}
 	if got := resp.Header.Get("Server"); got != "WebServer/1.0" {
 		t.Fatalf("Server header = %q, want WebServer/1.0", got)
@@ -155,5 +202,61 @@ func TestHTTPPersonaServerHeaderOverrideAndDefaultCompat(t *testing.T) {
 	})
 	if injected.ServerHeader != "Microsoft-IIS/10.0" {
 		t.Fatalf("CRLF server_header was not rejected: got %q", injected.ServerHeader)
+	}
+}
+
+func TestPersonaCert397DayValidityAnd30DayAutoRotation(t *testing.T) {
+	baseNow := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	curNow := baseNow
+	origNow := personaCertNow
+	personaCertNow = func() time.Time { return curNow }
+	defer func() {
+		personaCertNow = origNow
+		personaCertMu.Lock()
+		clear(personaCertCache)
+		personaCertMu.Unlock()
+	}()
+
+	personaCertMu.Lock()
+	clear(personaCertCache)
+	personaCertMu.Unlock()
+
+	cfg := map[string]any{
+		"tls_profile": TLSProfileNginxModern,
+		"tls_cert_cn": "rotate-test.internal",
+		"bind":        "192.0.2.55",
+	}
+	tls1, err := BuildTLSProfileConfig(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf1 := tls1.Certificates[0].Leaf
+	validDays := leaf1.NotAfter.Sub(baseNow) / (24 * time.Hour)
+	if validDays != PersonaCertValidDays {
+		t.Fatalf("cert validity = %d days, want %d", validDays, PersonaCertValidDays)
+	}
+
+	// Within >30 days remaining (e.g. day 360), cached cert MUST be reused.
+	curNow = baseNow.Add(360 * 24 * time.Hour)
+	tls2, err := BuildTLSProfileConfig(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tls2.Certificates[0].Leaf.SerialNumber.Cmp(leaf1.SerialNumber) != 0 {
+		t.Fatalf("expected cached cert reuse at day 360 (>30d remaining)")
+	}
+
+	// At 29 days remaining (day 368), personaCertCache MUST auto-rotate to a new 397d leaf!
+	curNow = baseNow.Add((PersonaCertValidDays - 29) * 24 * time.Hour)
+	tls3, err := BuildTLSProfileConfig(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf3 := tls3.Certificates[0].Leaf
+	if leaf3.SerialNumber.Cmp(leaf1.SerialNumber) == 0 {
+		t.Fatalf("expected cert rotation within 30-day renewal window")
+	}
+	if gotDays := leaf3.NotAfter.Sub(curNow) / (24 * time.Hour); gotDays != PersonaCertValidDays {
+		t.Fatalf("rotated cert validity = %d days, want %d", gotDays, PersonaCertValidDays)
 	}
 }

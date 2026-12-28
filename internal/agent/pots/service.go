@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,6 +30,19 @@ type TLSProvider interface {
 // independent from the on-disk Web resource template pack.
 type TemplateRootProvider interface {
 	TemplateRoot() string
+}
+
+// WebBundleRootProvider is optionally implemented by the Agent runtime provider
+// to supply the trusted directory containing cloned WebBundles (typically
+// <stateDir>/web-bundles).
+type WebBundleRootProvider interface {
+	WebBundleRoot() string
+}
+
+// StateDirProvider is optionally implemented by the Agent runtime provider to
+// derive <stateDir>/web-bundles when WebBundleRootProvider is not explicitly set.
+type StateDirProvider interface {
+	StateDir() string
 }
 
 var ErrUnsupportedService = errors.New("service is not implemented by this agent")
@@ -56,7 +70,7 @@ var factories = map[string]func(TLSProvider) Service{
 	"pop3":          func(TLSProvider) Service { return &POP3Service{} },
 	"pop3s":         func(provider TLSProvider) Service { return &POP3Service{secure: true, tlsProvider: provider} },
 	"postgresql":    func(TLSProvider) Service { return &PostgreSQLService{} },
-	"rdp":           func(TLSProvider) Service { return &RDPService{} },
+	"rdp":           func(provider TLSProvider) Service { return &RDPService{tlsProvider: provider} },
 	"redis":         func(TLSProvider) Service { return &RedisService{} },
 	"rtsp-camera":   func(TLSProvider) Service { return &RTSPService{} },
 	"s7comm":        func(TLSProvider) Service { return &S7Service{} },
@@ -68,8 +82,75 @@ var factories = map[string]func(TLSProvider) Service{
 	"telnet":        func(TLSProvider) Service { return &TelnetService{} },
 	"tftp":          func(TLSProvider) Service { return &TFTPService{} },
 	"vnc":           func(TLSProvider) Service { return &VNCService{} },
-	"web-template":  func(TLSProvider) Service { return &TemplateHTTPService{} },
-	"zookeeper":     func(TLSProvider) Service { return &ZooKeeperService{} },
+	"web-template": func(provider TLSProvider) Service {
+		return &TemplateHTTPService{
+			tlsProvider:  provider,
+			templateRoot: resolveTemplateRoot(provider),
+			bundleRoot:   resolveWebBundleRoot(provider),
+		}
+	},
+	"zookeeper":         func(TLSProvider) Service { return &ZooKeeperService{} },
+	ServiceK8sAPIServer: func(provider TLSProvider) Service { return newCloudNativePersonaService(ServiceK8sAPIServer, provider) },
+	ServiceDockerRegistry: func(provider TLSProvider) Service {
+		return newCloudNativePersonaService(ServiceDockerRegistry, provider)
+	},
+	ServiceSpringActuator: func(provider TLSProvider) Service {
+		return newCloudNativePersonaService(ServiceSpringActuator, provider)
+	},
+	ServiceNacos:        func(provider TLSProvider) Service { return newCloudNativePersonaService(ServiceNacos, provider) },
+	ServiceXXLJob:       func(provider TLSProvider) Service { return newCloudNativePersonaService(ServiceXXLJob, provider) },
+	ServiceMinIOConsole: func(provider TLSProvider) Service { return newCloudNativePersonaService(ServiceMinIOConsole, provider) },
+
+	ServiceOllama:      func(provider TLSProvider) Service { return newEnterprisePersonaService(ServiceOllama, provider) },
+	ServiceVLLMGateway: func(provider TLSProvider) Service { return newEnterprisePersonaService(ServiceVLLMGateway, provider) },
+	ServiceDify:        func(provider TLSProvider) Service { return newEnterprisePersonaService(ServiceDify, provider) },
+	ServiceLangflow:    func(provider TLSProvider) Service { return newEnterprisePersonaService(ServiceLangflow, provider) },
+	ServiceHarbor:      func(provider TLSProvider) Service { return newEnterprisePersonaService(ServiceHarbor, provider) },
+	ServiceEtcd:        func(provider TLSProvider) Service { return newEnterprisePersonaService(ServiceEtcd, provider) },
+	ServiceConsul:      func(provider TLSProvider) Service { return newEnterprisePersonaService(ServiceConsul, provider) },
+	ServiceVault:       func(provider TLSProvider) Service { return newEnterprisePersonaService(ServiceVault, provider) },
+	ServiceGrafana:     func(provider TLSProvider) Service { return newEnterprisePersonaService(ServiceGrafana, provider) },
+	ServicePrometheus:  func(provider TLSProvider) Service { return newEnterprisePersonaService(ServicePrometheus, provider) },
+	ServiceRabbitMQ:    func(provider TLSProvider) Service { return newEnterprisePersonaService(ServiceRabbitMQ, provider) },
+	ServiceActiveMQ:    func(provider TLSProvider) Service { return newEnterprisePersonaService(ServiceActiveMQ, provider) },
+	ServiceSonarQube:   func(provider TLSProvider) Service { return newEnterprisePersonaService(ServiceSonarQube, provider) },
+	ServiceNexus:       func(provider TLSProvider) Service { return newEnterprisePersonaService(ServiceNexus, provider) },
+	ServiceKeycloak:    func(provider TLSProvider) Service { return newEnterprisePersonaService(ServiceKeycloak, provider) },
+	ServiceFortiGateSSLVPN: func(provider TLSProvider) Service {
+		return newEnterprisePersonaService(ServiceFortiGateSSLVPN, provider)
+	},
+}
+
+func resolveTemplateRoot(provider TLSProvider) string {
+	if source, ok := provider.(TemplateRootProvider); ok {
+		return source.TemplateRoot()
+	}
+	return ""
+}
+
+func resolveWebBundleRoot(provider TLSProvider) string {
+	if source, ok := provider.(WebBundleRootProvider); ok {
+		if root := strings.TrimSpace(source.WebBundleRoot()); root != "" {
+			return root
+		}
+	}
+	if source, ok := provider.(StateDirProvider); ok {
+		if stateDir := strings.TrimSpace(source.StateDir()); stateDir != "" {
+			return filepath.Join(stateDir, "web-bundles")
+		}
+	}
+	return ""
+}
+
+// CloudNativePersonaCodes returns the sorted list of built-in lightweight
+// pure-Go cloud-native persona service codes.
+func CloudNativePersonaCodes() []string {
+	codes := make([]string, 0, len(cloudNativePersonaSet))
+	for code := range cloudNativePersonaSet {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	return codes
 }
 
 func New(code string, providers ...TLSProvider) (Service, error) {
@@ -94,7 +175,7 @@ func wrapTLSListener(listener net.Listener, provider TLSProvider) (net.Listener,
 		_ = listener.Close()
 		return nil, errors.New("node TLS certificate manager is unavailable")
 	}
-	return tls.NewListener(listener, config), nil
+	return tls.NewListener(wrapJA3Listener(listener), config), nil
 }
 
 func SupportedCodes() []string {
@@ -107,9 +188,10 @@ func SupportedCodes() []string {
 }
 
 // SupportedCodesAt reports only services that can actually start with the
-// supplied template pack. Native protocol services are always returned;
-// Web resource Web services are returned only when their configured root
-// and index files are present.
+// supplied template pack and match the Server catalog contract. Native protocol
+// and pure-Go persona services are always returned; Web resource template
+// services are returned only when their configured root and index files are
+// present.
 func SupportedCodesAt(templateRoot string) []string {
 	available := availableWebTemplates(templateRoot)
 	codes := make([]string, 0, len(factories))

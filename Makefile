@@ -1,11 +1,11 @@
-VERSION ?= 0.31.2-dev
+VERSION ?= 1.1.0
 export GOTOOLCHAIN ?= go1.26.12
 TARGET_OS ?= linux
 TARGET_ARCH ?= amd64
 export VERSION TARGET_OS TARGET_ARCH
 
-.PHONY: dev-server dev-agent dev-web build build-server build-agent agents release release-server release-server-only release-agent release-agents release-all test smoke-pot-control clickhouse-install clickhouse-migrate clickhouse-smoke clickhouse-uninstall
-.PHONY: test-offsite test-soar test-backup test-capacity test-coverage test-scripts test-release test-windows test-windows-cross test-agent-cross test-linux-installer test-linux-upgrade
+.PHONY: dev-server dev-agent dev-web build build-server build-agent build-agent-guard agents release release-server release-server-only release-agent release-agents release-all test smoke-pot-control clickhouse-install clickhouse-migrate clickhouse-smoke clickhouse-uninstall
+.PHONY: test-offsite test-soar test-backup test-capacity test-coverage test-scripts test-release test-windows test-windows-cross test-agent-cross test-linux-installer test-linux-upgrade quick-deploy
 
 dev-server:
 	go run ./cmd/server
@@ -16,7 +16,7 @@ dev-web:
 dev-agent:
 	go run ./cmd/agent --config ./tmp/agent.json
 
-build: build-server build-agent
+build: build-server build-agent build-agent-guard
 
 build-server:
 	cd web && npm run build
@@ -24,6 +24,9 @@ build-server:
 
 build-agent:
 	go build -trimpath -ldflags "-X main.version=$$VERSION" -o bin/honeynet-agent ./cmd/agent
+
+build-agent-guard:
+	go build -trimpath -ldflags "-X main.version=$$VERSION" -o bin/honeynet-agent-guard ./cmd/agent-guard
 
 agents:
 	./scripts/build-agent-downloads.sh "$$VERSION"
@@ -55,7 +58,7 @@ test-scripts:
 	bash -n scripts/check-migration.sh
 	bash -n scripts/test-migration-rehearsal.sh
 	@set -e; for script in build-release build-agent-downloads build-agent-release build-all-agent-releases \
-		install-agent install-agent-darwin install-server install-clickhouse migrate-clickhouse smoke-clickhouse uninstall-clickhouse; do \
+		install-agent install-agent-darwin install-server one-click-deploy install-clickhouse migrate-clickhouse smoke-clickhouse uninstall-clickhouse; do \
 		test -x "scripts/$$script.sh" || { echo "Missing executable scripts/$$script.sh"; exit 1; }; \
 		sh -n "scripts/$$script.sh"; done
 	@set -e; for script in scripts/lib/*.sh; do sh -n "$$script"; done
@@ -104,6 +107,9 @@ test-linux-upgrade:
 
 smoke-pot-control:
 	node scripts/smoke-pot-control.mjs
+
+quick-deploy:
+	sudo ./scripts/one-click-deploy.sh $(ARGS)
 
 clickhouse-install:
 	sudo ./scripts/install-clickhouse.sh

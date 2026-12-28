@@ -12,11 +12,14 @@ import (
 	"fmt"
 	"log"
 	"math/rand"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -31,29 +34,43 @@ import (
 	"github.com/honeynet/honeynet/internal/agent/pots"
 	"github.com/honeynet/honeynet/internal/agent/protocol"
 	"github.com/honeynet/honeynet/internal/agent/queue"
+	"github.com/honeynet/honeynet/internal/agent/response"
 	agentruntime "github.com/honeynet/honeynet/internal/agent/runtime"
 	"github.com/honeynet/honeynet/internal/agent/sense"
+	"github.com/honeynet/honeynet/internal/agent/tunnel"
 	"github.com/honeynet/honeynet/internal/agentupdate"
 	"github.com/honeynet/honeynet/internal/detection"
 )
 
 type Client struct {
-	cfg      *config.Config
-	version  string
-	clientMu sync.RWMutex
-	http     *http.Client
-	tls      *tls.Config
-	queue    *queue.Queue
-	upload   uploadController
-	runtime  *agentruntime.Runtime
-	potMu    sync.Mutex
-	decoys   *decoy.Manager
-	sense    *sense.Manager
-	darkip   *darkip.Manager
-	updater  *agentupdate.Manager
+	cfg        *config.Config
+	version    string
+	clientMu   sync.RWMutex
+	http       *http.Client
+	tls        *tls.Config
+	serverPeer      netip.Addr
+	uploadCtx       context.Context
+	artifactSemOnce sync.Once
+	artifactSem     chan struct{}
+	queue           *queue.Queue
+	upload     uploadController
+	runtime    *agentruntime.Runtime
+	potMu      sync.Mutex
+	decoys     *decoy.Manager
+	sense      *sense.Manager
+	darkip     *darkip.Manager
+	response   *response.Manager
+	edge       *tunnel.EdgeForwarder
+	sandbox    *tunnel.SandboxReceiver
+	updater    *agentupdate.Manager
 	// Active control session for async notifications (e.g. L2 conflict yield).
 	sessionMu     sync.RWMutex
 	activeSession *wsSession
+	// Control-endpoint cache merged into passive sensing rules.
+	controlMu        sync.RWMutex
+	edgeSandboxAddrs []string
+	bgpPeerIPs       []string
+	lastSenseConfig  *protocol.SenseConfig
 	// Owned by the serial control reader. Heartbeat senders see a per-session copy.
 	pendingCheck *versionCheck
 	rulesMu      sync.RWMutex
@@ -92,33 +109,149 @@ const (
 	agentServerSilence     = 90 * time.Second
 )
 
+func (c *Client) effectiveRole() string {
+	if c == nil || c.cfg == nil {
+		return protocol.AgentRoleFull
+	}
+	role := strings.ToLower(strings.TrimSpace(c.cfg.Role))
+	if role == "" {
+		return protocol.AgentRoleFull
+	}
+	return role
+}
+
+func (c *Client) buildHelloMessage() protocol.HelloMessage {
+	ruleRevision, ruleCount := c.detectionRuleStatus()
+	queued := 0
+	if c.queue != nil {
+		queued = c.queue.Len()
+	}
+	return protocol.HelloMessage{
+		Version:           c.version,
+		Role:              c.effectiveRole(),
+		Hostname:          hostname(),
+		OS:                runtime.GOOS,
+		Arch:              runtime.GOARCH,
+		Interfaces:        netinfo.CollectInterfaces(),
+		TransportMode:     c.cfg.TransportMode(),
+		Capabilities:      c.capabilities(),
+		RuleRevision:      ruleRevision,
+		RuleCount:         ruleCount,
+		QueuedEvents:      queued,
+		NetworkDomainHint: c.cfg.NetworkDomainHint,
+	}
+}
+
+func (c *Client) buildHeartbeatMessage(
+	pending int,
+	delivery protocol.DeliveryStatus,
+	healthy bool,
+	upgrade *agentupdate.Report,
+	potRevision int64,
+	potRefID string,
+	potStatuses []map[string]string,
+	decoyStatuses []protocol.DecoyStatus,
+	responseRev int64,
+	ruleRevision int64,
+	ruleCount int,
+) protocol.HeartbeatMessage {
+	addresses := localIPs()
+	var senseStatus protocol.SenseStatus
+	if c.sense != nil {
+		senseStatus = c.sense.Status()
+	}
+	var darkIPRev int64
+	var darkIPStatuses []protocol.DarkIPObservation
+	if c.darkip != nil {
+		darkIPRev = c.darkip.Revision()
+		darkIPStatuses = c.darkip.Statuses()
+	}
+	var upgradeAny any
+	if upgrade != nil {
+		upgradeAny = upgrade
+	}
+	return protocol.HeartbeatMessage{
+		Version:           c.version,
+		Role:              c.effectiveRole(),
+		IP:                firstLocalIP(addresses),
+		IPs:               addresses,
+		Interfaces:        netinfo.CollectInterfaces(),
+		TransportMode:     c.cfg.TransportMode(),
+		OS:                runtime.GOOS,
+		Arch:              runtime.GOARCH,
+		Capabilities:      c.capabilities(),
+		Healthy:           healthy,
+		Upgrade:           upgradeAny,
+		QueuedEvents:      pending,
+		Delivery:          delivery,
+		PotRevision:       potRevision,
+		PotRefID:          potRefID,
+		Pots:              potStatuses,
+		Decoys:            decoyStatuses,
+		Sense:             senseStatus,
+		DarkIPRevision:    darkIPRev,
+		DarkIP:            darkIPStatuses,
+		ResponseRevision:  responseRev,
+		RuleRevision:      ruleRevision,
+		RuleCount:         ruleCount,
+		NetworkDomainHint: c.cfg.NetworkDomainHint,
+	}
+}
+
 func New(cfg *config.Config, version string) (*Client, error) {
-	client := &Client{cfg: cfg, version: version, serverSilenceTimeout: agentServerSilence}
+	role := strings.ToLower(strings.TrimSpace(cfg.Role))
+	if role == "" {
+		role = protocol.AgentRoleFull
+	}
+	switch role {
+	case protocol.AgentRoleFull, protocol.AgentRoleEdgeLite, protocol.AgentRoleSandbox:
+	default:
+		return nil, fmt.Errorf("unsupported agent role %q", cfg.Role)
+	}
+	if role == protocol.AgentRoleEdgeLite {
+		if err := tunnel.ValidateEdgeLiteConfig(false, cfg.TemplateRoot); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(cfg.WebBundleDir) != "" {
+			return nil, tunnel.ErrEdgeLiteAssetViolation
+		}
+	}
+
+	client := &Client{
+		cfg:                  cfg,
+		version:              version,
+		serverSilenceTimeout: agentServerSilence,
+		artifactSem:          make(chan struct{}, maxConcurrentArtifactUploads),
+	}
 	client.updater = &agentupdate.Manager{StateDir: cfg.StateDir, CurrentVersion: version, PublicKey: cfg.UpdatePublicKey, DownloadBaseURL: cfg.AgentURL, ServiceName: "HoneynetAgent", Disabled: cfg.DisableSelfUpdate}
 	if err := client.updater.CheckStartup(); err != nil {
 		return nil, err
 	}
-	q, err := queue.Open(filepath.Join(cfg.StateDir, "pending-events.json"))
+	queuePath := filepath.Join(cfg.StateDir, "pending-events.json")
+	var (
+		q   *queue.Queue
+		err error
+	)
+	if cfg.SegmentedQueue {
+		q, err = queue.OpenSegmented(queuePath)
+	} else {
+		q, err = queue.Open(queuePath)
+	}
 	if err != nil {
 		_ = client.updater.ObserveHealth(agentupdate.Health{}, time.Time{}, fmt.Errorf("open local event queue: %w", err))
 		return nil, err
 	}
+	closeQueue := true
+	defer func() {
+		if closeQueue {
+			_ = q.Close()
+		}
+	}()
 	client.queue = q
 	if cfg.HasCertificate() {
 		if err := client.configureMTLS(); err != nil {
 			return nil, fmt.Errorf("load node certificate: %w", err)
 		}
-	}
-	potCertificates, err := potcert.New(cfg.StateDir)
-	if err != nil {
-		return nil, fmt.Errorf("initialize pot TLS certificates: %w", err)
-	}
-	client.runtime = agentruntime.NewWithTLSAndTemplates(client.enqueueEvent, potCertificates, cfg.TemplateRoot)
-	client.decoys, err = decoy.New(cfg.StateDir, func(event protocol.Event) {
-		client.enqueueEvent(event)
-	})
-	if err != nil {
-		return nil, fmt.Errorf("initialize decoy manager: %w", err)
 	}
 	client.sense = sense.New(func(event protocol.Event) {
 		client.enqueueEvent(event)
@@ -129,7 +262,70 @@ func New(cfg *config.Config, version string) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("initialize dark-IP manager: %w", err)
 	}
+	client.response, err = response.New(cfg.StateDir, cfg.NodeID, response.ManagerOptions{
+		ExcludeControlPort: controlPortFromAgentURL(cfg.AgentURL),
+		PCAPUpload:         client.uploadPCAPArtifact,
+		OnReceipt:          client.handleAsyncResponseReceipt,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("initialize active response manager: %w", err)
+	}
+
+	if role == protocol.AgentRoleEdgeLite {
+		if cfg.EdgeFileDecoys {
+			client.decoys, err = decoy.New(cfg.StateDir, func(event protocol.Event) {
+				client.enqueueEvent(event)
+			})
+			if err != nil {
+				return nil, fmt.Errorf("initialize decoy manager: %w", err)
+			}
+		}
+		client.edge, err = tunnel.NewEdgeForwarder(tunnel.EdgeConfig{
+			NodeID:             cfg.NodeID,
+			LocalPotsEnabled:   false,
+			TemplateRoot:       cfg.TemplateRoot,
+			DialSandbox:        client.dialEdgeSandbox,
+			BrokerDial:         client.dialBrokeredSandbox,
+			HostProtectedAddrs: client.hostAndServerProtectedAddrs,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("initialize edge forwarder: %w", err)
+		}
+		closeQueue = false
+		return client, nil
+	}
+
+	potCertificates, err := potcert.New(cfg.StateDir)
+	if err != nil {
+		return nil, fmt.Errorf("initialize pot TLS certificates: %w", err)
+	}
+	client.runtime = agentruntime.NewWithOptions(client.enqueueEvent, agentruntime.Options{
+		TLS:          potCertificates,
+		TemplateRoot: cfg.TemplateRoot,
+		WebBundleDir: client.webBundleRoot(),
+		StateDir:     cfg.StateDir,
+	})
 	client.runtime.SetDarkIPLookup(client.darkip.Lookup)
+	client.decoys, err = decoy.New(cfg.StateDir, func(event protocol.Event) {
+		client.enqueueEvent(event)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("initialize decoy manager: %w", err)
+	}
+	if role == protocol.AgentRoleSandbox {
+		if strings.TrimSpace(cfg.SandboxListenAddr) != "" && len(cfg.AllowedEdgeNodeIDs) == 0 {
+			return nil, errors.New("sandbox role requires allowed_edge_node_ids when sandbox_listen_addr is set")
+		}
+		if len(cfg.AllowedEdgeNodeIDs) > 0 {
+			client.sandbox, err = tunnel.NewSandboxReceiver(tunnel.SandboxConfig{
+				AllowedEdgeNodeIDs: cfg.AllowedEdgeNodeIDs,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("initialize sandbox receiver: %w", err)
+			}
+		}
+	}
+	closeQueue = false
 	return client, nil
 }
 
@@ -176,24 +372,59 @@ func (c *Client) Run(ctx context.Context) error {
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	defer func() { _ = c.queue.Close() }()
+	c.clientMu.Lock()
+	c.uploadCtx = runCtx
+	c.clientMu.Unlock()
+	if c.effectiveRole() != protocol.AgentRoleEdgeLite {
+		prevUploadHandler := pots.SetUploadHandler(c.handleCapturedUpload)
+		defer pots.SetUploadHandler(prevUploadHandler)
+	}
+	stopSandbox, err := c.startSandboxReceiver(runCtx)
+	if err != nil {
+		return err
+	}
+	defer stopSandbox()
 	healthErrors := make(chan error, 1)
 	go func() {
+		defer recoverAgentBackground("updater.WaitForHealth")
 		if err := c.updater.WaitForHealth(runCtx); err != nil {
 			healthErrors <- err
 			cancel()
 		}
 	}()
-	go c.runUploader(runCtx)
-	go c.runCertificateRenewal(runCtx)
+	go func() {
+		defer recoverAgentBackground("runUploader")
+		c.runUploader(runCtx)
+	}()
+	go func() {
+		defer recoverAgentBackground("runCertificateRenewal")
+		c.runCertificateRenewal(runCtx)
+	}()
 	c.darkip.Start(runCtx)
-	defer c.runtime.Shutdown()
-	defer c.decoys.Shutdown()
+	if c.response != nil {
+		c.response.Start(runCtx)
+		defer c.response.Shutdown()
+	}
+	if c.edge != nil {
+		defer c.edge.Shutdown()
+	}
+	defer func() {
+		if c.runtime != nil {
+			c.runtime.Shutdown()
+		}
+	}()
+	defer func() {
+		if c.decoys != nil {
+			c.decoys.Shutdown()
+		}
+	}()
 	defer c.sense.Shutdown()
 	defer c.darkip.Shutdown()
 	if saved, exists, err := c.loadSenseConfig(); err != nil {
 		log.Printf("load passive sensing config: %v", err)
 	} else if exists {
-		if _, err := c.sense.Apply(runCtx, saved); err != nil {
+		if _, _, err := c.applySenseConfig(runCtx, saved); err != nil {
 			log.Printf("start passive sensing: %v", err)
 		}
 	}
@@ -547,6 +778,11 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	established := true
+	if rawConn := conn.UnderlyingConn(); rawConn != nil && rawConn.RemoteAddr() != nil {
+		if peerHost, _, splitErr := net.SplitHostPort(rawConn.RemoteAddr().String()); splitErr == nil {
+			c.setServerPeerIP(peerHost)
+		}
+	}
 	session := &wsSession{conn: conn, heartbeatNow: make(chan struct{}, 1)}
 	session.resumeCheck(c.pendingCheck)
 	c.sessionMu.Lock()
@@ -570,28 +806,14 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 	}
 	conn.SetPongHandler(func(string) error { return refreshReadDeadline() })
 	log.Printf("control channel connected to %s", wsURL.Redacted())
-	capabilities := c.capabilities()
-	ruleRevision, ruleCount := c.detectionRuleStatus()
-	helloPayload := map[string]any{
-		"version":        c.version,
-		"hostname":       hostname(),
-		"os":             runtime.GOOS,
-		"arch":           runtime.GOARCH,
-		"interfaces":     netinfo.CollectInterfaces(),
-		"transport_mode": c.cfg.TransportMode(),
-		"capabilities":   capabilities,
-		"rule_revision":  ruleRevision,
-		"rule_count":     ruleCount,
-	}
-	if c.cfg.NetworkDomainHint != "" {
-		helloPayload["network_domain_hint"] = c.cfg.NetworkDomainHint
-	}
+	helloPayload := c.buildHelloMessage()
 	if err := session.write("hello", helloPayload); err != nil {
 		return established, err
 	}
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
+		defer recoverAgentBackground("wsConnCloseWatcher")
 		select {
 		case <-ctx.Done():
 			_ = conn.Close()
@@ -599,7 +821,10 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 		}
 	}()
 	heartbeatErrors := make(chan error, 1)
-	go c.heartbeats(done, session, heartbeatErrors)
+	go func() {
+		defer recoverAgentBackground("heartbeats")
+		c.heartbeats(done, session, heartbeatErrors)
+	}()
 	for {
 		select {
 		case err := <-heartbeatErrors:
@@ -664,6 +889,16 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 				return established, err
 			}
 			session.requestHeartbeat()
+		case protocol.ResponseApplyCommand:
+			if err := c.applyResponseCommand(ctx, session, envelope); err != nil {
+				return established, err
+			}
+			session.requestHeartbeat()
+		case protocol.EdgeApplyCommand:
+			if err := c.applyEdgeCommand(ctx, session, envelope); err != nil {
+				return established, err
+			}
+			session.requestHeartbeat()
 		case "cmd.decoy.apply":
 			var payload struct {
 				Decoys []protocol.DecoyTarget `json:"decoys"`
@@ -671,7 +906,20 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 			if json.Unmarshal(envelope.Payload, &payload) != nil {
 				continue
 			}
-			for _, result := range c.decoys.Apply(ctx, payload.Decoys) {
+			if c.decoys == nil {
+				for _, target := range payload.Decoys {
+					value := map[string]any{
+						"ref_id": envelope.ID, "operation": "decoy", "decoy_id": target.ID,
+						"status": "error", "success": false, "error": "host file decoys disabled on edge_lite",
+					}
+					if err := session.write("result", value); err != nil {
+						return established, err
+					}
+				}
+				continue
+			}
+			decoys := applyDefaultMaintenanceSuppression(payload.Decoys, c.cfg.SuppressMaintenanceActors)
+			for _, result := range c.decoys.Apply(ctx, decoys) {
 				value := map[string]any{
 					"ref_id": envelope.ID, "operation": "decoy", "decoy_id": result.DecoyID,
 					"status": result.Status, "success": result.Success, "error": result.LastError,
@@ -694,7 +942,7 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 			}
 			status := c.sense.Status()
 			if err == nil {
-				status, err = c.sense.Apply(ctx, normalized)
+				_, status, err = c.applySenseConfig(ctx, normalized)
 			}
 			result := map[string]any{"ref_id": envelope.ID, "operation": "sense", "status": status.ActualStatus, "success": err == nil, "sense": status}
 			if err != nil {
@@ -736,6 +984,9 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 				return established, writeErr
 			}
 		case "cmd.revoke":
+			if c.edge != nil {
+				c.edge.Shutdown()
+			}
 			return established, errors.New("node credential revoked")
 		}
 	}
@@ -746,13 +997,23 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 func (c *Client) observation(s *wsSession, ref string) map[string]any {
 	pending, delivery := c.deliveryStatus()
 	ruleRevision, ruleCount := c.detectionRuleStatus()
+	var responseRev int64
+	if c.response != nil {
+		responseRev = c.response.Revision()
+	}
 	c.potMu.Lock()
 	defer c.potMu.Unlock()
 	healthy, _ := c.readinessReport(s, false)
+	potStatuses := []map[string]string{}
+	if c.runtime != nil {
+		potStatuses = c.runtime.Statuses()
+	}
 	return map[string]any{
 		"observation_ref": ref, "healthy": healthy, "queued_events": pending, "delivery": delivery,
-		"pot_revision": s.potRevision, "pot_ref_id": s.potRefID, "pots": c.runtime.Statuses(),
+		"role": c.effectiveRole(),
+		"pot_revision": s.potRevision, "pot_ref_id": s.potRefID, "pots": potStatuses,
 		"darkip_revision": c.darkip.Revision(), "darkip": c.darkip.Statuses(),
+		"response_revision": responseRev,
 		"rule_revision": ruleRevision, "rule_count": ruleCount,
 	}
 }
@@ -761,6 +1022,12 @@ func (s *wsSession) requestHeartbeat() {
 	select {
 	case s.heartbeatNow <- struct{}{}:
 	default:
+	}
+}
+
+func recoverAgentBackground(name string) {
+	if r := recover(); r != nil {
+		log.Printf("panic recovered in agent %s: %v\n%s", name, r, debug.Stack())
 	}
 }
 
@@ -778,26 +1045,34 @@ func (c *Client) heartbeats(done <-chan struct{}, session *wsSession, errs chan<
 			return nil
 		}
 		previous = delivery
-		addresses := localIPs()
 		ruleRevision, ruleCount := c.detectionRuleStatus()
 		c.potMu.Lock()
 		healthy, upgrade := c.checkReadiness(session)
-		revision, ref, statuses := session.potRevision, session.potRefID, c.runtime.Statuses()
+		revision, ref := session.potRevision, session.potRefID
+		statuses := []map[string]string{}
+		if c.runtime != nil {
+			statuses = c.runtime.Statuses()
+		}
 		c.potMu.Unlock()
-		beatPayload := map[string]any{
-			"version": c.version, "ip": firstLocalIP(addresses), "ips": addresses,
-			"interfaces": netinfo.CollectInterfaces(), "transport_mode": c.cfg.TransportMode(),
-			"os": runtime.GOOS, "arch": runtime.GOARCH, "capabilities": c.capabilities(),
-			"healthy": healthy, "upgrade": upgrade, "queued_events": pending, "delivery": delivery,
-			"pot_revision": revision, "pot_ref_id": ref, "pots": statuses,
-			"decoys": c.decoys.Statuses(), "sense": c.sense.Status(),
-			"darkip_revision": c.darkip.Revision(), "darkip": c.darkip.Statuses(),
-			"rule_revision": ruleRevision, "rule_count": ruleCount,
+		decoyStatuses := []protocol.DecoyStatus{}
+		if c.decoys != nil {
+			decoyStatuses = c.decoys.Statuses()
 		}
-		if c.cfg.NetworkDomainHint != "" {
-			beatPayload["network_domain_hint"] = c.cfg.NetworkDomainHint
+		var responseRev int64
+		if c.response != nil {
+			responseRev = c.response.Revision()
 		}
-		return session.writeMessage("heartbeat", beatPayload, upgrade)
+		beatPayload := c.buildHeartbeatMessage(pending, delivery, healthy, upgrade, revision, ref, statuses, decoyStatuses, responseRev, ruleRevision, ruleCount)
+		// Heartbeat always transmits queued_events (including 0) on the wire so
+		// the server gateway accepts DeliveryStatus updates after a queue drains.
+		wire := struct {
+			protocol.HeartbeatMessage
+			QueuedEvents int `json:"queued_events"`
+		}{
+			HeartbeatMessage: beatPayload,
+			QueuedEvents:     beatPayload.QueuedEvents,
+		}
+		return session.writeMessage("heartbeat", wire, upgrade)
 	}
 	for changesOnly := false; ; {
 		if err := send(changesOnly); err != nil {
@@ -840,10 +1115,56 @@ func (c *Client) detectionRuleStatus() (int64, int) {
 	return c.ruleRevision, c.matcher.Count()
 }
 
+func applyDefaultMaintenanceSuppression(targets []protocol.DecoyTarget, suppress bool) []protocol.DecoyTarget {
+	if !suppress || len(targets) == 0 {
+		return targets
+	}
+	out := make([]protocol.DecoyTarget, len(targets))
+	for i, target := range targets {
+		if _, exists := target.Config["suppress_maintenance_actors"]; !exists {
+			cloned := make(map[string]any, len(target.Config)+1)
+			for k, v := range target.Config {
+				cloned[k] = v
+			}
+			cloned["suppress_maintenance_actors"] = true
+			target.Config = cloned
+		}
+		out[i] = target
+	}
+	return out
+}
+
 func (c *Client) capabilities() []string {
-	caps := agentCapabilities(c.cfg.TemplateRoot)
+	role := c.effectiveRole()
+	var caps []string
+	if role == protocol.AgentRoleEdgeLite {
+		caps = []string{
+			protocol.EdgeForwardCapability,
+			protocol.ObservationCapability,
+			protocol.DarkIPReceiptCapability,
+			"decoy.network.passive",
+			"network.ipv6",
+		}
+		if c.cfg.EdgeFileDecoys {
+			caps = appendUnique(caps, "decoy.file", "decoy.credential")
+			if monitorCap := decoy.MonitorCapability(); monitorCap != "" {
+				caps = appendUnique(caps, monitorCap)
+			}
+		}
+		if runtime.GOOS == "linux" {
+			caps = appendUnique(caps, "sense.passive")
+		}
+	} else {
+		caps = agentCapabilities(c.cfg.TemplateRoot)
+		if role == protocol.AgentRoleSandbox {
+			caps = appendUnique(caps, protocol.SandboxReceiverCapability)
+		}
+	}
 	if c.darkip != nil {
 		caps = appendUnique(caps, c.darkip.Capabilities()...)
+	}
+	if c.response != nil {
+		caps = appendUnique(caps, c.response.Capabilities()...)
 	}
 	if !c.cfg.DisableSelfUpdate {
 		caps = appendUnique(caps, "control.self_upgrade", "upgrade.self_update")

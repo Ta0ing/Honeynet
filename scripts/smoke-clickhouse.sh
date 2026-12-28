@@ -39,7 +39,7 @@ docker exec -e HONEYPOT_SMOKE_EVENT_ID="$smoke_id" -e HONEYPOT_CLICKHOUSE_APP_PA
   [ "$count" = 1 ] || { echo "ClickHouse smoke query expected one event, got $count" >&2; exit 1; }
   "${app[@]}" --query "SELECT count() FROM security_events_daily_mv WHERE day >= today()" >/dev/null
   schema_version=$("${app[@]}" --query "SELECT toUInt32(ifNull(max(version), 0)) FROM schema_migrations FINAL")
-  [ "$schema_version" -ge 2 ] || { echo "ClickHouse smoke expected schema version 2 or newer, got $schema_version" >&2; exit 1; }
+  [ "$schema_version" -ge 3 ] || { echo "ClickHouse smoke expected schema version 3 or newer, got $schema_version" >&2; exit 1; }
 '
 
 echo "ClickHouse write/query smoke passed: $smoke_id"

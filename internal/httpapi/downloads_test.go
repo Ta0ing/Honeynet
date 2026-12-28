@@ -117,7 +117,7 @@ func TestInstallersConfigureNativeTemplateRoot(t *testing.T) {
 		call gin.HandlerFunc
 		want []string
 	}{
-		{name: "linux", path: "/install-agent.sh", call: api.installShell, want: []string{"--console-ca", "--cacert \"$CONSOLE_CA\"", "/download/templates/tar.gz", "/download/agent-guard/$OS/$ARCH", "honeynet-agent-guard", "--template-root \"$TEMPLATE_DIR/services\"", "--enroll-only", "tar -xzf", "/Library/Honeynet/agent/libexec/honeynet-agent-guard", "/Library/Application Support/Honeynet/agent.json", "/Library/LaunchDaemons/com.honeynet.agent.plist", "launchctl bootstrap system"}},
+		{name: "linux", path: "/install-agent.sh", call: api.installShell, want: []string{"--console-ca", "--cacert \"$CONSOLE_CA\"", "/download/templates/tar.gz", "/download/agent-guard/$OS/$ARCH", "honeynet-agent-guard", "--template-root \"$TEMPLATE_DIR/services\"", "--enroll-only", "tar -xzf", "ReadWritePaths=/etc/honeynet", "InaccessiblePaths=-/etc/honeynet/server.yaml", "/Library/Honeynet/agent/libexec/honeynet-agent-guard", "/Library/Application Support/Honeynet/agent.json", "/Library/LaunchDaemons/com.honeynet.agent.plist", "launchctl bootstrap system"}},
 		{name: "windows", path: "/install-agent.ps1", call: api.installPowerShell, want: []string{"/download/templates/zip", "--template-root $templateRoot", "--enroll-only", "Expand-Archive"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {

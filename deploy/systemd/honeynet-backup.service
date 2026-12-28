@@ -1,6 +1,6 @@
 [Unit]
-Description=Honeynet local MySQL and state backup
-After=mysql.service
+Description=Honeynet MySQL and state backup
+After=network-online.target mysql.service mariadb.service
 StartLimitIntervalSec=2h
 StartLimitBurst=3
 
@@ -11,17 +11,15 @@ User=root
 Group=root
 UMask=0077
 TimeoutStartSec=45min
-Restart=on-failure
-RestartSec=15min
 Nice=10
 IOSchedulingClass=idle
-MemoryMax=256M
+MemoryHigh=256M
+MemoryMax=512M
 NoNewPrivileges=yes
-CapabilityBoundingSet=CAP_DAC_READ_SEARCH
-PrivateNetwork=yes
-RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_CHOWN
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 PrivateDevices=yes
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=strict
-ReadWritePaths=/var/backups/honeynet
+ReadWritePaths=/var/backups/honeynet /var/lib/honeynet

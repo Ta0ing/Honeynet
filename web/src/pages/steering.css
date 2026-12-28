@@ -4,7 +4,7 @@
 }
 .steering-summary {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
   gap: 14px;
   margin-bottom: 16px;
 }
@@ -111,6 +111,11 @@
   padding: 8px 0;
   border-bottom: 1px solid var(--border-soft);
   font-size: 13px;
+}
+.steering-excluded-list li code,
+.steering-candidate-grid code {
+  overflow-wrap: anywhere;
+  word-break: break-all;
 }
 .steering-candidate-grid {
   display: grid;

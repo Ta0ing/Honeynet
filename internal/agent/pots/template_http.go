@@ -18,9 +18,26 @@ const maxTemplateRequestBody = 64 << 10
 
 type TemplateHTTPService struct {
 	httpListener
+	tlsProvider    TLSProvider
+	templateRoot   string
+	bundleRoot     string
+	bundleDelegate *WebTemplateService
 }
 
 func (s *TemplateHTTPService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
+	if bundleDir := strings.TrimSpace(configString(target.Config, "web_bundle_dir", "")); bundleDir != "" && (target.Template == nil || target.Template.YAML == "") {
+		delegate := &WebTemplateService{
+			code:         target.Service,
+			templateRoot: s.templateRoot,
+			bundleRoot:   s.bundleRoot,
+			tlsProvider:  s.tlsProvider,
+		}
+		if err := delegate.Start(ctx, target, sink); err != nil {
+			return err
+		}
+		s.bundleDelegate = delegate
+		return nil
+	}
 	if target.Template == nil || target.Template.YAML == "" {
 		return errors.New("web template configuration is required")
 	}
@@ -32,17 +49,32 @@ func (s *TemplateHTTPService) Start(ctx context.Context, target protocol.PotTarg
 	if err != nil {
 		return err
 	}
+	secure := target.Config["tls"] == true || target.Config["https"] == true || strings.TrimSpace(configString(target.Config, "tls_profile", "")) != ""
+	if secure {
+		listener, err = wrapTLSListenerForTarget(listener, s.tlsProvider, target.Config)
+		if err != nil {
+			return err
+		}
+	}
 	s.traction = newTractionResolver(target.Config)
 	persona := resolveHTTPPersona(target.Config)
 	defense := newAIDefense(target.Config)
+	classifier := newWebActorClassifier(target, secure && profileOffersH2(target.Config), persona.ServerHeader, 0)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.handle(w, r, target, document, sinkForRequest(r, sink), defense, persona)
+		s.handle(w, r, target, document, sinkForRequest(r, sink), defense, persona, classifier)
 	})
 	s.startHTTP(ctx, listener, handler, 128<<10)
 	return nil
 }
 
-func (s *TemplateHTTPService) handle(w http.ResponseWriter, request *http.Request, target protocol.PotTarget, document webtemplate.Document, sink Sink, defense *aiDefense, persona httpPersona) {
+func (s *TemplateHTTPService) Stop() error {
+	if s.bundleDelegate != nil {
+		return s.bundleDelegate.Stop()
+	}
+	return s.httpListener.Stop()
+}
+
+func (s *TemplateHTTPService) handle(w http.ResponseWriter, request *http.Request, target protocol.PotTarget, document webtemplate.Document, sink Sink, defense *aiDefense, persona httpPersona, classifier *webActorClassifier) {
 	defer request.Body.Close()
 	request, raw := readEvidence(w, request, maxTemplateRequestBody+1)
 	if request == nil {
@@ -54,69 +86,88 @@ func (s *TemplateHTTPService) handle(w http.ResponseWriter, request *http.Reques
 	}
 	page := matchTemplatePage(document, request.Method, request.URL.Path)
 	rawRequest, bodyBase64 := httpRequestSnapshot(request, raw, truncated)
-	payload := map[string]any{
-		"method": request.Method, "path": request.URL.RequestURI(), "host": request.Host,
-		"user_agent": request.UserAgent(), "headers": request.Header, "body": string(raw),
-		"body_truncated": truncated, "matched": page != nil,
-		"template_id": target.Template.ID, "template_name": target.Template.Name,
-		"template_version": target.Template.Version,
-		"raw_request":      rawRequest,
+	scheme := "http"
+	if request.TLS != nil {
+		scheme = "https"
 	}
-	if bodyBase64 != "" {
-		payload["body"] = "[binary body]"
-		payload["body_base64"] = bodyBase64
-	}
-	attachArtifacts(payload, "http", request.URL.RequestURI(), string(raw))
 	values := requestValues(request, raw)
-	authUser, authPass, authToken, authMech := extractHTTPAuth(request, values)
-	if authUser != "" || authPass != "" || authToken != "" {
-		extras := map[string]any{"path": request.URL.Path}
-		if authToken != "" {
-			extras["token"] = authToken
+	emitRequest := func(assessment protocol.ClientAssessment) {
+		payload := map[string]any{
+			"method": request.Method, "path": request.URL.RequestURI(), "host": request.Host, "scheme": scheme,
+			"user_agent": request.UserAgent(), "headers": request.Header, "body": string(raw),
+			"body_truncated": truncated, "matched": page != nil,
+			"template_id": target.Template.ID, "template_name": target.Template.Name,
+			"template_version": target.Template.Version,
+			"raw_request":      rawRequest,
 		}
-		attachAuthAttempt(payload, "http", authMech, authUser, authPass, extras)
-	}
-	sink(protocol.NewEvent("web.request", endpoint(remoteAddr(request.RemoteAddr)), endpoint(localAddr(request.Context())), payload, "http", "template"))
-
-	if page != nil && len(page.Capture.Fields) > 0 {
-		captured := make(map[string]string, len(page.Capture.Fields))
-		for _, field := range page.Capture.Fields {
-			if value, exists := lookupValue(values, field); exists {
-				captured[field] = value
-			}
+		if bodyBase64 != "" {
+			payload["body"] = "[binary body]"
+			payload["body_base64"] = bodyBase64
 		}
-		if len(captured) > 0 {
-			credential := map[string]any{
-				"fields": captured, "path": request.URL.Path, "method": request.Method,
-				"template_id": target.Template.ID, "template_name": target.Template.Name,
-				"template_version": target.Template.Version,
-			}
-			for key, value := range captured {
-				credential[key] = value
-			}
-			u, p, tok, mech := authUser, authPass, authToken, authMech
-			if u == "" {
-				u = first(values, httpUsernameFields...)
-			}
-			if p == "" {
-				p = first(values, httpPasswordFields...)
-			}
-			if mech == "" {
-				mech = "form"
-			}
+		attachHTTPForwardedAudit(request, payload)
+		attachArtifacts(payload, scheme, request.URL.RequestURI(), string(raw))
+		authUser, authPass, authToken, authMech := extractHTTPAuth(request, values)
+		if authUser != "" || authPass != "" || authToken != "" {
 			extras := map[string]any{"path": request.URL.Path}
-			if tok != "" {
-				extras["token"] = tok
+			if authToken != "" {
+				extras["token"] = authToken
 			}
-			attachAuthAttempt(credential, "http", mech, u, p, extras)
-			sink(protocol.NewEvent(page.Capture.EventType, endpoint(remoteAddr(request.RemoteAddr)), endpoint(localAddr(request.Context())), credential, "credential", "template"))
+			attachAuthAttempt(payload, scheme, authMech, authUser, authPass, extras)
+		}
+		ev := protocol.NewEvent("web.request", endpoint(remoteAddr(request.RemoteAddr)), endpoint(localAddr(request.Context())), payload, "http", "template")
+		protocol.AttachClientAssessment(&ev, assessment)
+		sink(ev)
+
+		if page != nil && len(page.Capture.Fields) > 0 {
+			captured := make(map[string]string, len(page.Capture.Fields))
+			for _, field := range page.Capture.Fields {
+				if value, exists := lookupValue(values, field); exists {
+					captured[field] = value
+				}
+			}
+			if len(captured) > 0 {
+				credential := map[string]any{
+					"fields": captured, "path": request.URL.Path, "method": request.Method,
+					"template_id": target.Template.ID, "template_name": target.Template.Name,
+					"template_version": target.Template.Version,
+				}
+				for key, value := range captured {
+					credential[key] = value
+				}
+				u, p, tok, mech := authUser, authPass, authToken, authMech
+				if u == "" {
+					u = first(values, httpUsernameFields...)
+				}
+				if p == "" {
+					p = first(values, httpPasswordFields...)
+				}
+				if mech == "" {
+					mech = "form"
+				}
+				extras := map[string]any{"path": request.URL.Path}
+				if tok != "" {
+					extras["token"] = tok
+				}
+				attachAuthAttempt(credential, scheme, mech, u, p, extras)
+				sink(protocol.NewEvent(page.Capture.EventType, endpoint(remoteAddr(request.RemoteAddr)), endpoint(localAddr(request.Context())), credential, "credential", "template"))
+			}
 		}
 	}
+
+	if classifier.HandleControlRoute(w, request, raw, sink, emitRequest) {
+		return
+	}
+	emitRequest(classifier.AssessRequest(request))
 
 	if defense.limit(w, request, raw, sink) {
 		return
 	}
+	if classifier.ServeRobotsTxt(w, request, nil) {
+		return
+	}
 	w.Header().Set("Server", persona.ServerHeader)
+	w.Header().Del("X-Powered-By")
+	w.Header().Del("X-Content-Type-Options")
 	if page == nil {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusNotFound)
@@ -125,15 +176,23 @@ func (s *TemplateHTTPService) handle(w http.ResponseWriter, request *http.Reques
 		}
 		return
 	}
+	preservePoweredBy := target.Config["preserve_powered_by"] == true
 	for name, value := range page.Response.Headers {
+		if !preservePoweredBy && strings.EqualFold(name, "X-Powered-By") {
+			continue
+		}
 		w.Header().Set(name, value)
 	}
 	if w.Header().Get("Content-Type") == "" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	}
+	bodyBytes := []byte(page.Response.Body)
+	if page.Response.Status == http.StatusOK && strings.Contains(strings.ToLower(w.Header().Get("Content-Type")), "text/html") {
+		bodyBytes = classifier.InjectHTML(bodyBytes)
+	}
 	w.WriteHeader(page.Response.Status)
 	if request.Method != http.MethodHead {
-		_, _ = io.WriteString(w, page.Response.Body)
+		_, _ = w.Write(bodyBytes)
 	}
 }
 

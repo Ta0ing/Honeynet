@@ -20,7 +20,19 @@ import (
 )
 
 func Open(cfg config.Config) (*gorm.DB, error) {
-	return gorm.Open(mysql.Open(cfg.DatabaseDSN), &gorm.Config{Logger: logger.Default.LogMode(logger.Warn)})
+	db, err := gorm.Open(mysql.Open(cfg.DatabaseDSN), &gorm.Config{Logger: logger.Default.LogMode(logger.Warn)})
+	if err != nil {
+		return nil, err
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, err
+	}
+	sqlDB.SetMaxOpenConns(64)
+	sqlDB.SetMaxIdleConns(16)
+	sqlDB.SetConnMaxLifetime(4 * time.Minute)
+	sqlDB.SetConnMaxIdleTime(90 * time.Second)
+	return db, nil
 }
 
 func MigrateAndSeed(db *gorm.DB, cfg config.Config) error {
@@ -30,10 +42,13 @@ func MigrateAndSeed(db *gorm.DB, cfg config.Config) error {
 	if err := migrateLegacyAlertFingerprints(db); err != nil {
 		return err
 	}
-	if err := db.AutoMigrate(&User{}, &AuditLog{}, &PlatformOEMSetting{}, &NetworkDomain{}, &NodeDomainBinding{}, &Node{}, &NodeSenseConfig{}, &PotService{}, &PotTemplate{}, &PotInstance{}, &Decoy{}, &CanaryBreadcrumb{}, &AttackEvent{}, &EventReceipt{}, &EventMigrationCheckpoint{}, &Alert{}, &AlertRule{}, &DetectionRule{}, &AIAnalysis{}, &AIHarnessRun{}, &DetectionRuleProposal{}, &DetectionRuleFeedback{}, &AISetting{}, &OperationFollowup{}, &CoverageScope{}, &AssetMarker{}, &AssetMarkerHit{}, &Incident{}, &IncidentAlert{}, &AlertChannel{}, &AlertDelivery{}, &TractionConnector{}, &TractionPolicy{}, &TractionLease{}, &NetworkDevice{}, &DarkIPLease{}, &BGPPeer{}, &SteeringDelivery{}, &AgentRelease{}, &AgentBuild{}, &UpgradeRollout{}, &UpgradeTask{}, &IOC{}, &IntelFeed{}); err != nil {
+	if err := db.AutoMigrate(&User{}, &AuditLog{}, &PlatformOEMSetting{}, &NetworkDomain{}, &NodeDomainBinding{}, &Node{}, &NodeSenseConfig{}, &PotService{}, &PotTemplate{}, &PotInstance{}, &Decoy{}, &CanaryBreadcrumb{}, &AttackEvent{}, &EventReceipt{}, &EventMigrationCheckpoint{}, &Alert{}, &AlertRule{}, &DetectionRule{}, &AIAnalysis{}, &AIHarnessRun{}, &DetectionRuleProposal{}, &DetectionRuleFeedback{}, &AISetting{}, &OperationFollowup{}, &CoverageScope{}, &AssetMarker{}, &AssetMarkerHit{}, &Incident{}, &IncidentAlert{}, &AlertChannel{}, &AlertDelivery{}, &TractionConnector{}, &TractionPolicy{}, &TractionLease{}, &NetworkDevice{}, &DarkIPLease{}, &BGPPeer{}, &SteeringDelivery{}, &AgentRelease{}, &AgentBuild{}, &UpgradeRollout{}, &UpgradeTask{}, &IOC{}, &IntelFeed{}, &AttackEpisode{}, &AttackerDossier{}, &WebBundle{}, &ResponseLease{}, &ResponsePolicy{}, &ActionProposal{}, &DelegationToken{}, &ServerInstance{}, &ServerLease{}, &ServerCommandOutbox{}, &ConsoleBroadcastLog{}, &SecurityReport{}, &ReportSchedule{}); err != nil {
 		return err
 	}
 	if err := migrateNodeAddressCandidates(db); err != nil {
+		return err
+	}
+	if err := migrateCanaryChallengeHashes(db); err != nil {
 		return err
 	}
 	var users int64
@@ -86,7 +101,31 @@ func seedPlatformOEMSetting(db *gorm.DB, cfg config.Config) error {
 		SystemVersion: version, Copyright: "© Honeynet",
 		Revision: 1,
 	}
-	return db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true}).Create(&item).Error
+	if err := db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true}).Create(&item).Error; err != nil {
+		return err
+	}
+	if version == "dev" {
+		return nil
+	}
+	var existing PlatformOEMSetting
+	if err := db.Select("id", "system_name", "system_version", "revision").
+		First(&existing, "id = ?", PlatformOEMSettingID).Error; err != nil {
+		return err
+	}
+	if strings.TrimSpace(existing.SystemVersion) == version {
+		return nil
+	}
+	if existing.Revision <= 1 || (strings.TrimSpace(existing.SystemName) == "Honeynet" && isLegacyOEMVersion(existing.SystemVersion)) {
+		return db.Model(&PlatformOEMSetting{}).
+			Where("id = ? AND revision = ? AND system_version = ?", PlatformOEMSettingID, existing.Revision, existing.SystemVersion).
+			Update("system_version", version).Error
+	}
+	return nil
+}
+
+func isLegacyOEMVersion(value string) bool {
+	v := strings.ToLower(strings.TrimSpace(value))
+	return v == "" || v == "dev" || strings.HasPrefix(v, "0.") || strings.HasPrefix(v, "v0.")
 }
 
 func migrateNodeAddressCandidates(db *gorm.DB) error {
@@ -315,10 +354,30 @@ func potServiceSeeds() []serviceSeed {
 		{"ssh", "SSH 服务", "基础网络", "tcp", 22, "中交互"}, {"telnet", "Telnet 服务", "基础网络", "tcp", 23, "中交互"}, {"ftp", "FTP 服务", "基础网络", "tcp", 21, "中交互"}, {"tftp", "TFTP 服务", "基础网络", "udp", 69, "低交互"}, {"smb", "SMB 文件共享", "基础网络", "tcp", 445, "低交互"}, {"rdp", "Windows RDP", "基础网络", "tcp", 3389, "低交互"}, {"vnc", "VNC 远程桌面", "基础网络", "tcp", 5900, "低交互"}, {"ldap", "LDAP 目录服务", "基础网络", "tcp", 389, "低交互"}, {"ldaps", "LDAPS 目录服务", "基础网络", "tcp", 636, "中交互"}, {"dns", "DNS 服务", "基础网络", "udp", 53, "中交互"}, {"snmp", "SNMP 服务", "基础网络", "udp", 161, "中交互"},
 		{"http", "通用 HTTP", "Web服务器", "tcp", 80, "中交互"}, {"web-template", "自定义 Web 模板", "Web服务器", "tcp", 8080, "低交互"}, {"https", "通用 HTTPS", "Web服务器", "tcp", 443, "中交互"},
 		{"mysql", "MySQL 数据库", "数据库/中间件", "tcp", 3306, "中交互"}, {"postgresql", "PostgreSQL 数据库", "数据库/中间件", "tcp", 5432, "中交互"}, {"mssql", "Microsoft SQL Server", "数据库/中间件", "tcp", 1433, "中交互"}, {"oracle", "Oracle 数据库", "数据库/中间件", "tcp", 1521, "低交互"}, {"redis", "Redis", "数据库/中间件", "tcp", 6379, "中交互"}, {"mongodb", "MongoDB", "数据库/中间件", "tcp", 27017, "中交互"}, {"elasticsearch", "Elasticsearch", "数据库/中间件", "tcp", 9200, "中交互"}, {"memcached", "Memcached", "数据库/中间件", "tcp", 11211, "中交互"}, {"zookeeper", "ZooKeeper", "数据库/中间件", "tcp", 2181, "中交互"}, {"kafka", "Kafka", "数据库/中间件", "tcp", 9092, "低交互"},
-		{"cisco-router", "Cisco 路由器", "网络设备", "tcp", 23, "中交互"}, {"huawei-switch", "华为交换机", "网络设备", "tcp", 23, "中交互"}, {"h3c-switch", "H3C 交换机", "网络设备", "tcp", 23, "中交互"}, {"mikrotik", "MikroTik RouterOS", "网络设备", "tcp", 8291, "中交互"},
 		{"smtp", "SMTP 邮件服务", "邮件系统", "tcp", 25, "中交互"}, {"smtps", "SMTPS 邮件服务", "邮件系统", "tcp", 465, "中交互"}, {"pop3", "POP3 邮件服务", "邮件系统", "tcp", 110, "中交互"}, {"pop3s", "POP3S 邮件服务", "邮件系统", "tcp", 995, "中交互"}, {"imap", "IMAP 邮件服务", "邮件系统", "tcp", 143, "中交互"}, {"imaps", "IMAPS 邮件服务", "邮件系统", "tcp", 993, "中交互"},
-		{"rtsp-camera", "RTSP 摄像头", "IoT设备", "tcp", 554, "中交互"}, {"modbus", "Modbus TCP", "IoT设备", "tcp", 502, "中交互"}, {"s7comm", "Siemens S7", "IoT设备", "tcp", 102, "中交互"}, {"mqtt", "MQTT Broker", "IoT设备", "tcp", 1883, "中交互"}, {"coap", "CoAP", "IoT设备", "udp", 5683, "中交互"}, {"bacnet", "BACnet", "IoT设备", "udp", 47808, "低交互"}, {"upnp", "UPnP", "IoT设备", "udp", 1900, "中交互"},
-		{"dubbo", "Dubbo", "数据库/中间件", "tcp", 20880, "低交互"}, {"rocketmq", "RocketMQ", "数据库/中间件", "tcp", 9876, "低交互"}, {"cassandra", "Cassandra", "数据库/中间件", "tcp", 9042, "低交互"},
+		{"rtsp-camera", "RTSP 摄像头", "IoT设备", "tcp", 554, "中交互"}, {"modbus", "Modbus TCP", "IoT设备", "tcp", 502, "中交互"}, {"s7comm", "Siemens S7", "IoT设备", "tcp", 102, "中交互"}, {"mqtt", "MQTT Broker", "IoT设备", "tcp", 1883, "中交互"}, {"coap", "CoAP", "IoT设备", "udp", 5683, "中交互"}, {"bacnet", "BACnet", "IoT设备", "udp", 47808, "低交互"},
+		{"k8s-apiserver", "Kubernetes API Server", "云原生", "tcp", 6443, "中交互"},
+		{"docker-registry", "Docker Registry v2", "云原生", "tcp", 5000, "中交互"},
+		{"spring-actuator", "Spring Boot Actuator", "云原生", "tcp", 8080, "中交互"},
+		{"nacos", "Nacos 注册配置中心", "云原生", "tcp", 8848, "中交互"},
+		{"xxl-job", "XXL-JOB 任务调度中心", "云原生", "tcp", 8080, "中交互"},
+		{"minio-console", "MinIO 控制台", "云原生", "tcp", 9001, "中交互"},
+		{"ollama", "Ollama LLM API", "AI大模型", "tcp", 11434, "中交互"},
+		{"vllm-gateway", "vLLM OpenAI Gateway", "AI大模型", "tcp", 8000, "中交互"},
+		{"dify", "Dify LLMOps 平台", "AI大模型", "tcp", 80, "中交互"},
+		{"langflow", "Langflow AI 编排平台", "AI大模型", "tcp", 7860, "中交互"},
+		{"harbor", "Harbor 镜像仓库", "云原生", "tcp", 80, "中交互"},
+		{"etcd", "etcd 分布式键值存储", "云原生", "tcp", 2379, "中交互"},
+		{"consul", "HashiCorp Consul", "云原生", "tcp", 8500, "中交互"},
+		{"vault", "HashiCorp Vault", "云原生", "tcp", 8200, "中交互"},
+		{"grafana", "Grafana 监控看板", "可观测性", "tcp", 3000, "中交互"},
+		{"prometheus", "Prometheus 时序监控", "可观测性", "tcp", 9090, "中交互"},
+		{"rabbitmq", "RabbitMQ 管理控制台", "数据库/中间件", "tcp", 15672, "中交互"},
+		{"activemq", "Apache ActiveMQ 控制台", "数据库/中间件", "tcp", 8161, "中交互"},
+		{"sonarqube", "SonarQube 代码审计平台", "运维平台", "tcp", 9000, "中交互"},
+		{"nexus", "Sonatype Nexus Repository", "运维平台", "tcp", 8081, "中交互"},
+		{"keycloak", "Keycloak 统一身份认证", "身份认证", "tcp", 8080, "中交互"},
+		{"fortigate-sslvpn", "FortiGate SSL-VPN", "安全产品", "tcp", 443, "中交互"},
 	}
 	return append(seeds, webTemplateServiceSeeds...)
 }
@@ -401,6 +460,33 @@ var webTemplateCatalogCodes = func() map[string]bool {
 	return result
 }()
 
+// pureGoWebPersonaCodes covers the 6 Wave 2 cloud-native personas and 16 Wave 7
+// enterprise/AI/observability/MQ/DevSecOps/IAM/SSL-VPN personas.
+var pureGoWebPersonaCodes = map[string]bool{
+	"k8s-apiserver":    true,
+	"docker-registry":  true,
+	"spring-actuator":  true,
+	"nacos":            true,
+	"xxl-job":          true,
+	"minio-console":    true,
+	"ollama":           true,
+	"vllm-gateway":     true,
+	"dify":             true,
+	"langflow":         true,
+	"harbor":           true,
+	"etcd":             true,
+	"consul":           true,
+	"vault":            true,
+	"grafana":          true,
+	"prometheus":       true,
+	"rabbitmq":         true,
+	"activemq":         true,
+	"sonarqube":        true,
+	"nexus":            true,
+	"keycloak":         true,
+	"fortigate-sslvpn": true,
+}
+
 func CurrentPotServiceCodes() []string {
 	seeds := potServiceSeeds()
 	codes := make([]string, 0, len(seeds))
@@ -420,7 +506,7 @@ func IsCurrentPotService(code string) bool {
 }
 
 func IsWebPotService(code string) bool {
-	return code == "http" || code == "https" || code == "web-template" || webTemplateCatalogCodes[code]
+	return code == "http" || code == "https" || code == "web-template" || webTemplateCatalogCodes[code] || pureGoWebPersonaCodes[code]
 }
 
 func potServiceSchema(code string) datatypes.JSON {
@@ -447,6 +533,8 @@ func seedPotServices(db *gorm.DB) error {
 		description := fmt.Sprintf("模拟 %s 的低交互蜜罐服务", seed.name)
 		if webTemplateCatalogCodes[seed.code] {
 			description = fmt.Sprintf("内置高拟真 %s Web 诱捕门户，完整还原真实响应头与多协议凭据捕获", seed.name)
+		} else if pureGoWebPersonaCodes[seed.code] {
+			description = fmt.Sprintf("内置纯 Go %s 中交互诱捕人格服务", seed.name)
 		}
 		item := PotService{Code: seed.code, Name: seed.name, Category: seed.category, Protocol: seed.protocol, DefaultPort: seed.port, Depth: seed.depth, Description: description, ConfigSchema: potServiceSchema(seed.code)}
 		if err := db.Where("code = ?", item.Code).Assign(item).FirstOrCreate(&item).Error; err != nil {

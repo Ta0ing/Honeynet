@@ -6,16 +6,17 @@ import { IconDelete, IconEdit, IconPlus, IconRefresh, IconStop, IconSync } from 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorCode, errorMessage } from '../api';
 import { DEFAULT_DOMAIN_ID, domainLabel, type NetworkDomain } from '../domains';
+import { formatHostPort } from '../presentation';
 import { useAuth } from '../store';
 
 const sessionStateMeta: Record<string, { label: string; color: string }> = {
-  established: { label: 'Established', color: 'green' },
-  connect: { label: 'Connect', color: 'arcoblue' },
-  active: { label: 'Connect', color: 'arcoblue' },
-  opensent: { label: 'Connect', color: 'arcoblue' },
-  openconfirm: { label: 'Connect', color: 'arcoblue' },
-  idle: { label: 'Idle', color: 'gray' },
-  error: { label: 'Error', color: 'red' },
+  established: { label: '已建立', color: 'green' },
+  connect: { label: '连接中', color: 'arcoblue' },
+  active: { label: '尝试连接', color: 'arcoblue' },
+  opensent: { label: '协商中', color: 'arcoblue' },
+  openconfirm: { label: '协商中', color: 'arcoblue' },
+  idle: { label: '空闲', color: 'gray' },
+  error: { label: '连接异常', color: 'red' },
 };
 
 function formatUptime(seconds?: number) {
@@ -33,6 +34,22 @@ function parseCommunities(raw: string): string[] {
     .split(/[\s,，]+/)
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+function isValidHostIPInput(value?: string): boolean {
+  const text = String(value || '').trim();
+  if (!text || text.includes('/')) return false;
+  if (text.includes(':')) return /^[0-9a-fA-F:]+$/.test(text) && !text.includes(':::');
+  const parts = text.split('.');
+  return parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255);
+}
+
+function formatAnnouncedPrefixLabel(prefixes: string[], count: number, peerIP?: string): string {
+  const hasV6 = prefixes.some((p) => p.endsWith('/128') || p.includes(':'));
+  const hasV4 = prefixes.some((p) => p.endsWith('/32') || (!p.includes(':') && p.length > 0));
+  if (hasV6 && hasV4) return `${count} 条 /32·/128`;
+  if (hasV6 || (count === 0 && String(peerIP || '').includes(':'))) return `${count} 条 /128`;
+  return `${count} 条 /32`;
 }
 
 export default function SteeringBgpPanel({
@@ -58,7 +75,7 @@ export default function SteeringBgpPanel({
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const [withdrawTarget, setWithdrawTarget] = useState<any>(null);
-  const [withdrawReason, setWithdrawReason] = useState('紧急止血撤回全部黑洞路由');
+  const [withdrawReason, setWithdrawReason] = useState('紧急撤回全部宣告路由');
   const [withdrawDisable, setWithdrawDisable] = useState(false);
   const [form] = Form.useForm();
   const nextHopMode = Form.useWatch('next_hop_mode', form);
@@ -184,12 +201,12 @@ export default function SteeringBgpPanel({
     mutationFn: (id: string) => api.post<unknown, any>(`/steering/bgp/peers/${encodeURIComponent(id)}/resync`),
     onSuccess: (res: any) => {
       invalidateAll();
-      Message.success(`BGP RIB-Out 重新同步完成（宣告 ${res?.announced ?? 0}，撤回 ${res?.withdrawn ?? 0}）`);
+      Message.success(`BGP 路由重新同步完成（宣告 ${res?.announced ?? 0}，撤回 ${res?.withdrawn ?? 0}）`);
     },
     onError: (e) => {
       const code = errorCode(e);
       if (code === 'BGP_SESSION_NOT_ESTABLISHED') {
-        Message.error('BGP 会话尚未达到 Established 状态，无法同步前缀');
+        Message.error('BGP 会话尚未建立，无法同步路由');
       } else if (code === 'BGP_PEER_DISABLED') {
         Message.error('该 BGP 对等体已停用，请先启用后再同步');
       } else {
@@ -200,13 +217,13 @@ export default function SteeringBgpPanel({
 
   const withdrawAll = useMutation({
     mutationFn: () => api.post<unknown, any>(`/steering/bgp/peers/${encodeURIComponent(withdrawTarget.id)}/withdraw-all`, {
-      reason: withdrawReason.trim() || '紧急止血撤回全部黑洞路由',
+      reason: withdrawReason.trim() || '紧急撤回全部宣告路由',
       disable_peer: withdrawDisable,
     }),
     onSuccess: (res: any) => {
       setWithdrawTarget(null);
       invalidateAll();
-      Message.success(`已撤回 ${res?.withdrawn_count ?? 0} 条 /32 黑洞路由`);
+      Message.success(`已撤回 ${res?.withdrawn_count ?? 0} 条主机路由`);
     },
     onError: (e) => Message.error(errorMessage(e)),
   });
@@ -216,18 +233,19 @@ export default function SteeringBgpPanel({
   const columns: any[] = [
     {
       title: '对等体 / 网络域',
+      width: 166,
       render: (_: unknown, r: any) => <div className="entity-cell">
         <Typography.Text bold>{r.name}</Typography.Text>
-        <Typography.Text type="secondary" code>{r.peer_ip}:{r.peer_port || 179}</Typography.Text>
+        <Typography.Text type="secondary" code style={{ whiteSpace: 'nowrap' }}>{formatHostPort(r.peer_ip, r.peer_port || 179)}</Typography.Text>
         {hasMultiDomain && <Typography.Text type="secondary">{domainLabel(r.network_domain_id, r.network_domain_name, domainMap)}</Typography.Text>}
       </div>,
     },
     {
       title: 'BGP 会话状态',
-      width: 155,
+      width: 152,
       render: (_: unknown, r: any) => {
         const key = String(r.session_state || 'idle').toLowerCase();
-        const meta = sessionStateMeta[key] || { label: r.session_state || 'Idle', color: 'gray' };
+        const meta = sessionStateMeta[key] || { label: r.session_state || '空闲', color: 'gray' };
         return <div className="entity-cell">
           <Space size={4}>
             <Tag size="small" color={meta.color}>{meta.label}</Tag>
@@ -240,7 +258,7 @@ export default function SteeringBgpPanel({
     },
     {
       title: 'ASN / Router ID',
-      width: 190,
+      width: 175,
       render: (_: unknown, r: any) => <div className="entity-cell">
         <span>Local AS <b>{r.local_asn}</b> → Peer AS <b>{r.peer_asn}</b></span>
         <Typography.Text type="secondary" code>RID {r.router_id}</Typography.Text>
@@ -248,44 +266,58 @@ export default function SteeringBgpPanel({
     },
     {
       title: '下一跳与策略属性',
-      width: 235,
-      render: (_: unknown, r: any) => <div className="entity-cell">
-        <Typography.Text type="secondary">
-          {r.next_hop_mode === 'explicit' ? `指定 ${r.explicit_next_hop || '—'}` : '节点地址 (node_ip)'} · LP {r.local_pref ?? 200}
-        </Typography.Text>
-        <Space size={4} wrap>
-          {Array.isArray(r.communities) && r.communities.map((c: string) => <Tag key={c} size="small">{c}</Tag>)}
-          {r.has_md5_password && <Tag size="small" color="arcoblue">TCP MD5</Tag>}
-        </Space>
-      </div>,
+      width: 205,
+      render: (_: unknown, r: any) => {
+        const md5Unsupported = Boolean(r.has_md5_password && r.md5_enforced === false && r.md5_unsupported_reason);
+        return <div className="entity-cell">
+          <Typography.Text type="secondary">
+            {r.next_hop_mode === 'explicit' ? `指定 ${r.explicit_next_hop || '—'}` : '承接节点地址'} · LP {r.local_pref ?? 200}
+          </Typography.Text>
+          <Space size={4} wrap>
+            {Array.isArray(r.communities) && r.communities.map((c: string) => <Tag key={c} size="small">{c}</Tag>)}
+            {r.has_md5_password && (md5Unsupported
+              ? <Tooltip content={r.md5_unsupported_reason}><Tag size="small" color="orange">TCP MD5 未生效</Tag></Tooltip>
+              : <Tag size="small" color="arcoblue">TCP MD5</Tag>)}
+          </Space>
+          {md5Unsupported && <Tooltip content={r.md5_unsupported_reason}>
+            <Typography.Text type="warning" style={{ fontSize: 12 }} ellipsis={{ showTooltip: false }}>{r.md5_unsupported_reason}</Typography.Text>
+          </Tooltip>}
+        </div>;
+      },
     },
     {
-      title: '已宣告 /32 前缀',
-      width: 155,
+      title: '已宣告主机前缀',
+      width: 207,
       render: (_: unknown, r: any) => {
         const list: string[] = Array.isArray(r.announced_prefixes) ? r.announced_prefixes : [];
+        const count = r.announced_count ?? list.length;
         return <Tooltip content={list.length ? list.join(', ') : '当前无已宣告前缀'}>
           <div className="entity-cell">
-            <Tag color={r.announced_count > 0 ? 'arcoblue' : 'gray'}>{r.announced_count ?? list.length} 条 /32</Tag>
-            {list[0] && <Typography.Text type="secondary" code>{list[0]}{list.length > 1 ? ` +${list.length - 1}` : ''}</Typography.Text>}
+            <Tag color={count > 0 ? 'arcoblue' : 'gray'} style={{ alignSelf: 'flex-start' }}>{formatAnnouncedPrefixLabel(list, count, r.peer_ip)}</Tag>
+            {list[0] && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
+                <Typography.Text type="secondary" code style={{ overflowWrap: 'anywhere' }}>{list[0]}</Typography.Text>
+                {list.length > 1 && <Tag size="small" color="gray" style={{ flexShrink: 0 }}>+{list.length - 1}</Tag>}
+              </div>
+            )}
           </div>
         </Tooltip>;
       },
     },
     ...(canOperate ? [{
       title: '操作',
-      width: isAdmin ? 260 : 185,
+      width: isAdmin ? 245 : 175,
       fixed: 'right',
       render: (_: unknown, r: any) => <Space size={4} wrap>
         <Button size="mini" type="text" icon={<IconSync />} loading={resyncPeer.isPending} onClick={() => resyncPeer.mutate(r.id)}>重新同步</Button>
         <Button size="mini" type="text" status="danger" icon={<IconStop />} onClick={() => {
-          setWithdrawReason('紧急止血撤回全部黑洞路由');
+          setWithdrawReason('紧急撤回全部宣告路由');
           setWithdrawDisable(false);
           setWithdrawTarget(r);
         }}>撤回全部路由</Button>
         {isAdmin && <>
           <Button size="mini" type="text" icon={<IconEdit />} onClick={() => openModal(r)}>编辑</Button>
-          <Popconfirm title="确认删除该 BGP 对等体？删除前将优雅撤回所有路由。" onOk={() => removePeer.mutate(r)}>
+          <Popconfirm title="确认删除该 BGP 对等体？删除前将自动撤回所有宣告路由。" onOk={() => removePeer.mutate(r)}>
             <Button size="mini" type="text" status="danger" aria-label="删除 BGP 对等体" icon={<IconDelete />} />
           </Popconfirm>
         </>}
@@ -312,20 +344,38 @@ export default function SteeringBgpPanel({
           data={items}
           columns={columns}
           pagination={false}
-          noDataElement={<Empty description="暂无 BGP /32 黑洞引流对等体" />}
-          scroll={{ x: 1080 }}
+          noDataElement={
+            <Empty
+              description={
+                <Space direction="vertical" size={8} align="center">
+                  <span>暂无 BGP 路由宣告对等体</span>
+                  {isAdmin && (
+                    <Button size="small" type="primary" icon={<IconPlus />} onClick={() => openModal()}>
+                      添加 BGP 对等体
+                    </Button>
+                  )}
+                </Space>
+              }
+            />
+          }
+          scroll={{ x: 1150 }}
         />}
     </div>
 
-    <Modal title={editing ? '编辑 BGP 对等体' : '添加 BGP /32 黑洞引流对等体'} visible={modalOpen} style={{ width: 680 }} onCancel={() => setModalOpen(false)} onOk={() => savePeer.mutate()} confirmLoading={savePeer.isPending}>
-      <Alert type="info" style={{ marginBottom: 14 }} content="系统强制硬锁 IPv4 /32 单主机路由粒度，且宣告前自动校验网络域受保护地址与已知活跃资产。" />
+    <Modal title={editing ? '编辑 BGP 对等体' : '添加 BGP 对等体'} visible={modalOpen} style={{ width: 680 }} onCancel={() => setModalOpen(false)} onOk={() => savePeer.mutate()} confirmLoading={savePeer.isPending}>
+      <Alert type="info" style={{ marginBottom: 14 }} content="仅宣告 IPv4 /32 与 IPv6 /128 单主机路由，宣告前自动校验受保护地址与已知活跃资产。" />
+      {Boolean(editing?.has_md5_password && editing?.md5_enforced === false && editing?.md5_unsupported_reason) && (
+        <Alert type="warning" style={{ marginBottom: 14 }} content={editing.md5_unsupported_reason} />
+      )}
       <Form form={form} layout="vertical">
         <div className="steering-pair">
           <Form.Item label="对等体名称" field="name" rules={[{ required: true }]}><Input placeholder="例如：core-rr-dmz-01" /></Form.Item>
           {hasMultiDomain && <Form.Item label="所属网络域" field="network_domain_id"><Select options={domainOptions} /></Form.Item>}
         </div>
         <div className="steering-pair">
-          <Form.Item label="对等体 IP (Peer IP)" field="peer_ip" rules={[{ required: true }]}><Input placeholder="192.0.2.254" /></Form.Item>
+          <Form.Item label="对等体 IP (Peer IP)" field="peer_ip" rules={[{ required: true }, { validator: (v, cb) => (isValidHostIPInput(v) ? cb() : cb('请输入有效的 IPv4 或 IPv6 单机地址')) }]}>
+            <Input placeholder="192.0.2.254 或 2001:db8::254" />
+          </Form.Item>
           <Form.Item label="端口 (Peer Port)" field="peer_port"><InputNumber min={1} max={65535} style={{ width: '100%' }} /></Form.Item>
         </div>
         <div className="steering-pair">
@@ -334,12 +384,12 @@ export default function SteeringBgpPanel({
         </div>
         <div className="steering-pair">
           <Form.Item label="Router ID" field="router_id" rules={[{ required: true }]}><Input placeholder="192.0.2.10" /></Form.Item>
-          <Form.Item label="下一跳模式 (Next-Hop)" field="next_hop_mode">
-            <Select options={[{ label: '承接节点 IP (node_ip)', value: 'node_ip' }, { label: '显式指定下一跳 (explicit)', value: 'explicit' }]} />
+          <Form.Item label="下一跳模式" field="next_hop_mode">
+            <Select options={[{ label: '承接节点地址', value: 'node_ip' }, { label: '手动指定下一跳', value: 'explicit' }]} />
           </Form.Item>
         </div>
-        {nextHopMode === 'explicit' && <Form.Item label="显式下一跳 IP" field="explicit_next_hop" rules={[{ required: true }]}>
-          <Input placeholder="192.0.2.12" />
+        {nextHopMode === 'explicit' && <Form.Item label="显式下一跳 IP" field="explicit_next_hop" rules={[{ required: true }, { validator: (v, cb) => (isValidHostIPInput(v) ? cb() : cb('请输入有效的 IPv4 或 IPv6 下一跳地址')) }]}>
+          <Input placeholder="192.0.2.12 或 2001:db8::12" />
         </Form.Item>}
         <div className="steering-pair">
           <Form.Item label="Communities（逗号分隔）" field="communities_text"><Input placeholder="65000:666" /></Form.Item>
@@ -363,7 +413,7 @@ export default function SteeringBgpPanel({
     </Modal>
 
     <Modal
-      title={`紧急撤回全部黑洞路由 · ${withdrawTarget?.name || ''}`}
+      title={`紧急撤回全部宣告路由 · ${withdrawTarget?.name || ''}`}
       visible={Boolean(withdrawTarget)}
       onCancel={() => setWithdrawTarget(null)}
       onOk={() => withdrawAll.mutate()}
@@ -372,7 +422,7 @@ export default function SteeringBgpPanel({
       confirmLoading={withdrawAll.isPending}
     >
       <Space direction="vertical" style={{ width: '100%' }} size={12}>
-        <Alert type="warning" content="将立即向 BGP 对等体发送全量 Withdrawn Routes 并清空当前 RIB-Out 宣告。" />
+        <Alert type="warning" content="将立即向 BGP 对等体撤回全部已宣告主机路由。" />
         <div>
           <Typography.Text style={{ display: 'block', marginBottom: 6 }}>撤回原因</Typography.Text>
           <Input value={withdrawReason} onChange={setWithdrawReason} />

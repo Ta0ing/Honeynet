@@ -269,14 +269,14 @@ export default function SteeringWafTab({ domainFilter, hasMultiDomain, domainMap
         network_domain_id: v.network_domain_id || domainFilter || undefined,
         kill_switch: v.kill_switch !== false,
         revoke_active: v.revoke_active !== false,
-        reason: v.reason?.trim() || '控制台紧急熔断',
+        reason: v.reason?.trim() || '控制台紧急停用',
       });
     },
     onSuccess: (_, vars) => {
       setKillVisible(false);
       killForm.resetFields();
       invalidateAll();
-      Message.warning(vars?.kill_switch === false ? '已解除熔断' : '已执行紧急熔断');
+      Message.warning(vars?.kill_switch === false ? '已恢复牵引' : '已紧急停用');
     },
     onError: (e) => Message.error(errorMessage(e)),
   });
@@ -391,7 +391,7 @@ export default function SteeringWafTab({ domainFilter, hasMultiDomain, domainMap
   ];
 
   const connectorColumns: any[] = [
-    { title: '连接器', render: (_: unknown, r: any) => <div className="entity-cell">
+    { title: '连接器', width: 190, render: (_: unknown, r: any) => <div className="entity-cell">
       <Space size={6}><Typography.Text bold>{r.name}</Typography.Text><Tag size="small">{kindLabels[r.kind] || r.kind}</Tag></Space>
       {hasMultiDomain && <Typography.Text type="secondary">{domainLabel(r.network_domain_id, r.network_domain_name, domainMap)}</Typography.Text>}
     </div> },
@@ -399,12 +399,12 @@ export default function SteeringWafTab({ domainFilter, hasMultiDomain, domainMap
       <span>{syncModeLabels[r.sync_mode] || r.sync_mode}</span>
       <Typography.Text type="secondary">{r.require_signature ? 'HMAC 强制验签' : '可信 CIDR 模式'}</Typography.Text>
     </div> },
-    { title: '目标蜜罐上游', render: (_: unknown, r: any) => <Typography.Text code>{r.target_upstream || r.target_pot_id || '—'}</Typography.Text> },
+    { title: '目标蜜罐上游', width: 225, render: (_: unknown, r: any) => <Typography.Text code style={{ whiteSpace: 'nowrap' }}>{r.target_upstream || r.target_pot_id || '—'}</Typography.Text> },
     { title: '最近拉取', width: 170, render: (_: unknown, r: any) => r.last_pull_at
       ? <div className="entity-cell"><span>{formatTime(r.last_pull_at)}</span><Typography.Text type="secondary" code>{r.last_pull_ip || ''}</Typography.Text></div>
       : <Typography.Text type="secondary">尚未拉取</Typography.Text> },
-    { title: '状态 / 熔断', width: 120, render: (_: unknown, r: any) => r.kill_switch
-      ? <Tag color="red">已熔断</Tag>
+    { title: '状态', width: 120, render: (_: unknown, r: any) => r.kill_switch
+      ? <Tag color="red">已紧急停用</Tag>
       : <Tag color={r.enabled ? 'green' : 'gray'}>{r.enabled ? '运行中' : '已停用'}</Tag> },
     { title: '操作', width: isAdmin ? 290 : 120, fixed: 'right', render: (_: unknown, r: any) => <Space size={4} wrap>
       {canOperate && <Button size="mini" type="text" icon={<IconCode />} onClick={() => setSnippetTarget(r)}>接入代码</Button>}
@@ -444,20 +444,70 @@ export default function SteeringWafTab({ domainFilter, hasMultiDomain, domainMap
         {canOperate && <Button size="small" status="danger" icon={<IconStop />} onClick={() => {
           killForm.setFieldsValue({ connector_id: undefined, kill_switch: true, revoke_active: true, reason: '紧急旁路恢复直连' });
           setKillVisible(true);
-        }}>紧急熔断</Button>}
+        }}>紧急停用</Button>}
       </Space>
     </div>
 
     <div className="table-panel">
       {view === 'leases' && (leases.isError
         ? <Alert type="warning" content="牵引租约暂不可用，请稍后刷新。" style={{ margin: 12 }} />
-        : <Table rowKey="id" loading={leases.isLoading} data={leaseItems} columns={leaseColumns} pagination={{ pageSize: 15 }} noDataElement={<Empty description="暂无牵引租约" />} scroll={{ x: 960 }} />)}
+        : <Table rowKey="id" loading={leases.isLoading} data={leaseItems} columns={leaseColumns} pagination={{ pageSize: 15 }} noDataElement={
+          <Empty
+            description={
+              <Space direction="vertical" size={8} align="center">
+                <span>{(leaseStatus !== 'active' || attackerFilter.trim()) ? '没有符合筛选条件的牵引租约' : '暂无牵引租约'}</span>
+                <Space wrap>
+                  {(leaseStatus !== 'active' || attackerFilter.trim()) && (
+                    <Button size="small" onClick={() => { setLeaseStatus('active'); setAttackerFilter(''); }}>重置筛选</Button>
+                  )}
+                  {canOperate && (
+                    <Button size="small" type="primary" icon={<IconPlus />} onClick={() => {
+                      leaseForm.setFieldsValue({ network_domain_id: domainFilter || DEFAULT_DOMAIN_ID, connector_id: connItems[0]?.id, ttl_seconds: 3600 });
+                      setLeaseVisible(true);
+                    }}>
+                      手动牵引
+                    </Button>
+                  )}
+                  {isAdmin && !connItems.length && (
+                    <Button size="small" onClick={() => setView('connectors')}>配置 WAF 连接器</Button>
+                  )}
+                </Space>
+              </Space>
+            }
+          />
+        } scroll={{ x: 960 }} />)}
       {view === 'policies' && (policies.isError
         ? <Alert type="warning" content="牵引策略暂不可用。" style={{ margin: 12 }} />
-        : <Table rowKey="id" loading={policies.isLoading} data={policyItems} columns={policyColumns} pagination={{ pageSize: 15 }} noDataElement={<Empty description="暂无牵引策略" />} scroll={{ x: 860 }} />)}
+        : <Table rowKey="id" loading={policies.isLoading} data={policyItems} columns={policyColumns} pagination={{ pageSize: 15 }} noDataElement={
+          <Empty
+            description={
+              <Space direction="vertical" size={8} align="center">
+                <span>暂无牵引策略</span>
+                {isAdmin && (
+                  <Button size="small" type="primary" icon={<IconPlus />} onClick={() => openPolicyModal()}>
+                    新建策略
+                  </Button>
+                )}
+              </Space>
+            }
+          />
+        } scroll={{ x: 860 }} />)}
       {view === 'connectors' && (connectors.isError
         ? <Alert type="warning" content="WAF 连接器暂不可用。" style={{ margin: 12 }} />
-        : <Table rowKey="id" loading={connectors.isLoading} data={connItems} columns={connectorColumns} pagination={false} noDataElement={<Empty description="暂无 WAF 连接器，请先创建连接器并复制接入代码" />} scroll={{ x: 1020 }} />)}
+        : <Table rowKey="id" loading={connectors.isLoading} data={connItems} columns={connectorColumns} pagination={false} noDataElement={
+          <Empty
+            description={
+              <Space direction="vertical" size={8} align="center">
+                <span>暂无 WAF 连接器，请先创建连接器并复制接入代码</span>
+                {isAdmin && (
+                  <Button size="small" type="primary" icon={<IconPlus />} onClick={() => openConnModal()}>
+                    新建连接器
+                  </Button>
+                )}
+              </Space>
+            }
+          />
+        } scroll={{ x: 1160 }} />)}
     </div>
 
     <Drawer title={`${snippetTarget?.name || 'WAF'} · 接入代码`} width={640} visible={Boolean(snippetTarget)} footer={null} onCancel={() => setSnippetTarget(null)} unmountOnExit>
@@ -554,12 +604,12 @@ export default function SteeringWafTab({ domainFilter, hasMultiDomain, domainMap
       </Form>
     </Modal>
 
-    <Modal title="紧急熔断（Kill-Switch）" visible={killVisible} onCancel={() => setKillVisible(false)} onOk={() => triggerKillSwitch.mutate(undefined)} okButtonProps={{ status: 'danger' }} okText="确认熔断" confirmLoading={triggerKillSwitch.isPending}>
-      <Alert type="warning" style={{ marginBottom: 14 }} content="开启熔断后，对应 WAF 连接器的 Pull Feed 将立即返回空集合并附加 X-Honeynet-Kill-Switch: 1，确保业务流量直接放行回源。" />
+    <Modal title="紧急停用" visible={killVisible} onCancel={() => setKillVisible(false)} onOk={() => triggerKillSwitch.mutate(undefined)} okButtonProps={{ status: 'danger' }} okText="确认停用" confirmLoading={triggerKillSwitch.isPending}>
+      <Alert type="warning" style={{ marginBottom: 14 }} content="启用紧急停用后，对应 WAF 连接器的拉取列表将立即返回空集合并附加停用响应头，确保业务流量直接放行回源。" />
       <Form form={killForm} layout="vertical">
-        <Form.Item label="作用连接器（留空按当前网络域全部熔断）" field="connector_id"><Select allowClear placeholder="全部连接器" options={connItems.map((c) => ({ label: c.name, value: c.id }))} /></Form.Item>
+        <Form.Item label="作用连接器（留空按当前网络域全部停用）" field="connector_id"><Select allowClear placeholder="全部连接器" options={connItems.map((c) => ({ label: c.name, value: c.id }))} /></Form.Item>
         <Form.Item label="同时吊销当前生效租约" field="revoke_active" triggerPropName="checked"><Switch /></Form.Item>
-        <Form.Item label="熔断说明" field="reason"><Input placeholder="业务误报紧急旁路" /></Form.Item>
+        <Form.Item label="停用说明" field="reason"><Input placeholder="业务误报紧急旁路" /></Form.Item>
       </Form>
     </Modal>
   </>;

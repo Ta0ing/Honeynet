@@ -3,9 +3,12 @@ package httpapi
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
+	"slices"
 	"strings"
 	"time"
 
@@ -82,7 +85,7 @@ func (a *API) listNodes(c *gin.Context) {
 		q = q.Where("name LIKE ? OR ip LIKE ?", like, like)
 	}
 	if dID := queryDomainFilter(c); dID != "" {
-		hasBindingsTable := a.db.Migrator().HasTable(&store.NodeDomainBinding{})
+		hasBindingsTable := dbHasTable(a.db, &store.NodeDomainBinding{})
 		if dID == store.DefaultNetworkDomainID {
 			if hasBindingsTable {
 				q = q.Where("(primary_domain_id = '' OR primary_domain_id = ? OR id IN (?))", dID,
@@ -140,6 +143,80 @@ func (a *API) getNode(c *gin.Context) {
 	ok(c, gin.H{"node": enriched[0], "server_time": now, "pot_count": potCount, "event_count": eventCount})
 }
 
+func normalizeNodeRole(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", protocol.AgentRoleFull:
+		return protocol.AgentRoleFull, true
+	case protocol.AgentRoleEdgeLite:
+		return protocol.AgentRoleEdgeLite, true
+	case protocol.AgentRoleSandbox:
+		return protocol.AgentRoleSandbox, true
+	default:
+		return "", false
+	}
+}
+
+func collectSandboxSANs(node store.Node, extraIPs []string, ifaces []protocol.NetworkInterface, existingCert *x509.Certificate) []string {
+	var out []string
+	add := func(raw string) {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return
+		}
+		if ip := net.ParseIP(raw); ip != nil {
+			if ip.IsUnspecified() || ip.IsMulticast() {
+				return
+			}
+			canon := ip.String()
+			if !slices.Contains(out, canon) {
+				out = append(out, canon)
+			}
+			return
+		}
+		if !slices.Contains(out, raw) {
+			out = append(out, raw)
+		}
+	}
+	if existingCert != nil {
+		for _, ip := range existingCert.IPAddresses {
+			add(ip.String())
+		}
+		for _, dns := range existingCert.DNSNames {
+			add(dns)
+		}
+	}
+	add(node.IP)
+	add(node.PublicIP)
+	var pubIPs, privIPs []string
+	if len(node.PublicIPs) > 0 {
+		_ = json.Unmarshal(node.PublicIPs, &pubIPs)
+	}
+	if len(node.PrivateIPs) > 0 {
+		_ = json.Unmarshal(node.PrivateIPs, &privIPs)
+	}
+	for _, ip := range append(pubIPs, privIPs...) {
+		add(ip)
+	}
+	for _, ip := range extraIPs {
+		add(ip)
+	}
+	for _, nic := range ifaces {
+		for _, cidr := range append(nic.IPv4CIDRs, nic.IPv6CIDRs...) {
+			if host, _, ok := strings.Cut(strings.TrimSpace(cidr), "/"); ok && host != "" {
+				add(host)
+			}
+		}
+	}
+	return out
+}
+
+func (a *API) issueNodeEnrollment(node store.Node, role string, extraIPs []string, ifaces []protocol.NetworkInterface, existingCert *x509.Certificate) (nodepki.Enrollment, error) {
+	if role == protocol.AgentRoleSandbox || nodepki.IsSandboxCertificate(existingCert) {
+		return a.pki.IssueSandboxNode(node.ID, node.Name, collectSandboxSANs(node, extraIPs, ifaces, existingCert))
+	}
+	return a.pki.IssueNode(node.ID, node.Name)
+}
+
 func (a *API) createNode(c *gin.Context) {
 	var req struct {
 		Name            string `json:"name" binding:"required"`
@@ -148,11 +225,17 @@ func (a *API) createNode(c *gin.Context) {
 		AddressMode     string `json:"address_mode"`
 		OS              string `json:"os"`
 		Arch            string `json:"arch"`
+		Role            string `json:"role"`
 		PrimaryDomainID string `json:"primary_domain_id"`
 		NetworkDomainID string `json:"network_domain_id"`
 	}
 	if c.ShouldBindJSON(&req) != nil {
 		fail(c, 400, "INVALID_ARGUMENT", "节点名称不能为空")
+		return
+	}
+	role, roleOK := normalizeNodeRole(req.Role)
+	if !roleOK {
+		fail(c, 400, "INVALID_NODE_ROLE", "节点角色仅支持 full、edge_lite 或 sandbox")
 		return
 	}
 	primaryDomain := strings.TrimSpace(req.PrimaryDomainID)
@@ -171,7 +254,7 @@ func (a *API) createNode(c *gin.Context) {
 	if strings.TrimSpace(addressMode) == "" && strings.TrimSpace(req.IP) != "" {
 		addressMode = nodeAddressCustom
 	}
-	node := store.Node{Base: store.NewBase(), Name: req.Name, GroupName: req.Group, PrimaryDomainID: storedDomain, OS: req.OS, Arch: req.Arch, Status: "offline", Labels: datatypes.JSON("{}"), PublicIPs: encodeNodeIPs(nil), PrivateIPs: encodeNodeIPs(nil)}
+	node := store.Node{Base: store.NewBase(), Name: req.Name, GroupName: req.Group, Role: role, PrimaryDomainID: storedDomain, OS: req.OS, Arch: req.Arch, Status: "offline", Labels: datatypes.JSON("{}"), PublicIPs: encodeNodeIPs(nil), PrivateIPs: encodeNodeIPs(nil)}
 	if err := configureNodeAddress(&node, addressMode, req.IP); err != nil {
 		fail(c, 400, "INVALID_NODE_ADDRESS", err.Error())
 		return
@@ -180,6 +263,7 @@ func (a *API) createNode(c *gin.Context) {
 		fail(c, 500, "CREATE_FAILED", "创建节点失败")
 		return
 	}
+	invalidateAllDomainProtectedSetCaches(a.db)
 	senseConfig := store.NewNodeSenseConfig(node.ID)
 	if a.db.Create(&senseConfig).Error != nil {
 		fail(c, 500, "CREATE_FAILED", "初始化节点感知配置失败")
@@ -193,7 +277,7 @@ func (a *API) createNode(c *gin.Context) {
 	}
 	relay := a.nodeRelayMeta(node)
 	agentURL := a.effectiveAgentURL(relay)
-	created(c, gin.H{"node": node, "registration_token": token, "expires_at": node.TokenExpiresAt, "agent_url": agentURL, "ca_sha256": a.pki.CAFingerprint(), "mtls": true, "install_command": a.installCommandWithRelay(node.ID, token, relay), "install_commands": a.installCommandsWithRelay(node.ID, token, relay)})
+	created(c, gin.H{"node": node, "registration_token": token, "expires_at": node.TokenExpiresAt, "agent_url": agentURL, "ca_sha256": a.pki.CAFingerprint(), "mtls": true, "install_command": a.installCommandWithRelayAndRole(node.ID, token, relay, node.Role), "install_commands": a.installCommandsWithRelayAndRole(node.ID, token, relay, node.Role)})
 }
 
 func (a *API) updateNode(c *gin.Context) {
@@ -207,6 +291,7 @@ func (a *API) updateNode(c *gin.Context) {
 		Group           *string         `json:"group"`
 		IP              *string         `json:"ip"`
 		AddressMode     *string         `json:"address_mode"`
+		Role            *string         `json:"role"`
 		PrimaryDomainID *string         `json:"primary_domain_id"`
 		NetworkDomainID *string         `json:"network_domain_id"`
 		Labels          json.RawMessage `json:"labels"`
@@ -216,6 +301,14 @@ func (a *API) updateNode(c *gin.Context) {
 		return
 	}
 	updates := map[string]any{}
+	if req.Role != nil {
+		role, roleOK := normalizeNodeRole(*req.Role)
+		if !roleOK {
+			fail(c, 400, "INVALID_NODE_ROLE", "节点角色仅支持 full、edge_lite 或 sandbox")
+			return
+		}
+		updates["role"] = role
+	}
 	if req.Name != nil {
 		name := strings.TrimSpace(*req.Name)
 		if name == "" {
@@ -268,6 +361,9 @@ func (a *API) updateNode(c *gin.Context) {
 		fail(c, 500, "UPDATE_FAILED", "更新节点失败")
 		return
 	}
+	if len(updates) > 0 {
+		invalidateAllDomainProtectedSetCaches(a.db)
+	}
 	a.db.First(&item, "id = ?", item.ID)
 	ok(c, item)
 }
@@ -299,6 +395,7 @@ func (a *API) deleteNode(c *gin.Context) {
 	_ = a.db.Delete(&store.NodeDomainBinding{}, "node_id = ?", item.ID).Error
 	a.db.Delete(&store.NodeSenseConfig{}, "node_id = ?", item.ID)
 	a.db.Delete(&item)
+	invalidateAllDomainProtectedSetCaches(a.db)
 	okEmpty(c)
 }
 
@@ -319,6 +416,7 @@ func (a *API) registerAgent(c *gin.Context) {
 		Domain            string                      `json:"domain"`
 		OS                string                      `json:"os"`
 		Arch              string                      `json:"arch"`
+		Role              string                      `json:"role"`
 	}
 	if c.ShouldBindJSON(&req) != nil {
 		fail(c, 400, "INVALID_ARGUMENT", "节点信息格式错误")
@@ -327,6 +425,15 @@ func (a *API) registerAgent(c *gin.Context) {
 	if len(req.Version) > 64 || len(req.OS) > 64 || len(req.Arch) > 64 || len(req.IPs) > 128 || len(req.Interfaces) > 64 {
 		fail(c, 400, "INVALID_ARGUMENT", "节点信息字段超过允许范围")
 		return
+	}
+	requestedRole := ""
+	if strings.TrimSpace(req.Role) != "" {
+		r, roleOK := normalizeNodeRole(req.Role)
+		if !roleOK {
+			fail(c, 400, "INVALID_NODE_ROLE", "节点角色仅支持 full、edge_lite 或 sandbox")
+			return
+		}
+		requestedRole = r
 	}
 	reportedIPs := req.IPs
 	if req.IP != "" {
@@ -344,16 +451,24 @@ func (a *API) registerAgent(c *gin.Context) {
 		if len(expected) != len(sum) || subtle.ConstantTimeCompare(expected, sum[:]) != 1 || node.TokenExpiresAt == nil || node.TokenExpiresAt.Before(time.Now()) {
 			return errInvalidRegistrationToken
 		}
-		issued, err := a.pki.IssueNode(node.ID, node.Name)
+		mergeNodeAddressReport(&node, observedIP, reportedIPs)
+		effectiveRole := node.Role
+		if requestedRole != "" {
+			effectiveRole = requestedRole
+			node.Role = requestedRole
+		}
+		if effectiveRole == "" {
+			effectiveRole = protocol.AgentRoleFull
+		}
+		issued, err := a.issueNodeEnrollment(node, effectiveRole, append(append([]string(nil), reportedIPs...), observedIP), req.Interfaces, nil)
 		if err != nil {
 			return err
 		}
 		now := time.Now()
 		hasCurrentCertificate := node.CertificateSerial != "" && node.CertificateExpiresAt != nil && node.CertificateExpiresAt.After(now)
-		mergeNodeAddressReport(&node, observedIP, reportedIPs)
 		updates := map[string]any{
 			"registration_token_hash": "", "agent_token_hash": "", "token_expires_at": nil,
-			"version": req.Version, "ip": node.IP, "address_mode": node.AddressMode, "public_ip": node.PublicIP, "public_ips": node.PublicIPs, "private_ips": node.PrivateIPs, "os": req.OS, "arch": req.Arch,
+			"version": req.Version, "role": effectiveRole, "ip": node.IP, "address_mode": node.AddressMode, "public_ip": node.PublicIP, "public_ips": node.PublicIPs, "private_ips": node.PrivateIPs, "os": req.OS, "arch": req.Arch,
 			"transport_mode": normalizeTransportMode(req.TransportMode),
 		}
 		if len(req.Interfaces) > 0 {
@@ -472,7 +587,11 @@ func (a *API) mtlsAuth() gin.HandlerFunc {
 
 func (a *API) renewAgentCertificate(c *gin.Context) {
 	node := c.MustGet("agent.node").(store.Node)
-	enrollment, err := a.pki.IssueNode(node.ID, node.Name)
+	var existingCert *x509.Certificate
+	if c.Request.TLS != nil && len(c.Request.TLS.PeerCertificates) > 0 {
+		existingCert = c.Request.TLS.PeerCertificates[0]
+	}
+	enrollment, err := a.issueNodeEnrollment(node, node.Role, nil, nil, existingCert)
 	if err != nil {
 		fail(c, 500, "CERTIFICATE_ERROR", "节点证书续期失败")
 		return

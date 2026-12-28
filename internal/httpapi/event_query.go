@@ -170,16 +170,19 @@ func filterEventProvenanceSQL(q *gorm.DB, db *gorm.DB, ingressMode, domainID str
 		q = q.Where("tags LIKE ?", `%"`+protocol.TagWAFTraction+`"%`)
 	case protocol.IngressDarkIPMigration:
 		q = q.Where("tags LIKE ?", `%"`+protocol.TagDarkIPMigration+`"%`)
+	case protocol.IngressEdgeForward:
+		q = q.Where("(tags LIKE ? OR tags LIKE ? OR payload LIKE ?)",
+			`%"`+protocol.TagEdgeForward+`"%`, `%"`+protocol.IngressEdgeForward+`"%`, `%"ingress_mode":"`+protocol.IngressEdgeForward+`"%`)
 	case protocol.IngressDirect:
-		q = q.Where("(tags IS NULL OR (tags NOT LIKE ? AND tags NOT LIKE ?))",
-			`%"`+protocol.TagWAFTraction+`"%`, `%"`+protocol.TagDarkIPMigration+`"%`)
+		q = q.Where("(tags IS NULL OR (tags NOT LIKE ? AND tags NOT LIKE ? AND tags NOT LIKE ? AND tags NOT LIKE ?))",
+			`%"`+protocol.TagWAFTraction+`"%`, `%"`+protocol.TagDarkIPMigration+`"%`, `%"`+protocol.TagEdgeForward+`"%`, `%"`+protocol.IngressEdgeForward+`"%`)
 	}
 	if domainID == "" {
 		return q
 	}
 	domainTag := `%"` + protocol.DomainTagPrefix + domainID + `"%`
 	anyDomainTag := `%"` + protocol.DomainTagPrefix + `%`
-	hasNodesTable := db != nil && db.Migrator().HasTable(&store.Node{})
+	hasNodesTable := db != nil && dbHasTable(db, &store.Node{})
 	if domainID == store.DefaultNetworkDomainID {
 		if hasNodesTable {
 			q = q.Where("(tags LIKE ? OR ((tags IS NULL OR tags NOT LIKE ?) AND node_id NOT IN (?)))",
@@ -210,7 +213,7 @@ type analyticsEventPostFilter struct {
 
 func (a *API) listAnalyticsEventsFiltered(ctx context.Context, base analytics.EventFilter, pagination eventPagination, filter analyticsEventPostFilter) ([]store.AttackEvent, uint64, bool, *analytics.Cursor, error) {
 	nodeDomains := map[string]eventNodeView{}
-	if (filter.ingressMode != "" || filter.domainID != "") && a.db != nil && a.db.Migrator().HasTable(&store.Node{}) {
+	if (filter.ingressMode != "" || filter.domainID != "") && a.db != nil && dbHasTable(a.db, &store.Node{}) {
 		var nodes []eventNodeView
 		if a.db.Unscoped().Model(&store.Node{}).Select("id", "name", "ip", "public_ip", "primary_domain_id").Scan(&nodes).Error == nil {
 			for _, n := range nodes {

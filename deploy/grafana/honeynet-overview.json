@@ -1,0 +1,269 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_PROMETHEUS",
+      "label": "Prometheus",
+      "description": "Prometheus datasource scraping Honeynet /metrics",
+      "type": "datasource",
+      "pluginId": "prometheus",
+      "pluginName": "Prometheus"
+    }
+  ],
+  "__requires": [
+    {
+      "type": "grafana",
+      "id": "grafana",
+      "name": "Grafana",
+      "version": "10.0.0"
+    },
+    {
+      "type": "datasource",
+      "id": "prometheus",
+      "name": "Prometheus",
+      "version": "1.0.0"
+    }
+  ],
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Ingest & Queue",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Ingest WAL Usage vs Capacity",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 1 },
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "expr": "honeynet_ingest_wal_used_bytes", "legendFormat": "used" },
+        { "refId": "B", "expr": "honeynet_ingest_wal_capacity_bytes", "legendFormat": "capacity" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Ingest Ack Latency (p95 / p50)",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 1 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "expr": "histogram_quantile(0.95, sum(rate(honeynet_ingest_ack_latency_seconds_bucket[5m])) by (le))", "legendFormat": "p95" },
+        { "refId": "B", "expr": "histogram_quantile(0.50, sum(rate(honeynet_ingest_ack_latency_seconds_bucket[5m])) by (le))", "legendFormat": "p50" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Agent Queue & Throttled Events",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 1 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "expr": "honeynet_agent_queued_events", "legendFormat": "agent_queued" },
+        { "refId": "B", "expr": "rate(honeynet_node_throttled_events_total[5m])", "legendFormat": "throttled/s" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "row",
+      "title": "Storage & Artifact Vault",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 9 },
+      "panels": []
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "ClickHouse Batch Size & Flush Errors",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 10 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "expr": "honeynet_clickhouse_batch_size", "legendFormat": "batch_rows" },
+        { "refId": "B", "expr": "rate(honeynet_clickhouse_flush_errors_total[5m])", "legendFormat": "flush_errors/s" }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Artifact Vault Usage vs Quota",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 10 },
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "expr": "honeynet_vault_used_bytes", "legendFormat": "used" },
+        { "refId": "B", "expr": "honeynet_vault_quota_bytes", "legendFormat": "quota" }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "row",
+      "title": "Deception, Steering & Convergence",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 18 },
+      "panels": []
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Active Attack Episodes by Stage",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 19 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "expr": "honeynet_episodes_active", "legendFormat": "{{stage}}" }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "Signal Convergence Ratio",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 8, "w": 4, "x": 8, "y": 19 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "expr": "honeynet_signal_convergence_ratio", "legendFormat": "ratio" }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "BGP Peers & Announced Prefixes",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 19 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "expr": "honeynet_bgp_peers_state", "legendFormat": "state={{state}}" },
+        { "refId": "B", "expr": "honeynet_bgp_announced_prefixes", "legendFormat": "prefixes" }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Dark-IP & Response Leases Active",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 8, "w": 6, "x": 18, "y": 19 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "expr": "honeynet_darkip_leases_active", "legendFormat": "darkip" },
+        { "refId": "B", "expr": "honeynet_response_leases_active", "legendFormat": "response={{action}}" }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "row",
+      "title": "Self-Health & Backup",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 27 },
+      "panels": []
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "DB Connection Pool",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 28 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "expr": "honeynet_db_pool_open_connections", "legendFormat": "open" },
+        { "refId": "B", "expr": "honeynet_db_pool_in_use", "legendFormat": "in_use" },
+        { "refId": "C", "expr": "honeynet_db_pool_idle", "legendFormat": "idle" },
+        { "refId": "D", "expr": "rate(honeynet_db_pool_wait_count_total[5m])", "legendFormat": "waits/s" }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Server RSS & Offline Nodes",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 28 },
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [
+        {
+          "matcher": { "id": "byName", "options": "nodes_offline_over_5m" },
+          "properties": [{ "id": "unit", "value": "short" }]
+        }
+      ] },
+      "targets": [
+        { "refId": "A", "expr": "honeynet_process_rss_bytes", "legendFormat": "rss_bytes" },
+        { "refId": "B", "expr": "honeynet_nodes_offline_over_5m", "legendFormat": "nodes_offline_over_5m" }
+      ]
+    },
+    {
+      "id": 16,
+      "type": "stat",
+      "title": "TLS Cert Expiry (Days)",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 4, "w": 8, "x": 16, "y": 28 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "d",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "yellow", "value": 7 },
+              { "color": "green", "value": 14 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        { "refId": "A", "expr": "honeynet_tls_cert_expiry_days", "legendFormat": "{{cert}}" }
+      ]
+    },
+    {
+      "id": 17,
+      "type": "stat",
+      "title": "Backup Health & Last Success",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 4, "w": 8, "x": 16, "y": 32 },
+      "fieldConfig": {
+        "defaults": { "unit": "short" },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "last_success" },
+            "properties": [{ "id": "unit", "value": "dateTimeFromNow" }]
+          }
+        ]
+      },
+      "targets": [
+        { "refId": "A", "expr": "honeynet_backup_ok", "legendFormat": "backup_ok" },
+        { "refId": "B", "expr": "honeynet_backup_last_success_timestamp_seconds * 1000", "legendFormat": "last_success" }
+      ]
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["honeynet", "security", "observability"],
+  "templating": {
+    "list": [
+      {
+        "name": "DS_PROMETHEUS",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "refresh": 1
+      }
+    ]
+  },
+  "time": { "from": "now-6h", "to": "now" },
+  "timezone": "browser",
+  "title": "Honeynet Overview",
+  "uid": "honeynet-overview",
+  "version": 1
+}

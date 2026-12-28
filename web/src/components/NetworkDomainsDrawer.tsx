@@ -133,7 +133,7 @@ function DomainEditor({ draft, onChange, onCancel, onSuccess }: {
     <label>网段 CIDR（每行或逗号分隔）
       <Input.TextArea autoSize={{ minRows: 2, maxRows: 4 }} value={draft.cidrs} placeholder={'192.0.2.0/24\n2001:db8:1::/64'} onChange={(cidrs) => onChange({ ...draft, cidrs })} />
     </label>
-    <label>受保护关键地址（永不作为 WAF 牵引或空闲 IP 迁移目标）
+    <label>受保护关键地址（永不作为 WAF 牵引或空闲 IP 引流目标）
       <Input.TextArea autoSize={{ minRows: 3, maxRows: 6 }} value={draft.protected_addrs} placeholder={'192.0.2.1\n192.0.2.2/31'} onChange={(protected_addrs) => onChange({ ...draft, protected_addrs })} />
     </label>
     <div className="nd-pair">
@@ -208,7 +208,7 @@ function AssetImporter({ state, onChange, onClose }: {
       <Input.TextArea rows={7} value={state.addresses} placeholder={'192.0.2.10\n192.0.2.20'}
         onChange={(addresses) => onChange({ ...state, addresses, receipt: undefined })} />
     </label>
-    <input hidden ref={fileRef} type="file" accept=".txt,.csv,.json" onChange={(e) => {
+    <input hidden ref={fileRef} type="file" accept=".txt,.csv,.json" aria-label="导入已知活跃资产文件" onChange={(e) => {
       const f = e.target.files?.[0];
       e.target.value = '';
       if (f) void handleFile(f);

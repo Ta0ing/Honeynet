@@ -26,9 +26,11 @@ func (a *API) wafIntegrationRoutes(v1 *gin.RouterGroup) {
 	waf.GET("/feed", a.handleWAFFeed)
 }
 
+var errReplayedTrigger = errors.New("replayed trigger event id")
+
 func isIPInProxyList(remoteIP string, rawCIDRs []string) bool {
 	if len(rawCIDRs) == 0 {
-		return true
+		return false
 	}
 	addr, err := netip.ParseAddr(strings.TrimSpace(remoteIP))
 	if err != nil {
@@ -67,7 +69,7 @@ func (a *API) handleWAFTrigger(c *gin.Context) {
 
 	trustedCIDRs := decodeStringArray(conn.TrustedProxyCIDRs)
 	remoteIP := requestRemoteIP(c.Request)
-	if len(trustedCIDRs) > 0 && remoteIP != "" && !isIPInProxyList(remoteIP, trustedCIDRs) {
+	if !isIPInProxyList(remoteIP, trustedCIDRs) {
 		fail(c, http.StatusForbidden, "UNTRUSTED_WAF_SOURCE", "请求来源不在连接器可信代理网段内")
 		return
 	}
@@ -88,7 +90,11 @@ func (a *API) handleWAFTrigger(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "INVALID_IDEMPOTENCY_KEY", "Idempotency-Key 须为规范的 UUID")
 		return
 	}
-	secrets := decodeTractionSecrets(conn.Config)
+	secrets, decErr := a.decodeTractionSecrets(conn.Config)
+	if decErr != nil {
+		fail(c, http.StatusInternalServerError, "DECRYPT_FAILED", "连接器凭据解密失败")
+		return
+	}
 	if err := steering.VerifyWebhookNotice(
 		secrets.InboundSecret,
 		strings.TrimSpace(c.GetHeader("X-Honeynet-Timestamp")),
@@ -159,7 +165,19 @@ func (a *API) handleWAFTrigger(c *gin.Context) {
 	var lease store.TractionLease
 	var isNew bool
 	cid := conn.ID
+	now := time.Now().UTC()
 	err = db.Transaction(func(tx *gorm.DB) error {
+		var replayed int64
+		replaySince := now.Add(-5 * time.Minute)
+		if err := tx.Model(&store.TractionLease{}).
+			Where("connector_id = ? AND trigger_event_id = ? AND (created_at >= ? OR (active_slot IS NOT NULL AND expires_at > ?))",
+				conn.ID, idemKey, replaySince, now).
+			Count(&replayed).Error; err != nil {
+			return err
+		}
+		if replayed > 0 {
+			return errReplayedTrigger
+		}
 		var txErr error
 		lease, isNew, txErr = a.upsertActiveTractionLease(tx, upsertTractionLeaseParams{
 			DomainID:       dID,
@@ -172,10 +190,14 @@ func (a *API) handleWAFTrigger(c *gin.Context) {
 			TriggerEventID: idemKey,
 			Reason:         reason,
 			TTLSeconds:     ttl,
-			Now:            time.Now().UTC(),
+			Now:            now,
 		})
 		return txErr
 	})
+	if errors.Is(err, errReplayedTrigger) {
+		fail(c, http.StatusConflict, "REPLAYED_EVENT_ID", "重复或重放的 Idempotency-Key 触发事件已被拒绝")
+		return
+	}
 	if errors.Is(err, errProtectedAddress) {
 		fail(c, http.StatusConflict, "PROTECTED_ADDRESS", "attacker_ip 命中受保护地址护栏，拒绝牵引")
 		return
@@ -223,7 +245,11 @@ func (a *API) handleWAFFeed(c *gin.Context) {
 		fail(c, http.StatusUnauthorized, "TOKEN_REQUIRED", "缺少 Bearer 订阅令牌")
 		return
 	}
-	secrets := decodeTractionSecrets(conn.Config)
+	secrets, decErr := a.decodeTractionSecrets(conn.Config)
+	if decErr != nil {
+		fail(c, http.StatusInternalServerError, "DECRYPT_FAILED", "连接器凭据解密失败")
+		return
+	}
 	presentedHash := hashBearerToken(strings.TrimSpace(token))
 	if secrets.PullTokenHash == "" || subtle.ConstantTimeCompare([]byte(presentedHash), []byte(secrets.PullTokenHash)) != 1 {
 		fail(c, http.StatusUnauthorized, "INVALID_TOKEN", "订阅令牌无效或已轮换")

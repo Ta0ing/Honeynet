@@ -238,7 +238,7 @@ try {
   await page.getByText('命中情报').waitFor();
   await fit();
   await screenshot('sources-offline-dark-320');
-  await link('私有 IOC').click();
+  await link('私有威胁指标').click();
   await page.getByText('共 21 条指标').waitFor();
   await fit();
   await screenshot('sources-iocs-dark-320');
@@ -254,7 +254,7 @@ try {
   await page.getByText('192.0.2.21').waitFor();
   iocFailure = true;
   await button('刷新').click();
-  await page.getByText('无法读取私有 IOC，请稍后刷新。').waitFor();
+  await page.getByText('无法读取私有威胁指标，请稍后刷新。').waitFor();
   iocFailure = false;
   await button('刷新').click();
   await page.getByText('192.0.2.21').waitFor();

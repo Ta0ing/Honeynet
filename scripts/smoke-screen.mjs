@@ -134,7 +134,7 @@ try {
   trends.forEach(item => { item.count *= 110_000; });
   await open();
   await page.locator('.screen-metrics').getByText('1.2亿').waitFor();
-  await page.locator('.screen-metrics').getByText('—').waitFor();
+  await page.locator('.screen-stat').filter({ hasText: '运行中蜜罐' }).getByText('—', { exact: true }).waitFor();
   await page.locator('.screen-chart > div').nth(6).waitFor();
   await fits();
   events = null;
@@ -146,7 +146,7 @@ try {
   await open();
   await map.getByText('暂无近期事件').waitFor();
   await page.getByText('暂无来源记录').waitFor();
-  assert.equal(await page.locator('.screen-route, .screen-panel a').count(), 0);
+  assert.equal(await page.locator('.screen-route, .screen-panel a:not(.screen-conv-item)').count(), 0);
   await fits();
   await page.setViewportSize({ width: 1440, height: 900 });
   await fits();
@@ -155,7 +155,15 @@ try {
 
   const screenReads = requests.filter(r => r.screen).map(r => r.path + r.query);
   assert.deepEqual([...new Set(screenReads)].sort(), [
-    '/dashboard/recent-events', '/dashboard/summary', '/dashboard/top-attackers', '/dashboard/trends?days=7', '/platform/branding',
+    '/dashboard/recent-events',
+    '/dashboard/summary',
+    '/dashboard/top-attackers',
+    '/dashboard/trends?days=7',
+    '/dossiers?status=confirmed&page=1&page_size=1',
+    '/episodes?status=active&page=1&page_size=1',
+    '/platform/branding',
+    '/response/leases?status=active&page=1&page_size=1',
+    '/steering/summary',
   ]);
   assert.deepEqual(requests.filter(r => r.method !== 'GET' || r.query.includes('include_sensitive')), []);
   assert.deepEqual(errors, []);

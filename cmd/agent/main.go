@@ -11,12 +11,14 @@ import (
 
 	agentclient "github.com/honeynet/honeynet/internal/agent/client"
 	agentconfig "github.com/honeynet/honeynet/internal/agent/config"
+	"github.com/honeynet/honeynet/internal/agent/protocol"
 	"github.com/honeynet/honeynet/internal/agent/relay"
+	"github.com/honeynet/honeynet/internal/agent/tunnel"
 	"github.com/honeynet/honeynet/internal/agentupdate"
 	"github.com/honeynet/honeynet/internal/platformservice"
 )
 
-var version = "0.31.2-dev"
+var version = "1.0.0"
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "relay" {
@@ -38,6 +40,13 @@ func main() {
 	disableSelfUpdate := flag.Bool("disable-self-update", false, "disable in-place Agent self-updates (recommended for immutable containers)")
 	stateDir := flag.String("state-dir", "", "state directory")
 	templateRoot := flag.String("template-root", "", "honeypot-templates-server services directory")
+	webBundleDir := flag.String("web-bundle-dir", "", "directory for dynamically synced WebBundles (defaults to <state-dir>/web-bundles)")
+	role := flag.String("role", "", "agent runtime role: full, edge_lite, or sandbox")
+	segmentedQueue := flag.Bool("segmented-queue", true, "use append-only segmented disk queue (pending events)")
+	suppressMaintenance := flag.Bool("suppress-maintenance-actors", false, "suppress benign OS maintenance actor alerts on existing-file decoys")
+	sandboxListen := flag.String("sandbox-listen", "", "sandbox mTLS L4 tunnel listen host:port (role=sandbox)")
+	allowedEdgeNodes := flag.String("allowed-edge-nodes", "", "comma-separated allowlisted edge_lite node IDs (role=sandbox)")
+	edgeFileDecoys := flag.Bool("edge-file-decoys", false, "enable host file decoys on edge_lite nodes (retains file-read capabilities)")
 	insecureTLS := flag.Bool("insecure-tls", false, "allow an untrusted Server TLS certificate (development only)")
 	initOnly := flag.Bool("init-only", false, "write configuration and exit")
 	enrollOnly := flag.Bool("enroll-only", false, "enroll the node certificate and exit")
@@ -113,12 +122,53 @@ func main() {
 	if *templateRoot != "" {
 		cfg.TemplateRoot = *templateRoot
 	}
+	if *webBundleDir != "" {
+		cfg.WebBundleDir = *webBundleDir
+	}
+	if *role != "" {
+		cfg.Role = *role
+	}
+	segmentedQueueSet := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "segmented-queue" {
+			segmentedQueueSet = true
+		}
+	})
+	if segmentedQueueSet {
+		cfg.SegmentedQueue = *segmentedQueue
+	}
+	if *suppressMaintenance {
+		cfg.SuppressMaintenanceActors = true
+	}
+	if *sandboxListen != "" {
+		cfg.SandboxListenAddr = *sandboxListen
+	}
+	if *allowedEdgeNodes != "" {
+		var ids []string
+		for part := range strings.SplitSeq(*allowedEdgeNodes, ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				ids = append(ids, trimmed)
+			}
+		}
+		cfg.AllowedEdgeNodeIDs = ids
+	}
+	if *edgeFileDecoys {
+		cfg.EdgeFileDecoys = true
+	}
 	if *insecureTLS {
 		cfg.InsecureTLS = true
 	}
 	cfg.ConfigPath = *configPath
 	if err := cfg.Normalize(); err != nil {
 		log.Fatalf("config: %v", err)
+	}
+	if cfg.Role == protocol.AgentRoleEdgeLite {
+		if err := tunnel.ValidateEdgeLiteConfig(false, cfg.TemplateRoot); err != nil {
+			log.Fatalf("edge_lite config rejected: %v", err)
+		}
+		if strings.TrimSpace(cfg.WebBundleDir) != "" {
+			log.Fatalf("edge_lite config rejected: web_bundle_dir is forbidden on edge_lite")
+		}
 	}
 	if err := cfg.Save(); err != nil {
 		log.Fatalf("save config: %v", err)
@@ -144,7 +194,15 @@ func main() {
 		}
 		return
 	}
-	log.Printf("Honeynet Agent %s starting for node %s", version, cfg.NodeID)
+	if cfg.Role == protocol.AgentRoleEdgeLite {
+		if err := tunnel.DropEdgeLiteCaps(cfg.EdgeFileDecoys); err != nil {
+			log.Fatalf("drop edge_lite capabilities: %v", err)
+		}
+		if !cfg.EdgeFileDecoys {
+			log.Printf("edge_lite dropped capabilities: %s", strings.Join(tunnel.DroppedEdgeLiteCapabilities(), ", "))
+		}
+	}
+	log.Printf("Honeynet Agent %s starting for node %s (role=%s)", version, cfg.NodeID, cfg.Role)
 	if err := platformservice.Run("HoneynetAgent", client.Run); err != nil {
 		log.Fatalf("agent stopped: %v", err)
 	}

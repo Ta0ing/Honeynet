@@ -11,12 +11,13 @@ var ErrPeerNotFound = errors.New("BGP peer session not found")
 // Manager coordinates multiple concurrent RFC 4271 BGP-4 peer sessions across
 // network domains and shuts them down cleanly with route withdrawal on exit.
 type Manager struct {
-	mu       sync.RWMutex
-	ctx      context.Context
-	cancel   context.CancelFunc
-	sessions map[string]*Session
-	routes   map[string][]HostRoute
-	onStatus func(StatusSnapshot)
+	mu           sync.RWMutex
+	ctx          context.Context
+	cancel       context.CancelFunc
+	watchStarted bool
+	sessions     map[string]*Session
+	routes       map[string][]HostRoute
+	onStatus     func(StatusSnapshot)
 }
 
 func NewManager(onStatus func(StatusSnapshot)) *Manager {
@@ -32,7 +33,18 @@ func NewManager(onStatus func(StatusSnapshot)) *Manager {
 
 // Start binds the manager's lifecycle to parent so all active BGP sessions
 // withdraw routes and close cleanly when the Server context terminates.
+// It is idempotent across repeated leadership acquisitions.
 func (m *Manager) Start(parent context.Context) {
+	if parent == nil {
+		return
+	}
+	m.mu.Lock()
+	if m.watchStarted || m.ctx.Err() != nil {
+		m.mu.Unlock()
+		return
+	}
+	m.watchStarted = true
+	m.mu.Unlock()
 	go func() {
 		select {
 		case <-parent.Done():
@@ -92,6 +104,18 @@ func (m *Manager) Status(peerID string) (StatusSnapshot, bool) {
 		return StatusSnapshot{}, false
 	}
 	return sess.Status(), true
+}
+
+// ActiveSocketHopLimit reads the kernel IP_TTL / IPV6_UNICAST_HOPS socket option
+// from an established peer session.
+func (m *Manager) ActiveSocketHopLimit(peerID string) (int, error) {
+	m.mu.RLock()
+	sess := m.sessions[peerID]
+	m.mu.RUnlock()
+	if sess == nil {
+		return 0, ErrPeerNotFound
+	}
+	return sess.ActiveSocketHopLimit()
 }
 
 // AllStatuses returns snapshots for all registered peers.

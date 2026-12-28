@@ -113,7 +113,7 @@ func TestSNMPServiceCapturesCommunityAndAnswers(t *testing.T) {
 	_, _ = client.Write(berElement(0x30, message))
 	response := make([]byte, 2048)
 	count, err := client.Read(response)
-	if err != nil || !bytes.Contains(response[:count], []byte("Linux mail-gateway")) {
+	if err != nil || (!bytes.Contains(response[:count], []byte("Linux ")) && !bytes.Contains(response[:count], []byte("Cisco IOS Software"))) {
 		t.Fatalf("SNMP response = %x, %v", response[:count], err)
 	}
 	event := waitType(t, events, "snmp.community")

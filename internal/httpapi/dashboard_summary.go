@@ -10,6 +10,7 @@ import (
 )
 
 func (a *API) dashboardSummary(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	values := gin.H{}
 	available := map[string]bool{}
@@ -27,7 +28,8 @@ func (a *API) dashboardSummary(c *gin.Context) {
 		set(key, value, err)
 	}
 	count("nodes", a.db.Model(&store.Node{}))
-	count("online_nodes", a.db.Model(&store.Node{}).Where("status = ?", "online"))
+	count("online_nodes", a.db.Model(&store.Node{}).Where("status IN ?", []string{"online", "degraded"}))
+	count("degraded_nodes", a.db.Model(&store.Node{}).Where("status = ?", "degraded"))
 	count("pots", a.db.Model(&store.PotInstance{}))
 	count("running_pots", a.db.Model(&store.PotInstance{}).Where("actual_status = ?", "running"))
 	count("unsettled_pots", a.unsettledPots(a.db.Model(&store.PotInstance{})))
@@ -42,7 +44,7 @@ func (a *API) dashboardSummary(c *gin.Context) {
 	} else {
 		count("events_24h", a.db.Model(&store.AttackEvent{}).Where(eventWindowSQL(a.db), since, now))
 	}
-	values["server_healthy"] = available["nodes"] && available["online_nodes"] && available["pots"] && available["running_pots"] && available["unsettled_pots"] && available["new_alerts"]
+	values["server_healthy"] = available["nodes"] && available["online_nodes"] && available["degraded_nodes"] && available["pots"] && available["running_pots"] && available["unsettled_pots"] && available["new_alerts"]
 	values["metrics_available"] = available
 	values["observed_at"] = now.UTC()
 	values["version"] = a.cfg.Version
@@ -53,6 +55,7 @@ func (a *API) dashboardSummary(c *gin.Context) {
 }
 
 func (a *API) dashboardTrends(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	days, _ := strconv.Atoi(c.DefaultQuery("days", "7"))
 	if days < 1 || days > 30 {
 		days = 7

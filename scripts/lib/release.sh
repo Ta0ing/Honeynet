@@ -45,10 +45,17 @@ copy_templates() {
 copy_release_docs() {
   python3 -I -B "$SCRIPT_DIR/lib/public-assets.py" screenshots "$1"
   cp "$ROOT/README.md" "$ROOT/SECURITY.md" "$ROOT/CHANGELOG.md" "$1/"
+  for extra_doc in README.en.md README.zh-TW.md; do
+    [ -f "$ROOT/$extra_doc" ] && cp "$ROOT/$extra_doc" "$1/"
+  done
   cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$1/"
   cp "$ROOT/docs/guide.md" "$1/docs/"
+  for zh_doc in 软件安装指南.md 用户手册.md 产品白皮书.md; do
+    cp "$ROOT/docs/$zh_doc" "$1/docs/"
+  done
   mkdir -p "$1/docs/reviews"
-  for review in "$ROOT"/docs/reviews/2026-12-12-*.md "$ROOT/docs/reviews/2026-12-13-model.md"; do
+  for review in "$ROOT"/docs/reviews/*.md; do
+    [ -f "$review" ] || continue
     [ "${review##*/}" = "2026-12-12-intel-readiness.md" ] && continue
     cp "$review" "$1/docs/reviews/"
   done
@@ -71,6 +78,22 @@ build_downloads() {
 
 publish_release() {
   python3 -I -B "$SCRIPT_DIR/lib/public-assets.py" docs "$WORK/$NAME" --version "$VERSION"
+  printf '%s\n' "$VERSION" > "$WORK/$NAME/VERSION"
+  python3 -I -B -c '
+import hashlib, sys
+from pathlib import Path
+base = Path(sys.argv[1])
+lines = []
+for p in sorted(base.rglob("*")):
+    if not p.is_file() or p.name in ("SHA256SUMS", ".DS_Store") or p.name.startswith("._"):
+        continue
+    h = hashlib.sha256()
+    with p.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    lines.append(f"{h.hexdigest()}  {p.relative_to(base).as_posix()}\n")
+(base / "SHA256SUMS").write_text("".join(lines), encoding="utf-8", newline="\n")
+' "$WORK/$NAME"
   case "$TARGET_OS" in
     windows) archive=$NAME.zip ;;
     linux|darwin) archive=$NAME.tar.gz ;;

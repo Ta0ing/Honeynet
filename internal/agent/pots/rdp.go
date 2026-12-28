@@ -1,9 +1,14 @@
 package pots
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/tls"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -13,11 +18,18 @@ import (
 	"github.com/honeynet/honeynet/internal/agent/protocol"
 )
 
-const maxRDPFrame = 64 << 10
+const (
+	maxRDPFrame       = 64 << 10
+	rdpProtocolSSL    = 0x00000001
+	rdpProtocolHybrid = 0x00000002
+	defaultRDPCertCN  = "WIN-RDP01.corp.internal"
+)
 
 type RDPService struct {
-	listener net.Listener
-	once     sync.Once
+	listener    net.Listener
+	once        sync.Once
+	tlsProvider TLSProvider
+	identity    smbIdentity
 }
 
 func (s *RDPService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
@@ -26,7 +38,10 @@ func (s *RDPService) Start(ctx context.Context, target protocol.PotTarget, sink 
 		return err
 	}
 	s.listener = listener
-	go acceptLoop(ctx, listener, func(conn net.Conn) { s.handle(conn, sinkForConn(conn, sink)) })
+	seed := personaSeedFromConfig(fmt.Sprintf("rdp|%s|%s|%d", target.ID, target.Name, target.Port), target.Config)
+	s.identity = resolveSMBIdentity(seed, target.Config)
+	tlsCfg := s.resolveRDPTLSConfig(target.Config, s.identity.dnsHost)
+	go acceptLoop(ctx, listener, func(conn net.Conn) { s.handle(conn, tlsCfg, sinkForConn(conn, sink)) })
 	return nil
 }
 
@@ -39,7 +54,42 @@ func (s *RDPService) Stop() error {
 	return err
 }
 
-func (s *RDPService) handle(conn net.Conn, sink Sink) {
+func (s *RDPService) resolveRDPTLSConfig(cfg map[string]any, fallbackCN string) *tls.Config {
+	profileName := strings.TrimSpace(configString(cfg, "tls_profile", ""))
+	if profileName == "" && s.tlsProvider == nil {
+		return nil
+	}
+	effectiveCfg := make(map[string]any, len(cfg)+2)
+	for k, v := range cfg {
+		effectiveCfg[k] = v
+	}
+	if profileName == "" {
+		effectiveCfg["tls_profile"] = TLSProfileIISWindows
+		if strings.TrimSpace(configString(effectiveCfg, "tls_cert_cn", "")) == "" {
+			if fallbackCN == "" {
+				fallbackCN = defaultRDPCertCN
+			}
+			effectiveCfg["tls_cert_cn"] = fallbackCN
+		}
+	}
+	built, err := BuildTLSProfileConfig(effectiveCfg, s.tlsProvider)
+	if err != nil {
+		if s.tlsProvider != nil {
+			if fallback := s.tlsProvider.TLSConfig(); fallback != nil {
+				cloned := fallback.Clone()
+				cloned.NextProtos = nil
+				return cloned
+			}
+		}
+		return nil
+	}
+	cloned := built.Clone()
+	// Native RDP / CredSSP over TLS does not negotiate HTTP/2 ALPN.
+	cloned.NextProtos = nil
+	return cloned
+}
+
+func (s *RDPService) handle(conn net.Conn, tlsCfg *tls.Config, sink Sink) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 	payload, err := readTPKT(conn)
@@ -49,18 +99,144 @@ func (s *RDPService) handle(conn net.Conn, sink Sink) {
 	username := rdpCookieUsername(payload[7:])
 	requestedProtocols, hasNegotiation := rdpRequestedProtocols(payload[7:])
 	src, dst := endpoint(conn.RemoteAddr()), endpoint(conn.LocalAddr())
-	sink(protocol.NewEvent("rdp.connection", src, dst, map[string]any{
-		"username": username, "requested_protocols": requestedProtocols, "has_negotiation": hasNegotiation,
-	}, "remote-access", "recon"))
-	if username != "" {
-		sink(protocol.NewEvent("rdp.username", src, dst, map[string]any{"username": username, "source": "mstshash-cookie"}, "credential"))
+
+	negotiateTLS := hasNegotiation && (requestedProtocols&(rdpProtocolSSL|rdpProtocolHybrid)) != 0 && tlsCfg != nil
+	selectedProtocol := uint32(0)
+	if negotiateTLS {
+		selectedProtocol = rdpProtocolSSL
 	}
-	response := []byte{0x06, 0xd0, payload[4], payload[5], 0x12, 0x34, 0x00}
+
+	connPayload := map[string]any{
+		"username":            username,
+		"requested_protocols": requestedProtocols,
+		"has_negotiation":     hasNegotiation,
+		"selected_protocol":   selectedProtocol,
+	}
+	if username != "" {
+		attachAuthAttempt(connPayload, "rdp", "mstshash-cookie", username, "", map[string]any{
+			"source": "mstshash-cookie",
+		})
+	}
+	sink(protocol.NewEvent("rdp.connection", src, dst, connPayload, "remote-access", "recon"))
+
+	if username != "" {
+		userPayload := map[string]any{"username": username, "source": "mstshash-cookie"}
+		attachAuthAttempt(userPayload, "rdp", "mstshash-cookie", username, "", map[string]any{
+			"source": "mstshash-cookie",
+		})
+		sink(protocol.NewEvent("rdp.username", src, dst, userPayload, "credential"))
+	}
+
+	var dstRef [2]byte
+	_, _ = rand.Read(dstRef[:])
+	if dstRef[0] == 0 && dstRef[1] == 0 {
+		dstRef[1] = 1
+	}
+	response := []byte{0x06, 0xd0, payload[4], payload[5], dstRef[0], dstRef[1], 0x00}
 	if hasNegotiation {
 		response[0] = 0x0e
-		response = append(response, 0x02, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00)
+		var neg [8]byte
+		neg[0] = 0x02 // TYPE_RDP_NEG_RSP
+		neg[1] = 0x00
+		binary.LittleEndian.PutUint16(neg[2:4], 8)
+		binary.LittleEndian.PutUint32(neg[4:8], selectedProtocol)
+		response = append(response, neg[:]...)
 	}
-	_ = writeTPKT(conn, response)
+	if err := writeTPKT(conn, response); err != nil || !negotiateTLS {
+		return
+	}
+
+	jc := newJA3Conn(conn)
+	tlsConn := tls.Server(jc, tlsCfg)
+	_ = tlsConn.SetDeadline(time.Now().Add(10 * time.Second))
+	hsErr := tlsConn.Handshake()
+	fp := jc.ClientFingerprint()
+	if hsErr != nil {
+		if fp != nil {
+			tlsPayload := map[string]any{
+				"handshake_completed": false,
+				"selected_protocol":   selectedProtocol,
+			}
+			tlsEv := protocol.NewEvent("rdp.tls", src, dst, tlsPayload, "remote-access", "recon")
+			attachClientFPToEvent(&tlsEv, fp)
+			sink(tlsEv)
+		}
+		return
+	}
+	defer tlsConn.Close()
+
+	state := tlsConn.ConnectionState()
+	certCN := ""
+	if len(tlsCfg.Certificates) > 0 && tlsCfg.Certificates[0].Leaf != nil {
+		certCN = tlsCfg.Certificates[0].Leaf.Subject.CommonName
+	}
+
+	_ = tlsConn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	frame := make([]byte, 4096)
+	n, _ := tlsConn.Read(frame)
+	postTLS := frame[:n]
+	hasNTLMSSP := bytes.Contains(postTLS, []byte("NTLMSSP\x00"))
+
+	tlsPayload := map[string]any{
+		"handshake_completed": true,
+		"selected_protocol":   selectedProtocol,
+		"tls_version":         state.Version,
+		"cipher_suite":        state.CipherSuite,
+		"server_name":         state.ServerName,
+		"cert_cn":             certCN,
+		"post_tls_bytes":      n,
+		"has_ntlmssp":         hasNTLMSSP,
+	}
+	tlsEv := protocol.NewEvent("rdp.tls", src, dst, tlsPayload, "remote-access", "session")
+	attachClientFPToEvent(&tlsEv, fp)
+	sink(tlsEv)
+
+	if !hasNTLMSSP {
+		return
+	}
+
+	var challenge8 [8]byte
+	_, _ = rand.Read(challenge8[:])
+	msgType := ntlmMessageType(postTLS)
+	if msgType == 1 {
+		// Reply with an ASN.1 CredSSP TSRequest wrapping an NTLMSSP Type 2 challenge
+		// so NLA probes (nmap rdp-ntlm-info, CredSSP clients) receive Windows TargetInfo
+		// and optionally respond with Type 3 credentials.
+		_, _ = tlsConn.Write(encodeCredSSPTSRequestChallenge(ntlmType2ChallengeFor(challenge8[:], s.identity)))
+		_ = tlsConn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		n2, _ := tlsConn.Read(frame)
+		postTLS = frame[:n2]
+		msgType = ntlmMessageType(postTLS)
+	}
+	if msgType == 3 {
+		challengeHex := hex.EncodeToString(challenge8[:])
+		auth := parseNTLMType3(postTLS, challengeHex)
+		u, _ := auth["username"].(string)
+		dom, _ := auth["domain"].(string)
+		ws, _ := auth["workstation"].(string)
+		ntResp, _ := auth["nt_response"].(string)
+		attachAuthAttempt(auth, "rdp", "credssp-ntlm", u, "", map[string]any{
+			"server_challenge": challengeHex,
+			"domain":           dom,
+			"username":         u,
+			"workstation":      ws,
+			"nt_response":      ntResp,
+		})
+		authEv := protocol.NewEvent("rdp.authentication", src, dst, auth, "credential")
+		attachClientFPToEvent(&authEv, fp)
+		sink(authEv)
+	}
+}
+
+func encodeCredSSPTSRequestChallenge(ntlmType2 []byte) []byte {
+	// TSRequest ::= SEQUENCE {
+	//   [0] version INTEGER (6),
+	//   [1] negoTokens SEQUENCE OF SEQUENCE { [0] negoToken OCTET STRING }
+	// }
+	versionField := berElement(0xa0, berElement(0x02, []byte{0x06}))
+	negoTokenEntry := berElement(0x30, berElement(0xa0, berElement(0x04, ntlmType2)))
+	negoTokensField := berElement(0xa1, berElement(0x30, negoTokenEntry))
+	return berElement(0x30, append(versionField, negoTokensField...))
 }
 
 func readTPKT(reader io.Reader) ([]byte, error) {

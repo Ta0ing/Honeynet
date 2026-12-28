@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Honeynet includes or references third-party software and imported data. The repository-level noncommercial license applies only to original Honeynet code. It does not replace, restrict, or grant rights under any third-party license.
+Honeynet includes or references third-party software and imported data. The repository-level PolyForm Noncommercial License 1.0.0 (which prohibits commercial use without prior written authorization from Ta0ing) applies only to original Honeynet code. It does not replace, restrict, or grant rights under any third-party license.
 
 Copyright, trademark, patent, attribution, source-disclosure, and redistribution obligations imposed by third-party licenses remain in effect. Distributors of source or binaries must retain the complete applicable upstream license texts, copyright notices, and `NOTICE` files. This inventory is not a substitute for those texts.
 
@@ -18,8 +18,10 @@ Versions below are taken from `go.mod`.
 | `github.com/google/uuid` | 1.6.0 | BSD-3-Clause |
 | `github.com/gorilla/websocket` | 1.5.3 | BSD-2-Clause |
 | `github.com/ipipdotnet/ipdb-go` | 1.3.3 | Apache-2.0 |
+| `github.com/klauspost/compress` | 1.20.2 | BSD-3-Clause |
 | `golang.org/x/crypto` | 0.61.0 | BSD-3-Clause |
 | `golang.org/x/image` | 0.45.0 | BSD-3-Clause |
+| `golang.org/x/net` | 0.64.0 | BSD-3-Clause |
 | `golang.org/x/sys` | 0.51.0 | BSD-3-Clause |
 | `gopkg.in/yaml.v3` | 3.0.1 | MIT AND Apache-2.0; includes Canonical Ltd. NOTICE |
 | `gorm.io/datatypes` | 1.2.7 | MIT |
@@ -56,21 +58,21 @@ The Pi and TypeBox notices are in `web/public/assets/licenses/pi.txt` in the sou
 
 The lockfile also contains transitive packages under MIT, Apache-2.0, BSD, ISC, CC-BY-4.0, and other licenses. A distributor must generate and retain the complete notice inventory for the exact lockfile used to build a release.
 
-## Static Web samples in v0.28.1
+## Static Web packs and pure-Go personas (v1.1.0)
 
-Honeynet supplies original, read-only synthetic pages for its static Web services. The samples run independently of the products they represent. The service identifiers and routing conventions remain available for compatibility. The current sample pack excludes historical product pages, captured sessions, original request records, executable attachments, and third-party sign-in forms.
+Honeynet v1.1.0 distributes 67 real multi-resource static Web packs under `honeypot-templates-server/services/` (each accompanied by strict JSON `.res` response metadata) together with 22 pure-Go cloud-native, enterprise, AI, and SSL-VPN personas (6 cloud-native: `k8s-apiserver`, `docker-registry`, `spring-actuator`, `nacos`, `xxl-job`, `minio-console`; 16 enterprise/AI/observability/MQ/IAM/SSL-VPN: `ollama`, `vllm-gateway`, `dify`, `langflow`, `harbor`, `etcd`, `consul`, `vault`, `grafana`, `prometheus`, `rabbitmq`, `activemq`, `sonarqube`, `nexus`, `keycloak`, `fortigate-sslvpn`). The packs omit tracking beacons, captured sessions, original request logs, executable attachments, and operator credentials.
 
-Product names and marks identify the simulated services. Their owners retain all rights in those names and marks. The use of synthetic pages describes the distributed content only. Incoming traffic and records collected during operation can contain sensitive data.
+Product names and marks identify the simulated services. Their owners retain all rights in those names and marks. Distributors must verify redistribution rights and retain applicable upstream notices for every static Web resource pack included in a release. Incoming traffic and records collected during operation can contain sensitive data.
 
 ## Passive detection rules
 
-The Server package retains imported YARA rules from `cve-rules-decrypted/Yara/` for passive event matching. The v0.28.1 distribution omits the original JSON request and response examples included in older collections.
+The Server package retains imported YARA rules from `cve-rules-decrypted/Yara/` for passive event matching. The v1.1.0 distribution omits the original JSON request and response examples included in older collections.
 
-The retained rules have no collection-wide license or provenance record in this repository establishing redistribution permission. The Honeynet license does not relicense these rules. Retain any per-file attribution and license notices. Before redistribution, establish and document authorship, source, applicable terms, modification history, and permission for each included rule. Remove material for which those rights cannot be established.
+The retained rules have no collection-wide license or provenance record in this repository establishing redistribution permission. The Honeynet noncommercial license does not relicense these rules. Retain any per-file attribution and license notices. Before redistribution, establish and document authorship, source, applicable terms, modification history, and permission for each included rule. Remove material for which those rights cannot be established.
 
 ## Optional geolocation data
 
-The v0.28.1 packages omit the IPIP city database. Operators who enable geolocation must obtain and install a database separately under the data provider's terms. The Apache-2.0 license listed above for the `ipdb-go` reader covers the software and grants no rights to the database.
+The v1.1.0 packages omit the IPIP city database. Operators who enable geolocation must obtain and install a database separately under the data provider's terms. The Apache-2.0 license listed above for the `ipdb-go` reader covers the software and grants no rights to the database.
 
 ## Historical product snapshots
 
@@ -83,7 +85,7 @@ Embedded declarations identified in historical files included the following.
 - MIT and dual MIT/GPL components such as jQuery-related plugins, Bootstrap, Vue, classnames, normalize.css, and RequireJS.
 - Material marked “All Rights Reserved”, “VMware Confidential”, “Licensed Materials - Property of IBM”, or subject to an Atlassian end-user agreement. Similar copyright assertions appeared in Microsoft, Intel, Hikvision, Synology, Oracle, Nagios, NSFOCUS, Sangfor, and other product snapshots.
 
-The Honeynet license does not relicense these historical files. A notice cannot supply missing redistribution permission. Anyone redistributing a historical collection or release must establish the right to redistribute each included file and satisfy all applicable license-text, notice, source-offer, and attribution obligations. These obligations also apply to any separately retained copies. Remove material for which those rights cannot be established.
+The Honeynet noncommercial license does not relicense these historical files. A notice cannot supply missing redistribution permission. Anyone redistributing a historical collection or release must establish the right to redistribute each included file and satisfy all applicable license-text, notice, source-offer, and attribution obligations. These obligations also apply to any separately retained copies. Remove material for which those rights cannot be established.
 
 ## Trademarks
 

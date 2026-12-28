@@ -15,6 +15,12 @@ import (
 
 type connAttributionKey struct{}
 type requestProvenanceKey struct{}
+type requestForwardedAuditKey struct{}
+
+type httpForwardedAudit struct {
+	ClaimedClientIP         string
+	ForwardedHeadersTrusted bool
+}
 
 type connAttribution struct {
 	ProxyPeer  netip.Addr
@@ -88,22 +94,32 @@ func (tr *tractionResolver) resolveHTTP(r *http.Request) (*http.Request, *protoc
 		return nil, nil
 	}
 	connAttr, hasConnAttr := r.Context().Value(connAttributionKey{}).(connAttribution)
-	if tr == nil {
-		if hasConnAttr && connAttr.Provenance != nil {
-			prov := *connAttr.Provenance
-			return r.WithContext(context.WithValue(r.Context(), requestProvenanceKey{}, &prov)), &prov
-		}
-		return r, nil
-	}
-
 	peerAddr, peerPort := parseRemoteAddrPort(r.RemoteAddr)
 	if hasConnAttr && connAttr.ProxyPeer.IsValid() {
 		peerAddr = connAttr.ProxyPeer
 	}
+	peerTrusted := tr != nil && tr.isTrustedPeer(peerAddr)
+	claimedIP := tr.extractClaimedClientIP(r.Header, peerTrusted)
+	withAudit := func(req *http.Request, trusted bool) *http.Request {
+		audit := httpForwardedAudit{
+			ClaimedClientIP:         claimedIP,
+			ForwardedHeadersTrusted: trusted,
+		}
+		return req.WithContext(context.WithValue(req.Context(), requestForwardedAuditKey{}, audit))
+	}
+
+	if tr == nil {
+		if hasConnAttr && connAttr.Provenance != nil {
+			prov := *connAttr.Provenance
+			req := withAudit(r, false)
+			return req.WithContext(context.WithValue(req.Context(), requestProvenanceKey{}, &prov)), &prov
+		}
+		return withAudit(r, false), nil
+	}
 
 	// Gate 1: Untrusted network peers can NEVER spoof client IP or traction metadata.
-	if !tr.isTrustedPeer(peerAddr) {
-		return r, nil
+	if !peerTrusted {
+		return withAudit(r, false), nil
 	}
 
 	headers := r.Header
@@ -137,17 +153,17 @@ func (tr *tractionResolver) resolveHTTP(r *http.Request) (*http.Request, *protoc
 
 	if tr.requireSignature {
 		if !protocol.VerifyTractionSignature(tr.hmacSecret, ts, clientIP, ruleID, leaseID, signedHost, sig, now, tr.maxSkew) {
-			return r, nil
+			return withAudit(r, false), nil
 		}
 		verifiedIP = canonicalNetIP(clientIP)
 		if verifiedIP == "" {
-			return r, nil
+			return withAudit(r, false), nil
 		}
 		verifiedBy = "hmac"
 	} else {
 		if sig != "" && tr.hmacSecret != "" {
 			if !protocol.VerifyTractionSignature(tr.hmacSecret, ts, clientIP, ruleID, leaseID, signedHost, sig, now, tr.maxSkew) {
-				return r, nil
+				return withAudit(r, false), nil
 			}
 			verifiedIP = canonicalNetIP(clientIP)
 			verifiedBy = "hmac"
@@ -169,13 +185,17 @@ func (tr *tractionResolver) resolveHTTP(r *http.Request) (*http.Request, *protoc
 				if prov.OriginalURI == "" {
 					prov.OriginalURI = origURI
 				}
-				return r.WithContext(context.WithValue(r.Context(), requestProvenanceKey{}, &prov)), &prov
+				req := withAudit(r, false)
+				return req.WithContext(context.WithValue(req.Context(), requestProvenanceKey{}, &prov)), &prov
 			}
 		}
 	}
 
 	if verifiedIP == "" {
-		return r, nil
+		return withAudit(r, false), nil
+	}
+	if claimedIP == "" {
+		claimedIP = verifiedIP
 	}
 
 	prov := &protocol.Provenance{
@@ -200,12 +220,30 @@ func (tr *tractionResolver) resolveHTTP(r *http.Request) (*http.Request, *protoc
 		}
 	}
 
-	attributed := r.WithContext(context.WithValue(r.Context(), requestProvenanceKey{}, prov))
+	attributed := withAudit(r, true)
+	attributed = attributed.WithContext(context.WithValue(attributed.Context(), requestProvenanceKey{}, prov))
 	attributed.RemoteAddr = net.JoinHostPort(verifiedIP, strconv.Itoa(peerPort))
 	return attributed, prov
 }
 
+func (tr *tractionResolver) extractClaimedClientIP(headers http.Header, peerTrusted bool) string {
+	if len(headers) == 0 {
+		return ""
+	}
+	if ip := canonicalNetIP(headers.Get(protocol.TractionHeaderClientIP)); ip != "" {
+		return ip
+	}
+	if ip := canonicalNetIP(headers.Get("X-Real-IP")); ip != "" {
+		return ip
+	}
+	return tr.extractRightToLeftXFFWithTrust(headers.Values("X-Forwarded-For"), peerTrusted)
+}
+
 func (tr *tractionResolver) extractRightToLeftXFF(values []string) string {
+	return tr.extractRightToLeftXFFWithTrust(values, true)
+}
+
+func (tr *tractionResolver) extractRightToLeftXFFWithTrust(values []string, peerTrusted bool) string {
 	var hops []string
 	for _, line := range values {
 		for part := range strings.SplitSeq(line, ",") {
@@ -215,18 +253,45 @@ func (tr *tractionResolver) extractRightToLeftXFF(values []string) string {
 			}
 		}
 	}
-	// Walk from right (closest to proxy) to left, skipping trusted proxy hops.
+	// Walk from right (closest to proxy) to left, skipping trusted proxy hops
+	// ONLY when the immediate TCP socket peer itself is trusted.
 	for i := len(hops) - 1; i >= 0; i-- {
 		addr, err := parseStrictIP(hops[i])
 		if err != nil {
 			return ""
 		}
-		if tr.isTrustedPeer(addr) {
+		if peerTrusted && tr != nil && tr.isTrustedPeer(addr) {
 			continue
 		}
 		return addr.String()
 	}
 	return ""
+}
+
+func requestForwardedAudit(r *http.Request) httpForwardedAudit {
+	if r == nil || r.Context() == nil {
+		return httpForwardedAudit{}
+	}
+	audit, ok := r.Context().Value(requestForwardedAuditKey{}).(httpForwardedAudit)
+	if ok {
+		return audit
+	}
+	var tr *tractionResolver
+	return httpForwardedAudit{
+		ClaimedClientIP:         tr.extractClaimedClientIP(r.Header, false),
+		ForwardedHeadersTrusted: false,
+	}
+}
+
+func attachHTTPForwardedAudit(r *http.Request, payload map[string]any) {
+	if payload == nil {
+		return
+	}
+	audit := requestForwardedAudit(r)
+	payload["forwarded_headers_trusted"] = audit.ForwardedHeadersTrusted
+	if audit.ClaimedClientIP != "" {
+		payload["claimed_client_ip"] = audit.ClaimedClientIP
+	}
 }
 
 func parseRemoteAddrPort(remote string) (netip.Addr, int) {
@@ -282,22 +347,54 @@ func sinkForRequest(r *http.Request, sink Sink) Sink {
 	if r == nil {
 		return sink
 	}
-	return sinkWithProvenance(sink, requestProvenance(r.Context()))
+	out := sinkWithProvenance(sink, requestProvenance(r.Context()))
+	if fpSrc, ok := r.Context().Value(connClientFPSourceKey{}).(clientFPProvider); ok && fpSrc != nil {
+		prev := out
+		out = func(ev protocol.Event) {
+			attachClientFPToEvent(&ev, fpSrc.ClientFingerprint())
+			prev(ev)
+		}
+	}
+	return out
 }
 
 func extractConnAttribution(conn net.Conn) (connAttribution, bool) {
-	if tc, ok := conn.(*tls.Conn); ok {
-		conn = tc.NetConn()
-	}
-	if ac, ok := conn.(attributedConn); ok {
-		return ac.ConnectionAttribution(), true
+	for conn != nil {
+		if tc, ok := conn.(*tls.Conn); ok {
+			conn = tc.NetConn()
+			continue
+		}
+		if jc, ok := conn.(*ja3Conn); ok {
+			conn = jc.Conn
+			continue
+		}
+		if hc, ok := conn.(*hasshConn); ok {
+			conn = hc.Conn
+			continue
+		}
+		if tc, ok := conn.(*terminalConn); ok {
+			conn = tc.Conn
+			continue
+		}
+		if ac, ok := conn.(attributedConn); ok {
+			return ac.ConnectionAttribution(), true
+		}
+		break
 	}
 	return connAttribution{}, false
 }
 
 func sinkForConn(conn net.Conn, sink Sink) Sink {
+	out := sink
 	if attr, ok := extractConnAttribution(conn); ok {
-		return sinkWithProvenance(sink, attr.Provenance)
+		out = sinkWithProvenance(out, attr.Provenance)
 	}
-	return sink
+	if fpSrc := extractClientFPSource(conn); fpSrc != nil {
+		prev := out
+		out = func(ev protocol.Event) {
+			attachClientFPToEvent(&ev, fpSrc.ClientFingerprint())
+			prev(ev)
+		}
+	}
+	return out
 }

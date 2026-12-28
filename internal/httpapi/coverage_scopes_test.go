@@ -175,7 +175,7 @@ func checkCoverageScopes(t *testing.T, api *API) {
 	operationsRequest(t, router, "DELETE", path+"?revision=2", "", 200, nil)
 	operationsRequest(t, router, "GET", path, "", 404, nil)
 	var logs []store.AuditLog
-	must(db.Where("user_id = ?", user.ID).Find(&logs).Error)
+	must(db.Where("user_id = ? AND action <> ?", user.ID, "AUTH_DENIED").Find(&logs).Error)
 	if len(logs) != 3 {
 		t.Fatalf("unexpected audit row count %d", len(logs))
 	}

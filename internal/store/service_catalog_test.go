@@ -12,7 +12,13 @@ import (
 )
 
 func TestAIDefenseServiceSchema(t *testing.T) {
-	for _, code := range []string{"http", "https", "web-template", "tomcat", "ssh", "redis"} {
+	webServices := []string{
+		"http", "https", "web-template", "tomcat",
+		"k8s-apiserver", "docker-registry", "spring-actuator", "nacos", "xxl-job", "minio-console",
+		"ollama", "vllm-gateway", "dify", "langflow", "harbor", "etcd", "consul", "vault",
+		"grafana", "prometheus", "rabbitmq", "activemq", "sonarqube", "nexus", "keycloak", "fortigate-sslvpn",
+	}
+	for _, code := range append(webServices, "ssh", "redis") {
 		var schema struct {
 			Properties map[string]map[string]any `json:"properties"`
 		}
@@ -20,16 +26,24 @@ func TestAIDefenseServiceSchema(t *testing.T) {
 			t.Fatal(err)
 		}
 		defense, exists := schema.Properties["ai_defense"]
-		if exists != (code != "ssh" && code != "redis") || exists && (defense["type"] != "boolean" || defense["default"] != false) {
+		want := code != "ssh" && code != "redis"
+		if exists != want || exists && (defense["type"] != "boolean" || defense["default"] != false) {
 			t.Fatalf("%s: unexpected ai_defense schema: %v", code, defense)
+		}
+		if IsWebPotService(code) != want {
+			t.Fatalf("IsWebPotService(%q) = %v, want %v", code, IsWebPotService(code), want)
 		}
 	}
 }
 
 func TestPotServiceCatalogContract(t *testing.T) {
 	seeds := potServiceSeeds()
-	if len(seeds) != 111 {
-		t.Fatalf("pot service catalog contains %d services, want 111; update the product count deliberately", len(seeds))
+	if len(seeds) != 125 {
+		t.Fatalf("pot service catalog contains %d services, want 125; update the product count deliberately", len(seeds))
+	}
+	retired := map[string]struct{}{
+		"cisco-router": {}, "huawei-switch": {}, "h3c-switch": {}, "mikrotik": {},
+		"upnp": {}, "dubbo": {}, "rocketmq": {}, "cassandra": {},
 	}
 	seen := make(map[string]struct{}, len(seeds))
 	for _, seed := range seeds {
@@ -42,6 +56,9 @@ func TestPotServiceCatalogContract(t *testing.T) {
 		if _, exists := seen[seed.code]; exists {
 			t.Fatalf("duplicate pot service code %q", seed.code)
 		}
+		if _, isRetired := retired[seed.code]; isRetired {
+			t.Fatalf("retired phantom service %q must not be seeded", seed.code)
+		}
 		seen[seed.code] = struct{}{}
 	}
 }
@@ -53,8 +70,11 @@ func TestAgentSupportedPotsExistInServiceCatalog(t *testing.T) {
 	}
 	templateRoot := filepath.Join("..", "..", "honeypot-templates-server", "services")
 	supported := pots.SupportedCodesAt(templateRoot)
-	if len(supported) != 103 {
-		t.Fatalf("Agent service coverage is %d services, want 103 with the supplied resource pack", len(supported))
+	if len(supported) != 125 {
+		t.Fatalf("Agent service coverage is %d services, want 125 with the supplied resource pack", len(supported))
+	}
+	if len(supported) != len(catalog) {
+		t.Fatalf("Agent coverage (%d) != catalog (%d); expected exact parity", len(supported), len(catalog))
 	}
 	for _, code := range supported {
 		if _, exists := catalog[code]; !exists {

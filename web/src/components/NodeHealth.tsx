@@ -35,7 +35,8 @@ export type NodeObservation = {
 
 const labels = { healthy: '健康', degraded: '承压', unhealthy: '异常', unknown: '待核实' };
 const reasons: Record<string, string> = {
-  ok: '服务与投递正常', offline: '控制连接已断开', no_heartbeat: '等待本次连接的心跳',
+  ok: '服务与投递正常', offline: '控制连接已断开', quarantined: '节点已安全隔离，暂停配置下发与事件摄取',
+  no_heartbeat: '等待本次连接的心跳',
   stale_heartbeat: '心跳已过期', incomplete_heartbeat: '心跳缺少完整的投递数据',
   pots_unverified: '等待核实配置和监听', rules_unverified: '等待核实检测规则',
   agent_unhealthy: '节点自检异常', pots_error: '蜜罐配置失败', rules_error: '检测规则应用失败',
@@ -86,7 +87,8 @@ export function observation(node: NodeObservation, now: number) {
   else if (connected && stale) connection = 'stale';
   else if (fresh && state !== 'unknown') connection = 'online';
   let reason = h?.reason || 'incomplete_heartbeat';
-  if (!connected) reason = 'offline';
+  if (node.status === 'quarantined') reason = 'quarantined';
+  else if (!connected) reason = 'offline';
   else if (stale) reason = 'stale_heartbeat';
   else if (!fresh && h?.state === 'healthy') reason = 'no_heartbeat';
   const delivery = fresh ? node.delivery : null;

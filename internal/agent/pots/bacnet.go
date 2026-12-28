@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 
@@ -59,8 +60,12 @@ func (s *BACnetService) serve(conn net.PacketConn, target protocol.PotTarget, si
 		}
 		sink(protocol.NewEvent("bacnet.request", src, dst, payload, "ics", "iot"))
 		if request.pduType == 1 && request.serviceChoice == 8 {
-			deviceID := configInt(target.Config, "device_id", 12345, 0, 4194303)
-			vendorID := configInt(target.Config, "vendor_id", 1200, 0, 65535)
+			seed := personaSeedFromConfig(fmt.Sprintf("bacnet|%s|%s|%d", target.ID, target.Name, target.Port), target.Config)
+			defaultDeviceID := 10000 + int(personaSeedUint64(seed, "bac-dev")%380000)
+			vendorPool := []int{5, 7, 15, 24, 36, 95, 213} // Johnson Controls, Trane, Honeywell, Siemens, Automated Logic, Distech, Delta
+			defaultVendorID := vendorPool[int(personaSeedUint64(seed, "bac-vnd")%uint64(len(vendorPool)))]
+			deviceID := configInt(target.Config, "device_id", defaultDeviceID, 0, 4194303)
+			vendorID := configInt(target.Config, "vendor_id", defaultVendorID, 0, 65535)
 			_, _ = conn.WriteTo(bacnetIAm(uint32(deviceID), uint16(vendorID)), remote)
 			sink(protocol.NewEvent("bacnet.discovery", src, dst, map[string]any{
 				"request": "who_is", "device_id": deviceID, "vendor_id": vendorID,
@@ -175,7 +180,14 @@ func bacnetIAm(deviceID uint32, vendorID uint16) []byte {
 }
 
 func bacnetError(invokeID, serviceChoice byte) []byte {
-	apdu := []byte{0x50, invokeID, serviceChoice, 0x91, 0x02, 0x91, 0x20}
+	errorClass, errorCode := byte(0x05), byte(0x1d) // services / unrecognized-service
+	if serviceChoice == 12 || serviceChoice == 14 || serviceChoice == 15 {
+		errorClass, errorCode = 0x02, 0x1f // property / unknown-property
+		if serviceChoice == 15 {
+			errorCode = 0x28 // write-access-denied
+		}
+	}
+	apdu := []byte{0x50, invokeID, serviceChoice, 0x91, errorClass, 0x91, errorCode}
 	return bacnetBVLC(0x0a, append([]byte{0x01, 0x00}, apdu...))
 }
 

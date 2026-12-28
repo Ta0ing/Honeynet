@@ -244,13 +244,13 @@ try {
   };
   const { dst_ip, ...instanceOnly } = target;
   await changeTarget(() => button('清除目标 IP').click(), instanceOnly);
-  await button('目标筛选').click();
+  await button('更多筛选').click();
   assert.equal(await page.getByPlaceholder('实例 ID').inputValue(), event.pot_id);
   await page.getByPlaceholder('目标 IP').fill(` ${dst_ip} `);
   await changeTarget(() => button('查询').click(), target);
   const { pot_id, ...addressOnly } = target;
   await changeTarget(() => button('清除实例 ID').click(), addressOnly);
-  await button('目标筛选').click();
+  await button('更多筛选').click();
   await page.getByPlaceholder('实例 ID').fill(pot_id);
   await changeTarget(() => page.getByPlaceholder('实例 ID').press('Enter'), target);
   await changeTarget(() => button('重置').click(), {});
@@ -298,7 +298,7 @@ try {
   assert.equal(await page.locator('.event-target-condition').count(), 2);
   await fit();
   await screenshot('target-filters-390');
-  await button('目标筛选').click();
+  await button('更多筛选').click();
   assert.equal(await page.getByPlaceholder('目标 IP').inputValue(), ipv6);
   await fit();
   await page.setViewportSize({ width: 320, height: 700 });

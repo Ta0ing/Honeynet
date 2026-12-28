@@ -27,7 +27,7 @@ const modeLabels: Record<string, string> = {
 };
 const leaseStatusMeta: Record<string, [string, string]> = {
   candidate: ['待确认下发', 'arcoblue'],
-  active: ['已迁移激活', 'green'],
+  active: ['引流生效中', 'green'],
   conflict_yielded: ['冲突已让位', 'orange'],
   revoked: ['已撤销', 'gray'],
   expired: ['已过期', 'gray'],
@@ -47,14 +47,23 @@ const deviceReceiptMeta: Record<string, [string, string]> = {
 const excludedReasonLabels: Record<string, string> = {
   protected_address: '受保护关键地址',
   known_active_asset: '已知活跃资产',
+  passively_observed_host: '被动观测活跃主机',
   coverage_business_ip: '业务覆盖授权 IP',
   node_interface_ip: '节点已有网卡地址',
   server_control_ip: 'Server 控制面地址',
   trusted_proxy: '可信 WAF 代理地址',
-  active_darkip_lease: '已有迁移租约',
+  active_darkip_lease: '已有引流租约',
   reserved_non_unicast: '保留/非单播地址',
   network_or_broadcast: '网络/广播地址',
 };
+
+function normalizePreviewCIDR(raw: string): string {
+  const text = raw.trim();
+  if (!text || text.includes('/')) return text;
+  if (text.includes(':')) return `${text}/128`;
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(text)) return `${text}/32`;
+  return text;
+}
 
 export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domainMap, domainOptions }: {
   domainFilter: string;
@@ -112,7 +121,7 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
   const deviceItems: any[] = devices.data?.items || (Array.isArray(devices.data) ? devices.data : []);
   const leaseItems: any[] = leases.data?.items || (Array.isArray(leases.data) ? leases.data : []);
   const nodeOptions = ((nodes.data?.items || []) as any[])
-    .filter((n) => n.status !== 'revoked')
+    .filter((n) => n.status !== 'revoked' && n.status !== 'quarantined')
     .map((n) => ({
       label: `${n.name} (${n.ip || '未上报'})${Array.isArray(n.capabilities) && n.capabilities.includes('darkip.l3_sinkhole') ? '' : ' · 需确认能力'}`,
       value: n.id,
@@ -125,10 +134,11 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
 
   const runPreview = useMutation({
     mutationFn: async () => {
-      if (!previewCIDR.trim()) throw new Error('请输入待评估 CIDR 网段');
+      const cidr = normalizePreviewCIDR(previewCIDR);
+      if (!cidr) throw new Error('请输入待评估 CIDR 网段或单机 IP（支持 IPv4 与 IPv6 /128）');
       return api.post('/steering/dark-ip/candidates:preview', {
         network_domain_id: previewDomain || DEFAULT_DOMAIN_ID,
-        cidr: previewCIDR.trim(),
+        cidr,
       });
     },
     onSuccess: (res: any) => {
@@ -160,11 +170,11 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
       setSelectedIPs([]);
       leaseForm.resetFields();
       invalidateAll();
-      Message.success('空闲 IP 迁移租约已下发至节点');
+      Message.success('空闲 IP 引流已下发至节点');
     },
     onError: (e) => {
       if (errorCode(e) === 'PROTECTED_ADDRESS') {
-        Message.error('所选地址包含受保护资产或节点自身地址，已阻止迁移');
+        Message.error('所选地址包含受保护资产或节点自身地址，已阻止引流');
       } else {
         Message.error(errorMessage(e));
       }
@@ -196,8 +206,8 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
   });
 
   const revokeLease = useMutation({
-    mutationFn: (id: string) => api.post(`/steering/dark-ip/leases/${encodeURIComponent(id)}/revoke`, { reason: '控制台人工撤销迁移' }),
-    onSuccess: () => { invalidateAll(); Message.success('迁移租约已撤销，节点黑洞/绑定已清理'); },
+    mutationFn: (id: string) => api.post(`/steering/dark-ip/leases/${encodeURIComponent(id)}/revoke`, { reason: '控制台人工撤销引流' }),
+    onSuccess: () => { invalidateAll(); Message.success('引流已撤销，节点路由与地址绑定已清理'); },
     onError: (e) => Message.error(errorMessage(e)),
   });
 
@@ -294,14 +304,14 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
   };
 
   const leaseColumns: any[] = [
-    { title: '迁移空闲 IP', width: 170, render: (_: unknown, r: any) => <div className="entity-cell">
+    { title: '空闲 IP', width: 190, render: (_: unknown, r: any) => <div className="entity-cell">
       <Typography.Text code copyable>{r.dark_ip}</Typography.Text>
       {hasMultiDomain && <Typography.Text type="secondary">{domainLabel(r.network_domain_id, r.network_domain_name, domainMap)}</Typography.Text>}
     </div> },
     { title: '承接节点 / 模式', render: (_: unknown, r: any) => <div className="entity-cell">
       <Typography.Text bold>{r.target_node_name || r.target_node_id}</Typography.Text>
       <Typography.Text type="secondary">{modeLabels[r.mode] || r.mode}{r.interface_name ? ` · ${r.interface_name}` : ''}{r.next_hop_ip ? ` · 下一跳 ${r.next_hop_ip}` : ''}</Typography.Text>
-      {r.catch_all_ports && <Tag size="small" color="purple">全端口兜底</Tag>}
+      {r.catch_all_ports && <Tag size="small" color="purple">全端口应答</Tag>}
     </div> },
     { title: '节点回执', width: 145, render: (_: unknown, r: any) => {
       const [label, color] = nodeSyncMeta[r.node_sync_status] || ['待同步', 'gray'];
@@ -326,7 +336,7 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
     ...(canOperate ? [{
       title: '操作', width: 195, fixed: 'right', render: (_: unknown, r: any) => <Space size={4}>
         <Button size="mini" type="text" icon={<IconCode />} onClick={() => openCommands(r)}>路由与回执</Button>
-        {['active', 'candidate'].includes(r.status) && <Popconfirm title={`确认撤销 ${r.dark_ip} 迁移？`} onOk={() => revokeLease.mutate(r.id)}>
+        {['active', 'candidate'].includes(r.status) && <Popconfirm title={`确认撤销 ${r.dark_ip} 引流？`} onOk={() => revokeLease.mutate(r.id)}>
           <Button size="mini" type="text" status="danger">撤销</Button>
         </Popconfirm>}
       </Space>,
@@ -355,10 +365,10 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
     }] : []),
   ];
 
-  const viewSelector = <div className="steering-seg" role="group" aria-label="空闲 IP 迁移视图">
-    <button type="button" aria-pressed={view === 'leases'} onClick={() => setView('leases')}>迁移租约（{leaseItems.length}）</button>
+  const viewSelector = <div className="steering-seg" role="group" aria-label="空闲 IP 引流视图">
+    <button type="button" aria-pressed={view === 'leases'} onClick={() => setView('leases')}>引流租约（{leaseItems.length}）</button>
     <button type="button" aria-pressed={view === 'devices'} onClick={() => setView('devices')}>网络设备（{deviceItems.length}）</button>
-    <button type="button" aria-pressed={view === 'bgp'} onClick={() => setView('bgp')}>BGP 动态宣告</button>
+    <button type="button" aria-pressed={view === 'bgp'} onClick={() => setView('bgp')}>BGP 路由宣告</button>
   </div>;
 
   return <>
@@ -375,7 +385,7 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
           {view === 'leases' && <>
             <Select size="small" style={{ width: 135 }} value={statusFilter} onChange={setStatusFilter} options={[
               { label: '全部状态', value: '' },
-              { label: '已迁移激活', value: 'active' },
+              { label: '引流生效中', value: 'active' },
               { label: '待确认下发', value: 'candidate' },
               { label: '冲突已让位', value: 'conflict_yielded' },
               { label: '已撤销', value: 'revoked' },
@@ -385,7 +395,7 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
               setPreviewResult(null);
               setSelectedIPs([]);
               setPreviewOpen(true);
-            }}>候选空闲 IP 预览</Button>}
+            }}>空闲 IP 候选测算</Button>}
           </>}
           {view === 'devices' && isAdmin && <Button size="small" type="primary" icon={<IconPlus />} onClick={() => openDeviceModal()}>添加网络设备</Button>}
         </Space>
@@ -393,19 +403,71 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
 
       <div className="table-panel">
         {view === 'leases' && (leases.isError
-          ? <Alert type="warning" content="空闲 IP 迁移租约暂不可用。" style={{ margin: 12 }} />
-          : <Table rowKey="id" loading={leases.isLoading} data={leaseItems} columns={leaseColumns} pagination={{ pageSize: 15 }} noDataElement={<Empty description="暂无空闲 IP 迁移租约" />} scroll={{ x: 960 }} />)}
+          ? <Alert type="warning" content="空闲 IP 引流列表暂不可用。" style={{ margin: 12 }} />
+          : <Table rowKey="id" loading={leases.isLoading} data={leaseItems} columns={leaseColumns} pagination={{ pageSize: 15 }} noDataElement={
+            <Empty
+              description={
+                <Space direction="vertical" size={8} align="center">
+                  <span>{statusFilter ? '当前筛选状态下暂无空闲 IP 引流' : '暂无空闲 IP 引流'}</span>
+                  <Space wrap>
+                    {statusFilter && <Button size="small" onClick={() => setStatusFilter('')}>清除筛选</Button>}
+                    {canOperate && (
+                      <Button size="small" type="primary" icon={<IconSearch />} onClick={() => {
+                        setPreviewDomain(domainFilter || DEFAULT_DOMAIN_ID);
+                        setPreviewResult(null);
+                        setSelectedIPs([]);
+                        setPreviewOpen(true);
+                      }}>
+                        空闲 IP 候选测算
+                      </Button>
+                    )}
+                  </Space>
+                </Space>
+              }
+            />
+          } scroll={{ x: 960 }} />)}
         {view === 'devices' && (devices.isError
           ? <Alert type="warning" content="网络设备配置暂不可用。" style={{ margin: 12 }} />
-          : <Table rowKey="id" loading={devices.isLoading} data={deviceItems} columns={deviceColumns} pagination={false} noDataElement={<Empty description="暂无网络设备模板，不影响直接生成多厂商 PBR/黑洞路由命令" />} scroll={{ x: 860 }} />)}
+          : <Table rowKey="id" loading={devices.isLoading} data={deviceItems} columns={deviceColumns} pagination={false} noDataElement={
+            <Empty
+              description={
+                <Space direction="vertical" size={8} align="center">
+                  <span>暂无网络设备模板，不影响直接生成多厂商 PBR/黑洞路由命令</span>
+                  {isAdmin && (
+                    <Button size="small" type="primary" icon={<IconPlus />} onClick={() => openDeviceModal()}>
+                      添加网络设备
+                    </Button>
+                  )}
+                </Space>
+              }
+            />
+          } scroll={{ x: 860 }} />)}
       </div>
     </>}
 
-    <Drawer title="零扫描候选空闲 IP 预览与迁移" width={620} visible={previewOpen} footer={null} onCancel={() => setPreviewOpen(false)} unmountOnExit>
+    <Drawer
+      title="空闲 IP 候选测算"
+      width={620}
+      visible={previewOpen}
+      footer={
+        selectedIPs.length > 0 ? (
+          <Space style={{ width: '100%', justifyContent: 'flex-end' }}>
+            <Button onClick={() => setPreviewOpen(false)}>取消</Button>
+            <Button type="primary" loading={createLeases.isPending} onClick={() => createLeases.mutate()}>
+              下发 {selectedIPs.length} 个空闲 IP 至承接节点
+            </Button>
+          </Space>
+        ) : (
+          <Button onClick={() => setPreviewOpen(false)}>关闭</Button>
+        )
+      }
+      onCancel={() => setPreviewOpen(false)}
+      unmountOnExit
+    >
       <Alert type="info" style={{ marginBottom: 14 }} content="系统仅基于网络域受保护地址、已导入活跃资产台账、节点网卡和现有租约做离线差集计算，绝不主动扫描网段。" />
       <Space wrap style={{ width: '100%', marginBottom: 12 }}>
-        {hasMultiDomain && <Select style={{ width: 200 }} value={previewDomain} options={domainOptions} onChange={setPreviewDomain} />}
-        <Input style={{ width: 240 }} placeholder="目标网段 CIDR，如 192.0.2.0/28" value={previewCIDR} onChange={setPreviewCIDR} />
+        {hasMultiDomain && <Select style={{ minWidth: 260, flex: '1 1 260px' }} value={previewDomain} options={domainOptions} onChange={setPreviewDomain} />}
+        <Input style={{ width: 220, flex: '1 1 200px' }} placeholder="目标网段 CIDR，如 192.0.2.0/28" value={previewCIDR} onChange={setPreviewCIDR} />
         <Button type="primary" loading={runPreview.isPending} onClick={() => runPreview.mutate()}>计算候选</Button>
       </Space>
 
@@ -413,7 +475,7 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
         <Typography.Text bold>可用候选 IP（{previewResult.candidates?.length || 0}）</Typography.Text>
         {previewResult.candidates?.length ? <Checkbox.Group value={selectedIPs} onChange={(vals) => setSelectedIPs(vals as string[])} className="steering-candidate-grid">
           {previewResult.candidates.map((ip: string) => <Checkbox key={ip} value={ip}><code>{ip}</code></Checkbox>)}
-        </Checkbox.Group> : <Empty description="该网段内没有可迁移的空闲 IP" />}
+        </Checkbox.Group> : <Empty description="该网段内没有可用于引流的空闲 IP" />}
 
         {previewResult.excluded?.length > 0 && <>
           <Typography.Text type="secondary">已自动排除的受保护 / 在网地址（{previewResult.excluded.length}）</Typography.Text>
@@ -427,7 +489,7 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
 
         {selectedIPs.length > 0 && <Form form={leaseForm} layout="vertical" style={{ marginTop: 18 }}>
           <div className="steering-pair">
-            <Form.Item label="承接黑洞 / 监听节点" field="target_node_id" rules={[{ required: true }]}><Select showSearch options={nodeOptions} /></Form.Item>
+            <Form.Item label="承接引流 / 监听节点" field="target_node_id" rules={[{ required: true }]}><Select showSearch options={nodeOptions} /></Form.Item>
             <Form.Item label="牵引模式" field="mode" initialValue="l3_sinkhole_route" rules={[{ required: true }]}>
               <Select options={Object.entries(modeLabels).map(([value, label]) => ({ value, label }))} />
             </Form.Item>
@@ -437,16 +499,13 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
             <Form.Item label="绑定网卡名" field="interface_name" initialValue="eth0"><Input /></Form.Item>
           </div>
           <Form.Item label="租约期限（秒，0 为长期保持）" field="ttl_seconds" initialValue={0}><InputNumber min={0} max={2592000} style={{ width: '100%' }} /></Form.Item>
-          <Form.Item label="全端口兜底握手 (catch_all_ports)" field="catch_all_ports" initialValue={false} triggerPropName="checked"
-            extra="对未配置蜜罐的 TCP 端口完成握手并采集首包探针，消除 RST 暴露特征（需 Linux 节点上报 darkip.catchall 能力）">
+          <Form.Item label="未监听端口默认应答" field="catch_all_ports" initialValue={false} triggerPropName="checked"
+            extra="对未配置蜜罐的 TCP 与常见 UDP 端口采集首包探针，避免直接暴露端口关闭特征">
             <Switch />
           </Form.Item>
-          {catchAllEnabled && <Form.Item label="兜底握手横幅 (catch_all_banner，可选)" field="catch_all_banner">
+          {catchAllEnabled && <Form.Item label="默认应答欢迎语（可选）" field="catch_all_banner">
             <Input maxLength={256} placeholder="例如：220 ESMTP Service Ready" />
           </Form.Item>}
-          <Button type="primary" long loading={createLeases.isPending} onClick={() => createLeases.mutate()}>
-            下发 {selectedIPs.length} 个空闲 IP 至承接节点
-          </Button>
         </Form>}
       </>}
     </Drawer>
@@ -461,7 +520,7 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
 
         {commands.isError ? <Alert type="warning" content={errorMessage(commands.error)} /> : commands.data && <>
           <div className="steering-command-head">
-            <Typography.Text bold>下发命令（Apply）</Typography.Text>
+            <Typography.Text bold>下发命令</Typography.Text>
             <span className="steering-digest">SHA-256: {String(commands.data.apply_digest || '').slice(0, 16)}…</span>
           </div>
           <div className="code-block">
@@ -470,7 +529,7 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
           </div>
 
           <div className="steering-command-head">
-            <Typography.Text bold>回滚命令（Rollback）</Typography.Text>
+            <Typography.Text bold>回滚命令</Typography.Text>
             <span className="steering-digest">SHA-256: {String(commands.data.rollback_digest || '').slice(0, 16)}…</span>
           </div>
           <div className="code-block">
@@ -484,11 +543,11 @@ export default function SteeringDarkIPTab({ domainFilter, hasMultiDomain, domain
             <Space wrap>
               <Button type="primary" icon={<IconCheckCircle />} loading={confirmReceipt.isPending}
                 onClick={() => confirmReceipt.mutate({ leaseID: cmdLease.id, action: 'applied', digest: commands.data.apply_digest })}>
-                确认已下发（Applied）
+                确认已下发
               </Button>
               <Button loading={confirmReceipt.isPending}
                 onClick={() => confirmReceipt.mutate({ leaseID: cmdLease.id, action: 'rolled_back', digest: commands.data.rollback_digest })}>
-                确认已回滚（Rolled Back）
+                确认已回滚
               </Button>
             </Space>
           </div>}

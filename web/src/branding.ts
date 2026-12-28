@@ -18,6 +18,7 @@ export const DEFAULT_BRANDING = {
 export type PlatformBranding = {
   system_name: string;
   system_version: string;
+  build_version?: string;
   copyright: string;
   customer_service_phone: string;
   customer_service_email: string;
@@ -51,9 +52,11 @@ function safePublicURL(value: unknown) {
 }
 
 export function normalizeBranding(value: any): PlatformBranding {
+  const buildVersion = cleanText(value?.build_version);
   return {
     system_name: cleanText(value?.system_name, DEFAULT_BRANDING.system_name) || DEFAULT_BRANDING.system_name,
     system_version: cleanText(value?.system_version),
+    ...(buildVersion ? { build_version: buildVersion } : {}),
     copyright: cleanText(value?.copyright, DEFAULT_BRANDING.copyright) || DEFAULT_BRANDING.copyright,
     customer_service_phone: cleanText(value?.customer_service_phone),
     customer_service_email: cleanText(value?.customer_service_email),
@@ -63,6 +66,28 @@ export function normalizeBranding(value: any): PlatformBranding {
     company_logo_url: safePublicURL(value?.company_logo_url),
     revision: Number.isSafeInteger(value?.revision) && value.revision > 0 ? value.revision : DEFAULT_BRANDING.revision,
   };
+}
+
+export function isCustomOEMVersion(branding: Pick<PlatformBranding, 'system_version' | 'revision'>) {
+  const version = cleanText(branding.system_version);
+  if (!version || branding.revision <= 1) return false;
+  if (/^v?0\.\d+\./i.test(version)) return false;
+  if (version.toLowerCase() === 'dev') return false;
+  return true;
+}
+
+export function resolveDisplayVersion(
+  branding: Pick<PlatformBranding, 'system_version' | 'build_version' | 'revision'>,
+  summaryVersion?: string,
+) {
+  if (isCustomOEMVersion(branding)) return cleanText(branding.system_version);
+  return cleanText(summaryVersion) || cleanText(branding.build_version) || cleanText(branding.system_version);
+}
+
+export function formatVersionTag(version?: string) {
+  const clean = cleanText(version);
+  if (!clean) return '';
+  return /^v/i.test(clean) ? clean : `v${clean}`;
 }
 
 async function fetchBranding() {

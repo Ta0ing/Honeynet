@@ -15,14 +15,14 @@ func TestHostPersonasApplyAndCoherenceAnalyzer(t *testing.T) {
 	api, token := newAuthedConsoleTestEnv(t)
 	router := api.consoleRouter()
 
-	// 1. GET /api/v1/personas returns all 5 built-in coherent host personas.
+	// 1. GET /api/v1/personas returns all 9 built-in coherent host personas.
 	code, resp := doAuthedJSON(t, router, token, http.MethodGet, "/api/v1/personas", nil)
 	if code != http.StatusOK {
 		t.Fatalf("GET /api/v1/personas status = %d", code)
 	}
 	items := resp["data"].(map[string]any)["items"].([]any)
-	if len(items) != 5 {
-		t.Fatalf("len(personas) = %d, want 5", len(items))
+	if len(items) != 9 {
+		t.Fatalf("len(personas) = %d, want 9", len(items))
 	}
 
 	// 2. Create a node advertising full capabilities and seed contradictory Windows + Linux pots on same IP.
@@ -140,5 +140,94 @@ func TestHostPersonasApplyAndCoherenceAnalyzer(t *testing.T) {
 	exact253 := "SSH-2.0-" + strings.Repeat("a", 245) // 8 + 245 = 253 bytes
 	if _, err := normalizePotConfig(json.RawMessage(`{"ssh_banner":"` + exact253 + `"}`)); err != nil {
 		t.Fatalf("expected 253-byte ssh_banner to succeed, got %v", err)
+	}
+}
+
+func TestPersonaCoherenceDetectsL3L4KernelTCPStackOSMismatch(t *testing.T) {
+	api, token := newAuthedConsoleTestEnv(t)
+	router := api.consoleRouter()
+
+	capsRaw, _ := json.Marshal([]string{
+		"pot.ssh", "pot.https", "pot.http", "pot.redis", "pot.postgresql",
+		"pot.smb", "pot.rdp", "pot.ldap",
+	})
+
+	// 1. Linux kernel node running windows-domain-server exposes TTL=64 Linux TCP stack vs Windows L7 banners.
+	linuxNode := store.Node{
+		Base:         store.NewBase(),
+		Name:         "linux-host-running-win-persona",
+		IP:           "192.0.2.71",
+		OS:           "linux",
+		Status:       "online",
+		Capabilities: datatypes.JSON(capsRaw),
+	}
+	if err := api.db.Create(&linuxNode).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	aCode, aResp := doAuthedJSON(t, router, token, http.MethodPost, "/api/v1/personas/apply", map[string]any{
+		"node_id":          linuxNode.ID,
+		"persona_id":       protocol.PersonaWindowsDomain,
+		"bind_ip":          "192.0.2.221",
+		"replace_existing": true,
+		"auto_start":       true,
+	})
+	if aCode != http.StatusOK {
+		t.Fatalf("apply windows-domain-server on linux node status=%d resp=%v", aCode, aResp)
+	}
+	warnings := aResp["data"].(map[string]any)["warnings"].([]any)
+	if len(warnings) == 0 || !strings.Contains(warnings[0].(string), "TTL=64") {
+		t.Fatalf("expected applyPersona L3/L4 TTL=64 warning on linux node, got %+v", warnings)
+	}
+
+	cCode, cResp := doAuthedJSON(t, router, token, http.MethodGet, "/api/v1/personas/coherence?node_id="+linuxNode.ID, nil)
+	if cCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/personas/coherence status=%d", cCode)
+	}
+	cData := cResp["data"].(map[string]any)
+	summary := cData["summary"].(map[string]any)
+	if int(summary["warning_nodes"].(float64)) != 1 {
+		t.Fatalf("expected warning_nodes=1 for Linux host running Windows persona, got %+v", summary)
+	}
+	nodeView := cData["items"].([]any)[0].(map[string]any)
+	if nodeView["status"] != "warning" {
+		t.Fatalf("expected status=warning, got %v", nodeView["status"])
+	}
+	findings := nodeView["findings"].([]any)
+	foundStackMismatch := false
+	for _, rawF := range findings {
+		f := rawF.(map[string]any)
+		if f["code"] == "KERNEL_TCP_STACK_OS_MISMATCH" {
+			foundStackMismatch = true
+			if !strings.Contains(f["message"].(string), "TTL=64") || !strings.Contains(f["message"].(string), "TTL=128") || f["remediation"].(string) == "" {
+				t.Fatalf("unexpected KERNEL_TCP_STACK_OS_MISMATCH finding details: %+v", f)
+			}
+		}
+	}
+	if !foundStackMismatch {
+		t.Fatalf("expected KERNEL_TCP_STACK_OS_MISMATCH finding, got %+v", findings)
+	}
+
+	// 2. Genuine Windows node running windows-domain-server must achieve score=100 & coherent!
+	winNode := store.Node{
+		Base:         store.NewBase(),
+		Name:         "native-win-host",
+		IP:           "192.0.2.72",
+		OS:           "windows",
+		Status:       "online",
+		Capabilities: datatypes.JSON(capsRaw),
+	}
+	if err := api.db.Create(&winNode).Error; err != nil {
+		t.Fatal(err)
+	}
+	wApplyCode, wApplyResp := doAuthedJSON(t, router, token, http.MethodPost, "/api/v1/personas/apply", map[string]any{
+		"node_id":          winNode.ID,
+		"persona_id":       protocol.PersonaWindowsDomain,
+		"bind_ip":          "192.0.2.222",
+		"replace_existing": true,
+		"auto_start":       true,
+	})
+	if wApplyCode != http.StatusOK || int(wApplyResp["data"].(map[string]any)["coherence_score"].(float64)) != 100 {
+		t.Fatalf("expected score=100 for Windows persona on native Windows node, got code=%d resp=%v", wApplyCode, wApplyResp)
 	}
 }

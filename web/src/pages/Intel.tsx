@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { Alert, Button, Empty, Input, Message, Pagination, Space, Spin, Tag, Typography } from '@arco-design/web-react';
-import { IconLocation, IconRefresh, IconSafe, IconSearch } from '@arco-design/web-react/icon';
+import { IconApps, IconDownload, IconLocation, IconRefresh, IconSafe, IconSearch } from '@arco-design/web-react/icon';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useSearchParams } from 'react-router-dom';
-import { api, errorMessage, formatTime } from '../api';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { api, blobErrorMessage, errorMessage, formatTime } from '../api';
 import PageHeader from '../components/PageHeader';
 import SourceActivity from '../components/SourceActivity';
+import AttackerDossiersTab from '../components/AttackerDossiersTab';
+import { triggerBlobDownload } from '../evolution';
 import { useAuth } from '../store';
 import './intel.css';
 
@@ -158,14 +160,34 @@ function Indicators() {
   });
   const rows = query.data?.items || [];
   const total = query.data?.total || 0;
-  return <section className="table-panel intel-indicators" aria-label="私有 IOC">
+  return <section className="table-panel intel-indicators" aria-label="私有威胁指标">
     <div className="intel-ioc-tools">
       <span role="status">{query.isSuccess && `共 ${total.toLocaleString('zh-CN')} 条指标`}</span>
       <Button type="text" icon={<IconRefresh />} loading={query.isFetching} onClick={() => query.refetch()}>刷新</Button>
     </div>
-    {query.isError ? <Alert type="warning" content="无法读取私有 IOC，请稍后刷新。" /> :
+    {query.isError ? <Alert type="warning" content="无法读取私有威胁指标，请稍后刷新。" /> :
       !query.data ? <div className="intel-loading"><Spin /></div> : <>
-        {!rows.length ? <Empty description={page > 1 ? '本页没有指标' : '暂无私有 IOC'} /> :
+        {!rows.length ? (
+          <Empty
+            description={
+              <Space direction="vertical" size={8} align="center">
+                <span>{page > 1 ? '本页没有指标' : '暂无私有威胁指标'}</span>
+                {page > 1 && (
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      const updated = new URLSearchParams(params);
+                      updated.delete('page');
+                      navigate(updated);
+                    }}
+                  >
+                    返回第一页
+                  </Button>
+                )}
+              </Space>
+            }
+          />
+        ) :
           <table className="intel-ioc-list">
             <thead><tr>
               <th scope="col">类型</th><th scope="col">指标值</th><th scope="col">来源</th>
@@ -191,29 +213,65 @@ function Indicators() {
 }
 
 const sections = [
-  { key: 'sources', name: '来源排行', description: '按来源 IP 汇总本地事件。位置取自时段内最近的有效记录，同一 IP 可能由多人共用。' },
-  { key: 'database', name: '离线情报', description: '查询只访问服务器的离线数据库，来源 IP 不会发送到外部服务。' },
-  { key: 'iocs', name: '私有 IOC', description: '按最近发现时间查看本地事件中积累的威胁指标。' },
+  { key: 'sources', name: '来源排行', description: '按来源 IP 汇总本地日志。位置取自时段内最近的有效记录，同一 IP 可能由多人共用。' },
+  { key: 'dossiers', name: '攻击者画像', description: '通过追踪令牌、会话标识、SSH 公钥或独有样本，将跨 IP 活动关联到同一攻击者。' },
+  { key: 'database', name: '离线情报库', description: '查询只访问服务器的离线数据库，来源 IP 不会发送到外部服务。' },
+  { key: 'iocs', name: '私有威胁指标', description: '按最近发现时间查看本地日志中积累的威胁指标。' },
 ];
+
+const INTEL_EXPORT_HOURS = 168;
 
 export default function Intel() {
   const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const [exporting, setExporting] = useState<'edl' | 'stix' | null>(null);
   const active = sections.find((section) => section.key === params.get('tab')) || sections[0];
   const initialIP = params.get('ip') || params.get('src_ip') || '';
+
+  const exportFeed = async (format: 'edl' | 'stix') => {
+    if (exporting) return;
+    setExporting(format);
+    try {
+      const blob = format === 'edl'
+        ? await api.get<unknown, Blob>('/intel/export/edl', { params: { hours: INTEL_EXPORT_HOURS }, responseType: 'blob' })
+        : await api.get<unknown, Blob>('/intel/export/stix', { params: { hours: INTEL_EXPORT_HOURS }, responseType: 'blob' });
+      const filename = format === 'edl'
+        ? `honeynet-edl-${INTEL_EXPORT_HOURS}h.txt`
+        : `honeynet-stix21-${INTEL_EXPORT_HOURS}h.json`;
+      triggerBlobDownload(blob instanceof Blob ? blob : new Blob([String(blob ?? '')]), filename);
+      Message.success(format === 'edl' ? '封禁 IP 列表 (EDL) 已导出' : '威胁情报包 (STIX 2.1) 已导出');
+    } catch (error) {
+      Message.error(await blobErrorMessage(error));
+    } finally {
+      setExporting(null);
+    }
+  };
+
   return <div className="intel-page">
-    <PageHeader title="攻击来源" description={active.description} />
+    <PageHeader
+      title={active.key === 'dossiers' ? '攻击者画像' : '来源与情报'}
+      description={active.description}
+      extra={<Space size={8} wrap>
+        <Button icon={<IconApps />} onClick={() => navigate('/alerts?tab=mitre')}>ATT&amp;CK 矩阵</Button>
+        <Button icon={<IconDownload />} loading={exporting === 'edl'} disabled={exporting !== null && exporting !== 'edl'} onClick={() => void exportFeed('edl')}>导出封禁 IP 列表 (EDL)</Button>
+        <Button icon={<IconDownload />} loading={exporting === 'stix'} disabled={exporting !== null && exporting !== 'stix'} onClick={() => void exportFeed('stix')}>导出威胁情报 (STIX 2.1)</Button>
+      </Space>}
+    />
     <nav className="intel-sections" aria-label="来源调查">
       {sections.map(({ key, name }) => {
         const next = new URLSearchParams(params);
         next.delete('ip');
         next.delete('page');
+        next.delete('dossier_id');
+        next.delete('dossier_page');
         if (key === 'sources') next.delete('tab');
         else next.set('tab', key);
         return <Link key={key} to={active.key === key ? { search: params.toString() } : { search: next.toString() }}
           aria-current={active.key === key ? 'page' : undefined}>{name}</Link>;
       })}
     </nav>
-    {active.key === 'database' ? <OfflineIntel key={initialIP} initialIP={initialIP} /> :
-      active.key === 'iocs' ? <Indicators /> : <SourceActivity />}
+    {active.key === 'dossiers' ? <AttackerDossiersTab /> :
+      active.key === 'database' ? <OfflineIntel key={initialIP} initialIP={initialIP} /> :
+        active.key === 'iocs' ? <Indicators /> : <SourceActivity />}
   </div>;
 }

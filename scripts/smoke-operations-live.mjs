@@ -53,7 +53,7 @@ try {
     await page.locator('.ei-columns').waitFor();
     await page.getByRole('link', { name: '办公门户异常访问' }).waitFor();
     await fit();
-    assert.equal(await page.locator('.overview-metric').filter({ hasText: '近 24 小时事件' }).locator('strong').textContent(), '220');
+    assert.equal(await page.locator('.command-kpi-card').filter({ hasText: '原始日志 24h' }).locator('strong').textContent(), '220');
     await page.getByRole('link', { name: '查看全部 220 条事件' }).waitFor();
     await screenshot('dashboard');
     const queues = page.getByRole('navigation', { name: '筛选待确认告警' });
@@ -70,9 +70,9 @@ try {
       await page.locator('.alert-title').filter({ hasText: title }).first().waitFor();
       await page.goto(base.origin + '/dashboard');
     }
-    await button('Pi 运营简报').click();
+    await button('运营简报').click();
     await page.getByText('本地统计摘要').waitFor();
-    await page.getByText(/本机 Pi 模型/).waitFor();
+    await page.getByText(/本地模型/).waitFor();
     assert.deepEqual(tools, []);
     assert.deepEqual(writes, ['/api/v1/operations/pi/snapshot']);
     const checkAddresses = async () => {
@@ -109,7 +109,7 @@ try {
     await tracking.waitFor({ state: 'hidden' });
     assert.deepEqual(tools, []);
     await button('开始研判').click();
-    await page.getByText('Pi 模型排序').waitFor();
+    await page.getByText('模型辅助排序').waitFor();
     assert.deepEqual(tools, ['coverage', 'delivery', 'alerts']);
     assert.equal(await page.locator('.pi-evidence article').count(), 3);
     assert.equal(await page.locator('.pi-evidence dt').filter({ hasText: '其中已满一小时' }).locator('..').locator('dd').textContent(), '1');
@@ -154,7 +154,7 @@ try {
     await button('已核实').click();
     await tracking.getByText('已结束（2）').click();
     await tracking.getByText('已核实', { exact: true }).waitFor();
-    await tracking.locator('article').filter({ hasText: 'Pi 模型排序' }).getByText('最近 1 次复核').click();
+    await tracking.locator('article').filter({ hasText: '模型辅助排序' }).getByText('最近 1 次复核').click();
     await tracking.getByText(/手动 · 指标持平/).waitFor();
     await screenshot('followups-archive');
     await page.locator('.arco-drawer:visible .arco-drawer-close-icon').last().click();
@@ -181,9 +181,9 @@ try {
       assert.equal(await assets.getByText('办公门户').count(), 0);
     };
     await checkAssets('核对蜜罐', 'pots', '研发门户');
-    await checkAssets('查看蜜饵', 'decoys', '巡检样本');
+    await checkAssets('查看诱饵', 'decoys', '巡检样本');
     await page.goto(base.origin + '/dashboard');
-    await page.locator('.overview-metric').filter({ hasText: '运行中蜜罐' }).click();
+    await page.locator('.command-kpi-card').filter({ hasText: '运行中蜜罐' }).click();
     await page.waitForURL('**/pots?actual_status=running');
     await assets.getByText('办公门户', { exact: true }).first().waitFor();
     assert.equal(await assets.getByText('研发门户').count(), 0);

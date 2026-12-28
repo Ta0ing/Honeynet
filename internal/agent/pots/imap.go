@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"context"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +20,9 @@ type IMAPService struct {
 	once        sync.Once
 	secure      bool
 	tlsProvider TLSProvider
+	fqdn        string
+	domain      string
+	uidValidity string
 }
 
 func (s *IMAPService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
@@ -32,6 +37,14 @@ func (s *IMAPService) Start(ctx context.Context, target protocol.PotTarget, sink
 		}
 	}
 	s.listener = listener
+	seed := personaSeedFromConfig(fmt.Sprintf("imap|%s|%s|%d", target.ID, target.Name, target.Port), target.Config)
+	s.fqdn = resolveMailFQDN(seed, target.Config, "imap")
+	if _, dom, ok := strings.Cut(s.fqdn, "."); ok && dom != "" {
+		s.domain = dom
+	} else {
+		s.domain = "corp.internal"
+	}
+	s.uidValidity = strconv.FormatUint(1672531200+personaSeedUint64(seed, "imap-uidv")%63072000, 10)
 	go acceptLoop(ctx, listener, func(conn net.Conn) { s.handle(conn, sinkForConn(conn, sink)) })
 	return nil
 }
@@ -50,7 +63,20 @@ func (s *IMAPService) handle(conn net.Conn, sink Sink) {
 	_ = conn.SetDeadline(time.Now().Add(3 * time.Minute))
 	reader := bufio.NewReader(io.LimitReader(conn, 256<<10))
 	src, dst := endpoint(conn.RemoteAddr()), endpoint(conn.LocalAddr())
-	_, _ = io.WriteString(conn, "* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] mail.corp.local IMAP server ready\r\n")
+	fqdn := s.fqdn
+	if fqdn == "" {
+		fqdn = resolveMailFQDN("default-imap", nil, "imap")
+	}
+	domain := s.domain
+	if domain == "" {
+		domain = "corp.internal"
+	}
+	uidValidity := s.uidValidity
+	if uidValidity == "" {
+		uidValidity = "1704067200"
+	}
+	_, _ = io.WriteString(conn, "* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] "+fqdn+" IMAP server ready\r\n")
+	authenticated := false
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
@@ -78,6 +104,8 @@ func (s *IMAPService) handle(conn net.Conn, sink Sink) {
 				continue
 			}
 			sink(protocol.NewEvent("imap.credential", src, dst, map[string]any{"username": arguments[2], "password": arguments[3], "mechanism": "LOGIN"}, "credential"))
+			time.Sleep(capJitterDuration(15))
+			authenticated = true
 			_, _ = io.WriteString(conn, tag+" OK [CAPABILITY IMAP4rev1] LOGIN completed\r\n")
 		case "AUTHENTICATE":
 			if len(arguments) < 3 || !strings.EqualFold(arguments[2], "PLAIN") {
@@ -99,17 +127,36 @@ func (s *IMAPService) handle(conn net.Conn, sink Sink) {
 				username, password = parts[len(parts)-2], parts[len(parts)-1]
 			}
 			sink(protocol.NewEvent("imap.credential", src, dst, map[string]any{"username": username, "password": password, "mechanism": "PLAIN"}, "credential"))
+			time.Sleep(capJitterDuration(15))
+			authenticated = true
 			_, _ = io.WriteString(conn, tag+" OK AUTHENTICATE completed\r\n")
 		case "LIST", "LSUB":
+			if !authenticated {
+				_, _ = io.WriteString(conn, tag+" NO Not authenticated\r\n")
+				continue
+			}
 			_, _ = io.WriteString(conn, "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n"+tag+" OK LIST completed\r\n")
 		case "SELECT", "EXAMINE":
-			_, _ = io.WriteString(conn, "* 2 EXISTS\r\n* 0 RECENT\r\n* OK [UNSEEN 1]\r\n* OK [UIDVALIDITY 1735689600]\r\n"+tag+" OK [READ-WRITE] "+command+" completed\r\n")
+			if !authenticated {
+				_, _ = io.WriteString(conn, tag+" NO Not authenticated\r\n")
+				continue
+			}
+			_, _ = io.WriteString(conn, "* 2 EXISTS\r\n* 0 RECENT\r\n* OK [UNSEEN 1]\r\n* OK [UIDVALIDITY "+uidValidity+"]\r\n"+tag+" OK [READ-WRITE] "+command+" completed\r\n")
 		case "STATUS":
+			if !authenticated {
+				_, _ = io.WriteString(conn, tag+" NO Not authenticated\r\n")
+				continue
+			}
 			_, _ = io.WriteString(conn, "* STATUS INBOX (MESSAGES 2 RECENT 0 UNSEEN 1 UIDNEXT 3)\r\n"+tag+" OK STATUS completed\r\n")
 		case "FETCH", "UID":
-			_, _ = io.WriteString(conn, "* 1 FETCH (FLAGS (\\Seen) RFC822.SIZE 320 BODY[HEADER] {75}\r\nFrom: security@corp.local\r\nTo: employee@corp.local\r\nSubject: Security notice\r\n\r\n)\r\n"+tag+" OK FETCH completed\r\n")
+			if !authenticated {
+				_, _ = io.WriteString(conn, tag+" NO Not authenticated\r\n")
+				continue
+			}
+			hdr := "From: ops@" + domain + "\r\nTo: staff@" + domain + "\r\nSubject: System maintenance window\r\n\r\n"
+			_, _ = io.WriteString(conn, fmt.Sprintf("* 1 FETCH (FLAGS (\\Seen) RFC822.SIZE 320 BODY[HEADER] {%d}\r\n%s)\r\n%s OK FETCH completed\r\n", len(hdr), hdr, tag))
 		case "LOGOUT":
-			_, _ = io.WriteString(conn, "* BYE mail.corp.local IMAP server logging out\r\n"+tag+" OK LOGOUT completed\r\n")
+			_, _ = io.WriteString(conn, "* BYE "+fqdn+" IMAP server logging out\r\n"+tag+" OK LOGOUT completed\r\n")
 			return
 		default:
 			_, _ = io.WriteString(conn, tag+" BAD Command not supported\r\n")

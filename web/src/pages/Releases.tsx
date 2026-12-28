@@ -39,7 +39,18 @@ export default function Releases() {
   const [form] = Form.useForm();
   const [scanForm] = Form.useForm();
   const releases = useQuery<any[]>({ queryKey: ['agent-releases'], queryFn: () => api.get('/agent-releases') });
-  const rollouts = useQuery<any[]>({ queryKey: ['upgrade-rollouts'], queryFn: () => api.get('/upgrade-rollouts'), refetchInterval: 3000 });
+  const rollouts = useQuery<any[]>({
+    queryKey: ['upgrade-rollouts'],
+    queryFn: () => api.get('/upgrade-rollouts'),
+    refetchInterval: (query) => {
+      const list = query.state.data;
+      const hasActive = Array.isArray(list) && list.some((row: any) => (
+        row?.rollout?.status === 'running'
+        || (Array.isArray(row?.tasks) && row.tasks.some((task: any) => task?.status === 'deploying' || task?.status === 'restarting'))
+      ));
+      return hasActive ? 3_000 : 30_000;
+    },
+  });
   const nodes = useQuery<any>({ queryKey: ['nodes', 'upgrade-options'], queryFn: () => api.get('/nodes?page_size=200') });
   const allNodeItems = useMemo(() => (nodes.data?.items || []).filter((node: any) => node.status !== 'revoked'), [nodes.data]);
   const nodeItems = useMemo(() => allNodeItems.filter(supportsRemoteUpgrade), [allNodeItems]);
@@ -138,7 +149,7 @@ export default function Releases() {
   ];
 
   return <>
-    <PageHeader title="Agent 远程升级" description="支持 Linux、macOS (Darwin) 与 Windows 多架构签名构建；支持自升级能力的节点可按波次灰度升级。" extra={role === 'admin' && <Space>
+    <PageHeader title="Agent 升级" description="管理多平台已签名 Agent 安装包，按分批灰度策略升级节点并支持异常自动回滚。" extra={role === 'admin' && <Space>
       <Button icon={<IconRefresh />} loading={scan.isPending} onClick={() => setScanVisible(true)}>扫描并签名构建</Button>
       <Button type="primary" icon={<IconPlus />} disabled={!releases.data?.some((item) => item.available !== false)} onClick={() => setVisible(true)}>新建灰度发布</Button>
     </Space>} />
@@ -149,14 +160,14 @@ export default function Releases() {
     <Modal title="扫描并签名 Agent 构建" visible={scanVisible} onCancel={() => setScanVisible(false)} onOk={() => scan.mutate()} confirmLoading={scan.isPending} style={{ width: 560 }}>
       <Alert type="warning" content="Server 将扫描 downloads_dir 中现有的各平台 Agent 二进制。若同版本存在进行中或暂停的发布任务，将拒绝重新签名。" style={{ marginBottom: 16 }} />
       <Form form={scanForm} layout="vertical">
-        <Form.Item label="版本号" field="version" extra="留空时使用当前 Server 发布版本"><Input placeholder="例如 0.22.1" maxLength={64} /></Form.Item>
+        <Form.Item label="版本号" field="version" extra="留空时使用当前 Server 发布版本"><Input placeholder="例如 1.0.0" maxLength={64} /></Form.Item>
         <Form.Item label="发布说明" field="notes"><Input.TextArea placeholder="本版本变更与升级注意事项" maxLength={1024} showWordLimit autoSize={{ minRows: 3, maxRows: 6 }} /></Form.Item>
       </Form>
     </Modal>
 
     <Modal title="新建 Agent 灰度发布" visible={visible} onCancel={() => setVisible(false)} onOk={() => create.mutate()} confirmLoading={create.isPending} style={{ width: 720 }}>
       <Form form={form} layout="vertical" initialValues={{ node_ids: [], group_names: [], canary_count: 1, batch_size: 5, pause_seconds: 30 }}>
-        <Form.Item label="任务名称" field="name" rules={[{ required: true, message: '请输入任务名称' }]}><Input placeholder="例如：0.22.1 办公网节点升级" maxLength={128} showWordLimit /></Form.Item>
+        <Form.Item label="任务名称" field="name" rules={[{ required: true, message: '请输入任务名称' }]}><Input placeholder="例如：1.0.0 办公网节点升级" maxLength={128} showWordLimit /></Form.Item>
         <Form.Item label="目标版本" field="release_id" rules={[{ required: true, message: '请选择目标版本' }]}><Select options={(releases.data || []).filter((item) => item.available !== false).map((item) => ({ label: `${item.release.version} · ${item.builds.length} 个平台`, value: item.release.id }))} /></Form.Item>
         <Grid.Row gutter={16}>
           <Grid.Col xs={24} md={12}><Form.Item label="目标节点组" field="group_names"><Select mode="multiple" showSearch allowClear placeholder="可选择一个或多个节点组" options={groupOptions} onChange={(values) => setSelectedGroups(values || [])} /></Form.Item></Grid.Col>

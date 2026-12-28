@@ -149,6 +149,39 @@ func TestEmailBodyUsesUTF8Subject(t *testing.T) {
 	}
 }
 
+func TestMessageOEMBrandingAndReportLink(t *testing.T) {
+	msg := Message{
+		ConsoleURL:  "https://guard.example",
+		SystemName:  "Acme Guard",
+		LinkPath:    "/reports",
+		LinkLabel:   "打开 Acme Guard 报告中心",
+		MessageType: "honeynet.report",
+		Alert: store.Alert{
+			Base:        store.Base{ID: "rpt-1", CreatedAt: time.Date(2026, 12, 28, 1, 0, 0, 0, time.UTC)},
+			Title:       "每日安全报告",
+			Level:       "info",
+			Service:     "reports",
+			Description: "事件 42 | 告警 3",
+		},
+	}
+	if md := msg.Markdown(); !strings.Contains(md, "[打开 Acme Guard 报告中心](https://guard.example/reports)") {
+		t.Fatalf("unexpected markdown link: %s", md)
+	}
+	if txt := msg.PlainText(); !strings.Contains(txt, "https://guard.example/reports") {
+		t.Fatalf("unexpected plain text link: %s", txt)
+	}
+	if js := string(msg.JSON()); !strings.Contains(js, `"type":"honeynet.report"`) {
+		t.Fatalf("unexpected JSON message type: %s", js)
+	}
+	rawEmail := emailBody("alerts@example.test", []string{"soc@example.test"}, msg)
+	if !strings.Contains(rawEmail, "Subject: =?UTF-8?B?") {
+		t.Fatalf("expected UTF-8 encoded subject: %s", rawEmail)
+	}
+	if !strings.Contains(rawEmail, "W0FjbWUgR3VhcmRd") { // base64("[Acme Guard]")
+		t.Fatalf("expected OEM prefix [Acme Guard] in email subject: %s", rawEmail)
+	}
+}
+
 func TestSMTPDelivery(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

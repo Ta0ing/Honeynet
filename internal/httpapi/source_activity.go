@@ -72,6 +72,7 @@ type sourceActivityView struct {
 	analytics.AttackerCount
 	WAFTractionCount uint64 `json:"waf_traction_count,omitempty"`
 	DarkIPCount      uint64 `json:"darkip_count,omitempty"`
+	EdgeForwardCount uint64 `json:"edge_forward_count,omitempty"`
 }
 
 func (a *API) enrichSourceSteeringCounts(ctx context.Context, from, to time.Time, items []analytics.AttackerCount) []sourceActivityView {
@@ -83,6 +84,22 @@ func (a *API) enrichSourceSteeringCounts(ctx context.Context, from, to time.Time
 		return views
 	}
 	if a.analytics != nil {
+		if agg, ok := a.analytics.(analytics.SourceActivityAggregator); ok {
+			if rows, err := agg.AggregateSourceActivity(ctx, from, max(50, len(views)*5)); err == nil {
+				byIP := make(map[string]analytics.SourceActivityRow, len(rows))
+				for _, r := range rows {
+					byIP[r.SourceIP] = r
+				}
+				for i := range views {
+					if r, found := byIP[views[i].SourceIP]; found {
+						views[i].WAFTractionCount = r.WAFTraction
+						views[i].DarkIPCount = r.DarkIPMigration
+						views[i].EdgeForwardCount = r.EdgeForward
+					}
+				}
+				return views
+			}
+		}
 		for i := range views {
 			res, err := a.analytics.List(ctx, analytics.EventFilter{
 				ExactSourceIP: views[i].SourceIP,
@@ -102,6 +119,8 @@ func (a *API) enrichSourceSteeringCounts(ctx context.Context, from, to time.Time
 						views[i].WAFTractionCount++
 					case protocol.TagDarkIPMigration:
 						views[i].DarkIPCount++
+					case protocol.TagEdgeForward, protocol.IngressEdgeForward:
+						views[i].EdgeForwardCount++
 					}
 				}
 			}
@@ -118,19 +137,28 @@ func (a *API) enrichSourceSteeringCounts(ctx context.Context, from, to time.Time
 		byIP[it.SourceIP] = i
 	}
 	var rows []struct {
-		SrcIP    string
-		Traction uint64
-		DarkIP   uint64
+		SrcIP       string
+		Traction    uint64
+		DarkIP      uint64
+		EdgeForward uint64
 	}
 	q := `SELECT src_ip,
 		SUM(CASE WHEN tags LIKE ? THEN 1 ELSE 0 END) AS traction,
-		SUM(CASE WHEN tags LIKE ? THEN 1 ELSE 0 END) AS dark_ip
+		SUM(CASE WHEN tags LIKE ? THEN 1 ELSE 0 END) AS dark_ip,
+		SUM(CASE WHEN tags LIKE ? OR tags LIKE ? THEN 1 ELSE 0 END) AS edge_forward
 		FROM events WHERE ` + eventWindowSQL(a.db) + ` AND src_ip IN ? GROUP BY src_ip`
-	if err := a.db.WithContext(ctx).Raw(q, "%\""+protocol.TagWAFTraction+"\"%", "%\""+protocol.TagDarkIPMigration+"\"%", from, to, ips).Scan(&rows).Error; err == nil {
+	if err := a.db.WithContext(ctx).Raw(q,
+		"%\""+protocol.TagWAFTraction+"\"%",
+		"%\""+protocol.TagDarkIPMigration+"\"%",
+		"%\""+protocol.TagEdgeForward+"\"%",
+		"%\""+protocol.IngressEdgeForward+"\"%",
+		from, to, ips,
+	).Scan(&rows).Error; err == nil {
 		for _, r := range rows {
 			if idx, ok := byIP[r.SrcIP]; ok {
 				views[idx].WAFTractionCount = r.Traction
 				views[idx].DarkIPCount = r.DarkIP
+				views[idx].EdgeForwardCount = r.EdgeForward
 			}
 		}
 	}

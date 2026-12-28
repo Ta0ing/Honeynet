@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import axios from 'axios';
-import { Alert, Button, Drawer, Input, Message, Space, Spin, Tag, Typography } from '@arco-design/web-react';
+import { Alert, Button, Drawer, Input, Message, Space, Spin, Tag, Tooltip, Typography } from '@arco-design/web-react';
 import { IconClose, IconDesktop, IconLink, IconRobot, IconSafe, IconSearch } from '@arco-design/web-react/icon';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -8,11 +8,13 @@ import { api, errorMessage, formatTime } from '../api';
 import { eventTypeLabel, formatHostPort, serviceName } from '../presentation';
 import { useAuth } from '../store';
 import {
-  artifactKindLabel, artifactsOf, canaryAttributionOf, CanaryPivotTag, darkipModeLabel, detectionsOf, DetectionRisk,
-  displayNodeAddress, displayNodeName, ingressModeMeta, ingressModeOf, observedNodeAddress, interactionEvents,
-  interactionValue, payloadOf, provenanceOf, readableEvidenceValue, threatIntelOf, ThreatIntelTags,
-  verifiedByLabel,
+  artifactKindLabel, artifactsOf, canaryAttributionOf, CanaryPivotTag, clientAssessmentOf, clientFingerprintOf, darkipModeLabel,
+  decoyActorOf, detectionsOf, DetectionRisk, displayNodeAddress, displayNodeName, ingressModeMeta, ingressModeOf,
+  observedNodeAddress, interactionEvents, interactionValue, payloadOf, provenanceOf, readableEvidenceValue,
+  threatIntelOf, ThreatIntelTags, verifiedByLabel,
 } from './eventPresentation';
+import { actorClassMeta, clientSignalLabel } from '../evolution';
+import ArtifactDownloadButton from './ArtifactDownloadButton';
 import './canary.css';
 import { domainLabel } from '../domains';
 import './eventEvidence.css';
@@ -36,10 +38,15 @@ const fieldLabels: Record<string, string> = {
   template_name: '模板名称', template_source: '模板来源', body_truncated: '正文是否截断', matched: '是否匹配页面', filename: '文件名', content: '内容', name: '名称',
 };
 
+const omittedPayloadKeys = new Set([
+  'raw_request', 'body_base64', 'provenance', 'canary_attribution', 'artifacts', 'auth_attempt',
+  'client_fp', 'client_assessment', 'actor_pid', 'actor_uid', 'actor_comm', 'actor_exe', 'actor_cmdline',
+]);
+
 function normalizedFields(row: any, serviceNames: Map<string, string>) {
   const payload = payloadOf(row);
   const interaction = interactionEvents.includes(row.event_type);
-  return Object.entries(payload).filter(([key]) => !['raw_request', 'body_base64', 'provenance', 'canary_attribution', 'artifacts', 'auth_attempt'].includes(key) &&
+  return Object.entries(payload).filter(([key]) => !omittedPayloadKeys.has(key) &&
     !(interaction && key === 'page' && (payload.stage === 'chat' || payload.stage === 'terminal'))).map(([key, value]) => ({
     key,
     label: row.event_type === 'web.ai_defense' && key === 'action' ? '防御动作' : Object.hasOwn(fieldLabels, key) ? fieldLabels[key] : key,
@@ -55,13 +62,13 @@ function eventTagLabel(value: string, serviceNames: Map<string, string>) {
   const service = serviceNames.get(tag);
   if (service) return service;
   const normalized = tag.toLowerCase();
-  if (normalized === 'canary-pivot') return '染色蜜饵命中';
+  if (normalized === 'canary-pivot') return '追踪令牌命中';
   if (normalized === 'template' || normalized.endsWith('-template')) return 'Web 模板';
   if (normalized === 'credential') return '凭据尝试';
   if (normalized === 'detected') return '已命中检测';
   if (normalized === 'server-reviewed') return 'Server 已复核';
   if (normalized === 'waf-traction') return 'WAF 牵引';
-  if (normalized === 'darkip-migration') return '空闲 IP 迁移';
+  if (normalized === 'darkip-migration') return '空闲 IP 引流';
   if (normalized.startsWith('domain:')) return '网络域隔离';
   return tag;
 }
@@ -73,8 +80,41 @@ function packetOf(row: any) {
   return '';
 }
 
-function Detail({ label, value }: { label: string; value: string }) {
-  return <div className="detail-row"><Typography.Text type="secondary">{label}</Typography.Text><Typography.Text copyable>{value || '—'}</Typography.Text></div>;
+function Detail({ label, value, copyable = false, code = false, span }: {
+  label: string;
+  value: string;
+  copyable?: boolean;
+  code?: boolean;
+  span?: 2;
+}) {
+  const clean = value || '—';
+  const canCopy = Boolean(copyable && value);
+  return (
+    <div className={`evidence-meta-item${span === 2 ? ' is-span' : ''}`}>
+      <Typography.Text type="secondary">{label}</Typography.Text>
+      <div className="evidence-meta-val">
+        {code || canCopy
+          ? <Typography.Text code={code} copyable={canCopy}>{clean}</Typography.Text>
+          : <Typography.Text>{clean}</Typography.Text>}
+      </div>
+    </div>
+  );
+}
+
+function DetailRow({ label, value, copyable = false, code = false }: {
+  label: string;
+  value: string;
+  copyable?: boolean;
+  code?: boolean;
+}) {
+  const clean = value || '—';
+  const canCopy = Boolean(copyable && value);
+  return (
+    <div className="detail-row">
+      <Typography.Text type="secondary">{label}</Typography.Text>
+      <Typography.Text code={code} copyable={canCopy}>{clean}</Typography.Text>
+    </div>
+  );
 }
 
 const validEventID = (id: string) => /^[a-zA-Z0-9][\w.:-]{0,127}$/.test(id);
@@ -117,7 +157,7 @@ export function EventEvidenceDrawer(context: EvidenceContext) {
   };
 
   return <Drawer
-    className="evidence-drawer" width={720} title="攻击事件详情" footer={null} visible={eventID !== null}
+    className="evidence-drawer" width={720} title="原始日志详情" footer={null} visible={eventID !== null}
     maskClosable focusLock autoFocus unmountOnExit onCancel={close}
     closeIcon={<Button type="text" shape="circle" aria-label="关闭事件详情" icon={<IconClose />} />}
   >
@@ -193,7 +233,7 @@ function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceConte
       : status === 403 ? '当前账号无权查看此事件' : '事件查询暂不可用';
     return <div className="evidence-error">
       <Alert type="warning" title={title} content={status === 404 ? '事件可能已过保存期限，请核对事件 ID。' : undefined} />
-      <Detail label="事件 ID" value={eventID} />
+      <DetailRow label="事件 ID" value={eventID} copyable code />
       {status !== 403 && <Button loading={detail.isFetching} onClick={() => void detail.refetch()}>重试</Button>}
     </div>;
   }
@@ -220,6 +260,9 @@ function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceConte
   const hits = detectionsOf(event);
   const canary = canaryAttributionOf(event);
   const artifacts = artifactsOf(event);
+  const clientAssessment = clientAssessmentOf(event);
+  const clientFP = clientFingerprintOf(event);
+  const decoyActor = decoyActorOf(event);
   const packet = packetOf(event);
   const fields = normalizedFields(event, serviceNames);
   const body = payloadOf(event).body_base64;
@@ -241,26 +284,77 @@ function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceConte
       <InteractionTrail eventID={eventID} ingressMode={ingressMode} domainName={domainName} />}
     {event.event_type === 'web.ai_defense' && !payloadOf(event).interaction_id &&
       <Typography.Paragraph type="secondary">同一来源可能由多人共用。探测信号无法确认访问者是否使用 AI。</Typography.Paragraph>}
-    <Detail label="事件时间" value={formatTime(event.ts)} />
-    <Detail label="来源" value={event.src_ip ? formatHostPort(event.src_ip, event.src_port) : '未记录'} />
-    <Detail label="被攻击节点" value={`${displayNodeName(event, nodes)} / ${formatHostPort(displayAddress, event.dst_port)}`} />
-    {observedAddress && observedAddress !== displayAddress && <Detail label="Agent 观测地址" value={formatHostPort(observedAddress, event.dst_port)} />}
-    <Detail label="流量来源" value={ingressMeta.label} />
-    {domainName && <Detail label="网络域" value={domainName} />}
-    {ingressMode === 'waf_traction' && provenance && <>
-      {provenance.waf_id && <Detail label="WAF 实例" value={provenance.waf_id} />}
-      {provenance.traction_rule_id && <Detail label="牵引规则" value={provenance.traction_rule_id} />}
-      {(provenance.original_host || provenance.original_uri) && <Detail label="原始目标" value={`${provenance.original_host || ''}${provenance.original_uri || ''}`} />}
-      {provenance.verified_by && <Detail label="归因校验" value={verifiedByLabel(provenance.verified_by)} />}
-    </>}
-    {ingressMode === 'darkip_migration' && provenance && <>
-      {provenance.darkip_mode && <Detail label="迁移方式" value={darkipModeLabel(provenance.darkip_mode)} />}
-      {provenance.migrated_ip && <Detail label="迁移地址" value={provenance.migrated_ip} />}
-    </>}
-    <Detail label="蜜罐服务" value={event.service_name || serviceNames.get(event.service) || event.service || '未知服务'} />
-    <Detail label="事件 ID" value={eventID} />
-    {event.pot_id && <Detail label="实例 ID" value={event.pot_id} />}
-    {event.decoy_id && <Detail label="关联蜜饵" value={event.decoy_id} />}
+    <div className="evidence-meta-grid">
+      <Detail label="事件时间" value={formatTime(event.ts)} />
+      <Detail label="来源" value={event.src_ip ? formatHostPort(event.src_ip, event.src_port) : '未记录'} copyable={Boolean(event.src_ip)} code={Boolean(event.src_ip)} />
+      <div className="evidence-meta-item">
+        <Typography.Text type="secondary">被攻击节点</Typography.Text>
+        <div className="evidence-meta-val">
+          <Space size={6} wrap>
+            <Typography.Text>{displayNodeName(event, nodes)}</Typography.Text>
+            <Typography.Text code={Boolean(displayAddress)} copyable={Boolean(displayAddress)}>
+              {formatHostPort(displayAddress, event.dst_port)}
+            </Typography.Text>
+          </Space>
+        </div>
+      </div>
+      {observedAddress && observedAddress !== displayAddress && <Detail label="Agent 观测地址" value={formatHostPort(observedAddress, event.dst_port)} copyable code />}
+      <Detail label="蜜罐服务" value={event.service_name || serviceNames.get(event.service) || event.service || '未知服务'} />
+      <Detail label="流量来源" value={ingressMeta.label} />
+      {domainName && <Detail label="网络域" value={domainName} />}
+      {ingressMode === 'waf_traction' && provenance && <>
+        {provenance.waf_id && <Detail label="WAF 实例" value={provenance.waf_id} copyable code />}
+        {provenance.traction_rule_id && <Detail label="牵引规则" value={provenance.traction_rule_id} copyable code />}
+        {(provenance.original_host || provenance.original_uri) && <Detail label="原始目标" value={`${provenance.original_host || ''}${provenance.original_uri || ''}`} copyable code span={2} />}
+        {provenance.verified_by && <Detail label="归因校验" value={verifiedByLabel(provenance.verified_by)} />}
+      </>}
+      {ingressMode === 'darkip_migration' && provenance && <>
+        {provenance.darkip_mode && <Detail label="引流方式" value={darkipModeLabel(provenance.darkip_mode)} />}
+        {provenance.migrated_ip && <Detail label="引流地址" value={provenance.migrated_ip} copyable code />}
+      </>}
+      {ingressMode === 'edge_forward' && provenance && <>
+        {provenance.edge_node_id && <Detail label="边缘转发节点" value={provenance.edge_node_id} copyable code />}
+        {provenance.edge_route_id && <Detail label="边缘路由 ID" value={provenance.edge_route_id} copyable code />}
+        {provenance.orig_dst_port !== undefined && <Detail label="原始命中端口" value={String(provenance.orig_dst_port)} />}
+      </>}
+      <Detail label="事件 ID" value={eventID} copyable code />
+      {event.pot_id && <Detail label="实例 ID" value={event.pot_id} copyable code />}
+      {event.decoy_id && <Detail label="关联诱饵" value={event.decoy_id} copyable code />}
+      {clientFP && <div className="evidence-meta-item is-span">
+        <Typography.Text type="secondary">客户端指纹</Typography.Text>
+        <Space size={6} wrap>
+          <Tag size="small" color="arcoblue">{clientFP.kind.toUpperCase()}</Tag>
+          <Tooltip content={clientFP.raw ? `特征串：${clientFP.raw}` : undefined} disabled={!clientFP.raw}>
+            <Typography.Text code copyable>{clientFP.hash}</Typography.Text>
+          </Tooltip>
+        </Space>
+      </div>}
+      {clientAssessment && <div className="evidence-meta-item is-span">
+        <Typography.Text type="secondary">客户端分类</Typography.Text>
+        <Space size={6} wrap>
+          <Tag size="small" color={actorClassMeta(clientAssessment.actor_class).color}>
+            {actorClassMeta(clientAssessment.actor_class).label}
+          </Tag>
+          <Tag size="small">置信度 {clientAssessment.confidence}%</Tag>
+          {clientAssessment.favicon_mmh3 !== undefined && (
+            <Tag size="small" color="gray">站点图标指纹: {clientAssessment.favicon_mmh3}</Tag>
+          )}
+          {clientAssessment.signals.map((sig) => (
+            <Tag key={sig} size="small" color="arcoblue">{clientSignalLabel(sig)}</Tag>
+          ))}
+        </Space>
+      </div>}
+      {decoyActor && <div className="evidence-meta-item is-span">
+        <Typography.Text type="secondary">触达进程</Typography.Text>
+        <Space size={6} wrap>
+          {(decoyActor.comm || decoyActor.exe) && <Tag size="small" color="orange">{decoyActor.comm || decoyActor.exe}</Tag>}
+          {decoyActor.pid !== undefined && <Tag size="small">PID {decoyActor.pid}{decoyActor.uid !== undefined ? ` · UID ${decoyActor.uid}` : ''}</Tag>}
+          {decoyActor.cmdline && decoyActor.cmdline !== decoyActor.comm && (
+            <Typography.Text code copyable>{decoyActor.cmdline}</Typography.Text>
+          )}
+        </Space>
+      </div>}
+    </div>
     {(canInvestigate || event.node_id || (canOperate && aiStatus.data?.enabled)) && <div className="evidence-investigate">
       {canInvestigate && <Button icon={<IconSearch />} onClick={investigate}>同一来源 · 前后 15 分钟</Button>}
       {event.node_id && <Button icon={<IconDesktop />} onClick={() => navigate(`/nodes?node_id=${encodeURIComponent(event.node_id)}`)}>查看节点</Button>}
@@ -268,14 +362,14 @@ function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceConte
     </div>}
     {canary && <section className="canary-attribution-box">
       <Space style={{ justifyContent: 'space-between', width: '100%', marginBottom: 4 }}>
-        <Typography.Title heading={6} style={{ margin: 0 }}>失陷源因果溯源（Patient Zero）</Typography.Title>
-        <Button size="mini" type="text" onClick={() => navigate('/decoys?tab=canary')}>查看因果图谱</Button>
+        <Typography.Title heading={6} style={{ margin: 0 }}>诱饵泄露溯源</Typography.Title>
+        <Button size="mini" type="text" onClick={() => navigate('/decoys?tab=canary')}>查看溯源图</Button>
       </Space>
-      <Detail label="失陷源节点" value={`${canary.source_node_name || canary.source_node_id || '未知节点'}${canary.source_ip ? ` (${canary.source_ip})` : ''}`} />
-      <Detail label="蜜饵文件" value={`${canary.decoy_name || canary.decoy_id || '—'}${canary.deployed_path ? ` · ${canary.deployed_path}` : ''}`} />
-      <Detail label="匹配凭据字段" value={`${canary.matched_field || '—'}${canary.token_kind ? ` · ${canary.token_kind}` : ''}`} />
-      <Detail label="蜜饵读取时间" value={canary.decoy_last_hit_at ? formatTime(canary.decoy_last_hit_at) : '—'} />
-      {canary.breadcrumb_id && <Detail label="信标 ID" value={canary.breadcrumb_id} />}
+      <DetailRow label="泄露源节点" value={`${canary.source_node_name || canary.source_node_id || '未知节点'}${canary.source_ip ? ` (${canary.source_ip})` : ''}`} />
+      <DetailRow label="诱饵文件" value={`${canary.decoy_name || canary.decoy_id || '—'}${canary.deployed_path ? ` · ${canary.deployed_path}` : ''}`} />
+      <DetailRow label="匹配凭据字段" value={`${canary.matched_field || '—'}${canary.token_kind ? ` · ${canary.token_kind}` : ''}`} />
+      <DetailRow label="诱饵读取时间" value={canary.decoy_last_hit_at ? formatTime(canary.decoy_last_hit_at) : '—'} />
+      {canary.breadcrumb_id && <DetailRow label="追踪令牌 ID" value={canary.breadcrumb_id} copyable code />}
     </section>}
     {threatIntelOf(event) && <section className="detection-section">
       <Typography.Title heading={6}>离线威胁情报</Typography.Title>
@@ -291,6 +385,8 @@ function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceConte
           <Tag>{detectionSourceLabel(hit.source)}</Tag>
           <Tag color={hit.confirmed ? 'green' : hit.stage === 'agent' ? 'gold' : 'arcoblue'}>{hit.confirmed ? 'Agent + Server 双重确认' : hit.stage === 'agent' ? 'Agent 命中，Server 未确认' : 'Server 二次确认'}</Tag>
           {hit.external_id && <Tag>{hit.external_id}</Tag>}
+          {Array.isArray(hit.mitre_techniques) && hit.mitre_techniques.map((tech: string) => <Tag key={tech} color="arcoblue">ATT&amp;CK {tech}</Tag>)}
+          {Array.isArray(hit.engage_activities) && hit.engage_activities.map((act: string) => <Tag key={act} color="purple">Engage {act}</Tag>)}
         </Space>
       </div>)}
     </section>}
@@ -316,7 +412,7 @@ function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceConte
       <pre className="request-packet">{readableEvidenceValue(body)}</pre>
     </>}
     {artifacts.length > 0 && <section className="detection-section">
-      <Typography.Title heading={6}>捕获载荷与二阶段样本摘要（{artifacts.length}）</Typography.Title>
+      <Typography.Title heading={6}>捕获样本摘要（{artifacts.length}）</Typography.Title>
       {artifacts.map((art, index) => <div className="artifact-card" key={`${art.sha256 || art.name || index}-${index}`}>
         <div className="artifact-card-head">
           <Space size={6} wrap>
@@ -324,7 +420,10 @@ function EventEvidence({ eventID, serviceNames, nodes = noNodes }: EvidenceConte
             <Typography.Text bold>{art.name || `样本 #${index + 1}`}</Typography.Text>
             {art.content_type && <Tag size="small">{art.content_type}</Tag>}
           </Space>
-          <Typography.Text type="secondary">{typeof art.size === 'number' ? `${art.size} 字节` : '—'}</Typography.Text>
+          <Space size={8}>
+            <Typography.Text type="secondary">{typeof art.size === 'number' ? `${art.size} 字节` : '—'}</Typography.Text>
+            <ArtifactDownloadButton sha256={art.sha256} name={art.name} kind={art.kind} />
+          </Space>
         </div>
         {art.sha256 && <div className="detail-row" style={{ minHeight: 32, padding: '4px 0' }}>
           <Typography.Text type="secondary">SHA-256</Typography.Text>

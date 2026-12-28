@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -22,9 +23,24 @@ const (
 	maxTDSMessage     = 1 << 20
 )
 
+type mssqlVersionInfo struct {
+	major byte
+	minor byte
+	build uint16
+	label string
+}
+
+var mssqlVersionPool = []mssqlVersionInfo{
+	{15, 0, 2000, "Microsoft SQL Server 2019 (RTM) - 15.0.2000.5 (X64)"},
+	{15, 0, 4355, "Microsoft SQL Server 2019 (RTM-CU25) - 15.0.4355.3 (X64)"},
+	{16, 0, 1000, "Microsoft SQL Server 2022 (RTM) - 16.0.1000.6 (X64)"},
+	{14, 0, 1000, "Microsoft SQL Server 2017 (RTM) - 14.0.1000.169 (X64)"},
+}
+
 type MSSQLService struct {
 	listener net.Listener
 	once     sync.Once
+	version  mssqlVersionInfo
 }
 
 func (s *MSSQLService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
@@ -33,6 +49,8 @@ func (s *MSSQLService) Start(ctx context.Context, target protocol.PotTarget, sin
 		return err
 	}
 	s.listener = listener
+	seed := personaSeedFromConfig(fmt.Sprintf("mssql|%s|%s|%d", target.ID, target.Name, target.Port), target.Config)
+	s.version = mssqlVersionPool[int(personaSeedUint64(seed, "mssql-ver")%uint64(len(mssqlVersionPool)))]
 	go acceptLoop(ctx, listener, func(conn net.Conn) { s.handle(conn, sinkForConn(conn, sink)) })
 	return nil
 }
@@ -50,6 +68,11 @@ func (s *MSSQLService) handle(conn net.Conn, sink Sink) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(3 * time.Minute))
 	src, dst := endpoint(conn.RemoteAddr()), endpoint(conn.LocalAddr())
+	ver := s.version
+	if ver.major == 0 {
+		ver = mssqlVersionPool[0]
+	}
+	activeDB := "master"
 	for {
 		packetType, payload, err := readTDSMessage(conn)
 		if err != nil {
@@ -58,7 +81,7 @@ func (s *MSSQLService) handle(conn net.Conn, sink Sink) {
 		switch packetType {
 		case tdsPacketPrelogin:
 			sink(protocol.NewEvent("mssql.prelogin", src, dst, map[string]any{"size": len(payload)}, "database", "recon"))
-			if err := writeTDSPacket(conn, tdsPacketResponse, tdsPreloginResponse()); err != nil {
+			if err := writeTDSPacket(conn, tdsPacketResponse, tdsPreloginResponseFor(ver)); err != nil {
 				return
 			}
 		case tdsPacketLogin7:
@@ -66,17 +89,21 @@ func (s *MSSQLService) handle(conn net.Conn, sink Sink) {
 			if err != nil {
 				return
 			}
+			if login.database != "" {
+				activeDB = login.database
+			}
 			sink(protocol.NewEvent("mssql.credential", src, dst, map[string]any{
 				"username": login.username, "password": login.password, "database": login.database,
 				"hostname": login.hostname, "application": login.application, "server": login.server,
 			}, "credential"))
-			if err := writeTDSPacket(conn, tdsPacketResponse, tdsLoginSuccess()); err != nil {
+			time.Sleep(capJitterDuration(15))
+			if err := writeTDSPacket(conn, tdsPacketResponse, tdsLoginSuccessFor(ver)); err != nil {
 				return
 			}
 		case tdsPacketSQLBatch:
 			query := strings.TrimSpace(decodeUTF16LE(payload))
 			sink(protocol.NewEvent("mssql.query", src, dst, map[string]any{"query": query}, "database", "session"))
-			if err := writeTDSPacket(conn, tdsPacketResponse, tdsDoneToken()); err != nil {
+			if err := writeTDSPacket(conn, tdsPacketResponse, tdsQueryResponse(query, ver, activeDB)); err != nil {
 				return
 			}
 		default:
@@ -129,6 +156,10 @@ func writeTDSPacket(writer io.Writer, packetType byte, payload []byte) error {
 }
 
 func tdsPreloginResponse() []byte {
+	return tdsPreloginResponseFor(mssqlVersionPool[0])
+}
+
+func tdsPreloginResponseFor(ver mssqlVersionInfo) []byte {
 	payload := make([]byte, 0, 39)
 	for _, option := range []struct {
 		token          byte
@@ -139,7 +170,7 @@ func tdsPreloginResponse() []byte {
 		payload = append(payload, option.token, byte(option.offset>>8), byte(option.offset), byte(option.length>>8), byte(option.length))
 	}
 	payload = append(payload, 0xff)
-	payload = append(payload, 0x0f, 0x00, 0x07, 0xd0, 0x00, 0x00)
+	payload = append(payload, ver.major, ver.minor, byte(ver.build>>8), byte(ver.build), 0x00, 0x00)
 	payload = append(payload, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
 	return payload
 }
@@ -218,12 +249,70 @@ func encodeUTF16LE(value string) []byte {
 }
 
 func tdsLoginSuccess() []byte {
+	return tdsLoginSuccessFor(mssqlVersionPool[0])
+}
+
+func tdsLoginSuccessFor(ver mssqlVersionInfo) []byte {
 	programName := encodeUTF16LE("Microsoft SQL Server")
 	loginAck := []byte{0xad, 0, 0, 0x01, 0x74, 0x00, 0x00, 0x04, byte(len(programName) / 2)}
 	loginAck = append(loginAck, programName...)
-	loginAck = append(loginAck, 0x0f, 0x00, 0x07, 0xd0)
+	loginAck = append(loginAck, ver.major, ver.minor, byte(ver.build>>8), byte(ver.build))
 	binary.LittleEndian.PutUint16(loginAck[1:3], uint16(len(loginAck)-3))
 	return append(loginAck, tdsDoneToken()...)
+}
+
+func tdsSingleNVarcharResult(colName, value string) []byte {
+	nameUTF16 := encodeUTF16LE(colName)
+	valUTF16 := encodeUTF16LE(value)
+	var out []byte
+	// COLMETADATA (0x81) with 1 nullable NVARCHAR(MAX/4000) column
+	out = append(out, 0x81, 0x01, 0x00)
+	out = append(out, 0x00, 0x00, 0x00, 0x00) // usertype
+	out = append(out, 0x09, 0x00)             // flags
+	out = append(out, 0xe7, 0xa0, 0x0f)       // NVARCHAR(4000)
+	out = append(out, 0x09, 0x04, 0xd0, 0x00, 0x34)
+	out = append(out, byte(len(nameUTF16)/2))
+	out = append(out, nameUTF16...)
+	// ROW (0xd1)
+	out = append(out, 0xd1)
+	out = append(out, byte(len(valUTF16)), byte(len(valUTF16)>>8))
+	out = append(out, valUTF16...)
+	// DONE (0xfd) with 1 row
+	out = append(out, 0xfd, 0x10, 0x00, 0xc1, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0)
+	return out
+}
+
+func tdsErrorToken(errNum uint32, msg string) []byte {
+	msgUTF16 := encodeUTF16LE(msg)
+	var body []byte
+	var num [4]byte
+	binary.LittleEndian.PutUint32(num[:], errNum)
+	body = append(body, num[:]...)
+	body = append(body, 0x01, 0x0f) // state, class=15
+	body = append(body, byte(len(msgUTF16)/2), byte((len(msgUTF16)/2)>>8))
+	body = append(body, msgUTF16...)
+	body = append(body, 0x00)       // server name len
+	body = append(body, 0x00)       // proc name len
+	body = append(body, 0x01, 0x00, 0x00, 0x00) // line 1
+	tok := []byte{0xaa, byte(len(body)), byte(len(body) >> 8)}
+	tok = append(tok, body...)
+	return append(tok, 0xfd, 0x02, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+
+func tdsQueryResponse(query string, ver mssqlVersionInfo, activeDB string) []byte {
+	upper := strings.ToUpper(strings.TrimSpace(strings.TrimSuffix(query, ";")))
+	switch {
+	case strings.Contains(upper, "@@VERSION"):
+		return tdsSingleNVarcharResult("", ver.label)
+	case strings.Contains(upper, "DB_NAME()"):
+		return tdsSingleNVarcharResult("", activeDB)
+	case strings.HasPrefix(upper, "SELECT 1"):
+		return tdsSingleNVarcharResult("", "1")
+	case strings.HasPrefix(upper, "SET "), strings.HasPrefix(upper, "USE "):
+		return tdsDoneToken()
+	default:
+		return tdsErrorToken(156, "Incorrect syntax near the query statement.")
+	}
 }
 
 func tdsDoneToken() []byte {

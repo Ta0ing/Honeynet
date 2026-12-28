@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/honeynet/honeynet/internal/agent/protocol"
 	"github.com/honeynet/honeynet/internal/store"
+	"github.com/honeynet/honeynet/internal/vault"
 )
 
 const maxPotConfigBytes = 32 << 10
@@ -92,6 +93,42 @@ func normalizePotConfig(raw json.RawMessage) (map[string]any, error) {
 	if value, exists := config[protocol.PotConfigStatefulSandbox]; exists && value != nil {
 		if _, ok := value.(bool); !ok {
 			return nil, errors.New("stateful_sandbox must be a boolean")
+		}
+	}
+	if value, exists := config["web_bundle_sha256"]; exists && value != nil {
+		shaStr, ok := value.(string)
+		if !ok {
+			return nil, errors.New("web_bundle_sha256 must be a string")
+		}
+		shaStr = strings.TrimSpace(shaStr)
+		if shaStr == "" {
+			delete(config, "web_bundle_sha256")
+		} else {
+			norm, err := vault.ValidateSHA256(shaStr)
+			if err != nil {
+				return nil, errors.New("web_bundle_sha256 must be a canonical 64-hex SHA-256 digest")
+			}
+			config["web_bundle_sha256"] = norm
+		}
+	}
+	if value, exists := config["scenario_group"]; exists && value != nil {
+		grp, ok := value.(string)
+		if !ok {
+			return nil, errors.New("scenario_group must be a string")
+		}
+		grp = strings.TrimSpace(grp)
+		if grp == "" {
+			delete(config, "scenario_group")
+		} else {
+			if len([]rune(grp)) > 64 {
+				return nil, errors.New("scenario_group must be at most 64 characters")
+			}
+			for _, r := range grp {
+				if r < 0x20 || r == 0x7f {
+					return nil, errors.New("scenario_group must not contain control characters")
+				}
+			}
+			config["scenario_group"] = grp
 		}
 	}
 	for key := range config {

@@ -16,10 +16,9 @@ VERSION = "0.0.0-release-check"
 def check_release_docs():
     """Exercise the shared staging and archive steps without Go, npm or a network."""
     excluded = "2026-12-12-intel-readiness.md"
-    reviews = {"sample/docs/reviews/" + p.name for p in (ROOT / "docs/reviews").glob("2026-12-12-*.md")}
+    reviews = {"sample/docs/reviews/" + p.name for p in (ROOT / "docs/reviews").glob("*.md")}
     # A source archive already omits this file.
     reviews.discard("sample/docs/reviews/" + excluded)
-    reviews.add("sample/docs/reviews/2026-12-13-model.md")
     for platform, version, ref in (("linux", VERSION, "master"), ("darwin", VERSION, "master"), ("windows", "0.0.0", "v0.0.0")):
         with tempfile.TemporaryDirectory(prefix="release docs ") as tmp:
             subprocess.run(["sh", "-ec", """
@@ -42,6 +41,9 @@ def check_release_docs():
                 actual = {n for n in names if n.startswith("sample/docs/reviews/") and n.endswith(".md")}
                 if actual != reviews or any(excluded in n for n in names):
                     raise ValueError("Unexpected packaged reviews")
+                for doc in ("README.en.md", "README.zh-TW.md"):
+                    if (ROOT / doc).is_file() and f"sample/{doc}" not in names:
+                        raise ValueError(f"Missing packaged doc: {doc}")
                 for image in (ROOT / "docs/screenshots").glob("*.png"):
                     if read("sample/docs/screenshots/" + image.name) != image.read_bytes():
                         raise ValueError("Changed packaged screenshot")
@@ -50,11 +52,35 @@ def check_release_docs():
                     raise ValueError("Excluded review still linked from packaged documentation")
                 if "导出时间发生倒退时保留原库。" not in pages["sample/docs/guide.md"]:
                     raise ValueError("Missing surrounding guide text")
+                for zh_doc in ("软件安装指南.md", "用户手册.md", "产品白皮书.md"):
+                    doc_key = f"sample/docs/{zh_doc}"
+                    if doc_key not in pages or not pages[doc_key].strip():
+                        raise ValueError(f"Missing packaged doc: {doc_key}")
                 if "情报库区分格式可读" not in pages["sample/docs/reviews/2026-12-12-honeynet.md"]:
                     raise ValueError("Missing surrounding review text")
                 terminal = pages["sample/docs/reviews/2026-12-12-simulated-terminal.md"]
                 if f"github.com/Ta0ing/Honeynet/blob/{ref}/internal/" not in terminal:
                     raise ValueError("Incorrect source link in packaged documentation")
+                if read("sample/VERSION").decode("utf-8").strip() != version:
+                    raise ValueError("Packaged VERSION mismatch")
+                verify_checksums(names, "sample/", read)
+
+
+def verify_checksums(names, prefix, read):
+    sums_name = prefix + "SHA256SUMS"
+    if sums_name not in names:
+        raise ValueError(f"Missing {sums_name}")
+    seen = 0
+    for line in read(sums_name).decode("utf-8").splitlines():
+        if not line:
+            continue
+        expected, rel = line.split("  ", 1)
+        actual = hashlib.sha256(read(prefix + rel)).hexdigest()
+        if actual != expected:
+            raise ValueError(f"SHA256SUMS mismatch for {rel}")
+        seen += 1
+    if seen == 0:
+        raise ValueError("Empty SHA256SUMS")
 
 
 def digest(path):
@@ -87,10 +113,16 @@ def check_package(work, kind, platform, arch):
 
     exe, ext = (".exe", ".ps1") if windows else ("", ".sh")
     binaries = {}
-    required = ["LICENSE", "THIRD_PARTY_NOTICES.md", "SECURITY.md", "CHANGELOG.md", "README.md",
-                "docs/guide.md", "docs/reviews/2026-12-13-model.md", "docs/screenshots/overview.png"]
+    required = ["VERSION", "SHA256SUMS", "LICENSE", "THIRD_PARTY_NOTICES.md", "SECURITY.md", "CHANGELOG.md", "README.md",
+                "README.en.md", "README.zh-TW.md",
+                "docs/guide.md", "docs/软件安装指南.md", "docs/用户手册.md", "docs/产品白皮书.md",
+                "docs/reviews/2026-12-13-model.md",
+                "docs/reviews/2026-12-21-traffic-steering-and-domains.md",
+                "docs/reviews/2026-12-21-v030-evolution.md",
+                "docs/screenshots/overview.png"]
     if platform == "linux" and kind != "server-only":
-        required += ["deploy/systemd/honeynet-decoy.service", "deploy/systemd/40-decoy-local.conf"]
+        required += ["deploy/systemd/honeynet-edge-agent.service",
+                     "deploy/systemd/honeynet-decoy.service", "deploy/systemd/40-decoy-local.conf"]
     if kind != "agent":
         required += ["web/dist/index.html", "configs/server.example.yaml", "scripts/install-server" + ext,
                      "docs/reviews/2026-12-12-production-ops.md", "docs/reviews/2026-12-12-backup.md",
@@ -100,15 +132,23 @@ def check_package(work, kind, platform, arch):
                      "docs/reviews/2026-12-12-honeynet-interactions.md"]
         binaries["bin/honeynet-server" + exe] = (platform, arch)
         if not windows:
-            required += ["scripts/lib/network.sh", "deploy/systemd/honeynet-server.service",
+            required += ["scripts/uninstall-server.sh", "scripts/one-click-deploy.sh", "scripts/lib/network.sh", "deploy/systemd/honeynet-server.service",
                          "deploy/systemd/honeynet-pi.service", "deploy/systemd/20-pi-local.conf",
                          "deploy/clickhouse/init/bootstrap.sh", "scripts/install-clickhouse.sh",
                          "scripts/migrate-clickhouse.sh", "scripts/smoke-clickhouse.sh", "scripts/check-migration.sh",
-                         "scripts/uninstall-clickhouse.sh", "migrations/clickhouse/002_event_rollups.sql"]
+                         "scripts/uninstall-clickhouse.sh",
+                         "migrations/clickhouse/001_security_events.sql",
+                         "migrations/clickhouse/002_event_rollups.sql",
+                         "migrations/clickhouse/003_correlation_columns.sql",
+                         "scripts/backup-honeynet.sh", "scripts/verify-backup.sh",
+                         "scripts/export-backup.sh", "scripts/offsite.py", "scripts/offsite-drill.sh",
+                         "deploy/systemd/honeynet-backup.service", "deploy/systemd/honeynet-backup.timer",
+                         "deploy/systemd/honeynet-verify-backup.service", "deploy/systemd/honeynet-verify-backup.timer",
+                         "deploy/grafana/honeynet-overview.json",
+                         "deploy/prometheus/honeynet-alerts.rules.yml",
+                         "deploy/prometheus/honeynet-alerts.test.yml"]
     if kind == "server" and not windows:
-        required += ["scripts/check-first-boot.py", "scripts/backup-honeynet.sh", "scripts/verify-backup.sh",
-                     "scripts/export-backup.sh", "scripts/offsite.py", "scripts/offsite-drill.sh",
-                     "deploy/systemd/honeynet-backup.service", "deploy/systemd/honeynet-backup.timer"]
+        required += ["scripts/check-first-boot.py"]
     if kind == "server-only":
         required.append("SERVER_ONLY")
     else:
@@ -149,6 +189,10 @@ def check_package(work, kind, platform, arch):
                name.lower().endswith((".req", ".pem", ".key", ".db", ".ipdb", ".env", ".gguf", ".log", ".pcap"))
                for name in members):
             raise ValueError("Private data or generated evidence in package")
+        with (package.open(f"{basename}/VERSION") if windows else package.extractfile(f"{basename}/VERSION")) as stream:
+            if stream.read().decode("utf-8").strip() != VERSION:
+                raise ValueError("Packaged VERSION mismatch")
+        verify_checksums(set(names), basename + "/", lambda n: (package.open(n) if windows else package.extractfile(n)).read())
         if kind == "server-only" and any(name.startswith(("bin/honeynet-agent", "templates/", "downloads/")) for name in members):
             raise ValueError("Agent assets in a server-only build")
         if windows and package.testzip() is not None:
@@ -174,6 +218,8 @@ def check_defaults():
             raise ValueError(f"AI analysis is not disabled in {name}")
         if "  send_raw_packet: false" not in content:
             raise ValueError(f"Raw packet sharing is not disabled in {name}")
+        if "mcp_enabled: false" not in content:
+            raise ValueError(f"MCP is not disabled by default in {name}")
 
 
 if __name__ == "__main__":

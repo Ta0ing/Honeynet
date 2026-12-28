@@ -55,9 +55,10 @@ type SettingsUpdate struct {
 // the database lock preserves the same invariant if transaction behavior is
 // later shared by multiple Server instances.
 type SettingsStore struct {
-	db  *gorm.DB
-	key [sha256.Size]byte
-	mu  sync.Mutex
+	db        *gorm.DB
+	key       [sha256.Size]byte
+	legacyKey *[sha256.Size]byte
+	mu        sync.Mutex
 }
 
 func NewSettingsStore(db *gorm.DB, masterSecret string) (*SettingsStore, error) {
@@ -69,6 +70,27 @@ func NewSettingsStore(db *gorm.DB, masterSecret string) (*SettingsStore, error) 
 	}
 	key := sha256.Sum256([]byte("honeynet/ai-settings/v1\x00" + masterSecret))
 	return &SettingsStore{db: db, key: key}, nil
+}
+
+// NewSettingsStoreWithKey uses a domain-separated 32-byte key (e.g. HKDF from
+// the envelope KEK) for all new encryptions while transparently falling back to
+// legacyMasterSecret's SHA-256 key when decrypting pre-existing rows.
+func NewSettingsStoreWithKey(db *gorm.DB, key [sha256.Size]byte, legacyMasterSecret string) (*SettingsStore, error) {
+	if db == nil {
+		return nil, errors.New("AI settings database is required")
+	}
+	var zero [sha256.Size]byte
+	if key == zero {
+		return nil, errors.New("AI settings encryption key is required")
+	}
+	s := &SettingsStore{db: db, key: key}
+	if strings.TrimSpace(legacyMasterSecret) != "" {
+		legacy := sha256.Sum256([]byte("honeynet/ai-settings/v1\x00" + legacyMasterSecret))
+		if legacy != key {
+			s.legacyKey = &legacy
+		}
+	}
+	return s, nil
 }
 
 func (s *SettingsStore) LoadOrCreate(ctx context.Context, bootstrap Config) (StoredSettings, error) {
@@ -227,6 +249,9 @@ func (settings StoredSettings) View() SettingsView {
 
 func (s *SettingsStore) decode(item store.AISetting) (StoredSettings, error) {
 	apiKey, err := openAPIKey(s.key, item.APIKeyCiphertext)
+	if err != nil && s.legacyKey != nil {
+		apiKey, err = openAPIKey(*s.legacyKey, item.APIKeyCiphertext)
+	}
 	if err != nil {
 		return StoredSettings{}, fmt.Errorf("decrypt AI API Key: %w", err)
 	}

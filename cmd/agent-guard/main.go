@@ -46,9 +46,11 @@ func main() {
 		fatal(err)
 	}
 	stateDir := agentStateDir(os.Args[2:])
-	// Flush any orphaned Dark-IP sinkhole routes or L2 claims left behind by a
-	// prior SIGKILL or power loss before launching the Agent.
+	// Flush any orphaned Dark-IP sinkhole routes, L2 claims, or active-response
+	// firewall tables left behind by a prior SIGKILL or power loss before
+	// launching the Agent.
 	cleanupDarkIPState(stateDir)
+	cleanupResponseState(stateDir)
 	statePath := filepath.Join(stateDir, "update-state.json")
 	initial, initialErr := loadState(statePath)
 	state := initial
@@ -108,8 +110,9 @@ func main() {
 		signal.Stop(sigCh)
 		close(stopSig)
 	}
-	// Guarantee no Dark-IP routes or claimed addresses remain active after exit.
+	// Guarantee no Dark-IP routes, claimed addresses, or response tables remain active after exit.
 	cleanupDarkIPState(stateDir)
+	cleanupResponseState(stateDir)
 	fresh, freshErr := loadState(statePath)
 	if freshErr == nil {
 		state = fresh

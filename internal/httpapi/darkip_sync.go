@@ -4,8 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/netip"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +22,11 @@ import (
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 )
+
+type darkIPApplyWire struct {
+	protocol.DarkIPApply
+	CatchAllExcludedPorts []int `json:"catch_all_excluded_ports,omitempty"`
+}
 
 type darkIPDelivery struct {
 	revision int64
@@ -58,6 +66,9 @@ func (g *AgentGateway) SendDarkIPApply(nodeID string) error {
 	client := g.connections[nodeID]
 	g.mu.RUnlock()
 	if client == nil || client.handshaking || !client.supportsDarkIP {
+		if client == nil {
+			g.enqueueRemoteCommand(nodeID, "darkip.apply", 0)
+		}
 		return nil
 	}
 	return g.sendDarkIPApplyLocked(client)
@@ -70,11 +81,12 @@ func (g *AgentGateway) sendDarkIPApplyLocked(client *agentConnection) error {
 	nodeID := client.nodeID
 	delivery := &client.darkIP
 	var command protocol.DarkIPApply
+	var excludedPorts []int
 	hasTable := true
 	err := g.db.Transaction(func(tx *gorm.DB) error {
 		var node store.Node
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Select("id", "dark_ip_revision", "primary_domain_id").
+			Select("id", "dark_ip_revision", "primary_domain_id", "ip", "public_ip", "public_ips", "private_ips").
 			First(&node, "id = ?", nodeID).Error; err != nil {
 			return err
 		}
@@ -143,6 +155,11 @@ func (g *AgentGateway) sendDarkIPApplyLocked(client *agentConnection) error {
 				}
 			}
 		}
+		var exclErr error
+		excludedPorts, exclErr = g.collectDarkIPExcludedPortsLocked(tx, node)
+		if exclErr != nil {
+			return exclErr
+		}
 		command = protocol.DarkIPApply{
 			NodeID:         nodeID,
 			Revision:       node.DarkIPRevision,
@@ -165,13 +182,187 @@ func (g *AgentGateway) sendDarkIPApplyLocked(client *agentConnection) error {
 	delivery.received, delivery.resend = false, false
 	delivery.backoff = min(4*time.Minute, max(15*time.Second, 2*delivery.backoff))
 	delivery.refID = uuid.NewString()
-	writeErr := client.writeWithID(delivery.refID, protocol.DarkIPApplyCommand, command)
+	wire := darkIPApplyWire{
+		DarkIPApply:           command,
+		CatchAllExcludedPorts: excludedPorts,
+	}
+	writeErr := client.writeWithID(delivery.refID, protocol.DarkIPApplyCommand, wire)
 	delivery.retryAt = time.Now().Add(delivery.backoff)
 	if writeErr != nil {
 		delivery.refID = ""
 		return writeErr
 	}
 	return nil
+}
+
+func (g *AgentGateway) collectDarkIPExcludedPortsLocked(tx *gorm.DB, node store.Node) ([]int, error) {
+	ports := make([]int, 0, 16)
+	var pots []store.PotInstance
+	if err := tx.Select("port").
+		Where("node_id = ? AND desired_status <> ?", node.ID, "stopped").
+		Find(&pots).Error; err != nil && !isMissingTableError(err) {
+		return nil, err
+	}
+	for _, pot := range pots {
+		ports = append(ports, pot.Port)
+	}
+
+	nodeIPs, nodeIsLocal := collectNodeIPSet(node)
+	localServerIPs := serverLocalIPSet()
+	if !nodeIsLocal {
+		for ip := range nodeIPs {
+			if _, ok := localServerIPs[ip]; ok {
+				nodeIsLocal = true
+				break
+			}
+		}
+	}
+
+	var serverAddrs []string
+	if g.ha != nil && strings.TrimSpace(g.ha.addr) != "" {
+		serverAddrs = append(serverAddrs, g.ha.addr)
+	}
+	var instances []store.ServerInstance
+	if err := tx.Select("addr").Find(&instances).Error; err == nil {
+		for _, inst := range instances {
+			if strings.TrimSpace(inst.Addr) != "" {
+				serverAddrs = append(serverAddrs, inst.Addr)
+			}
+		}
+	} else if !isMissingTableError(err) {
+		return nil, err
+	}
+	for _, rawAddr := range serverAddrs {
+		host, port := parseManagementHostPort(rawAddr)
+		if port < 1 || port > 65535 {
+			continue
+		}
+		if isColocatedServerAddr(host, nodeIPs, nodeIsLocal) {
+			ports = append(ports, port)
+		}
+	}
+	return normalizeExcludedPorts(ports), nil
+}
+
+func collectNodeIPSet(node store.Node) (map[netip.Addr]struct{}, bool) {
+	out := make(map[netip.Addr]struct{})
+	add := func(raw string) bool {
+		addr, err := netip.ParseAddr(strings.Trim(strings.TrimSpace(raw), "[]"))
+		if err != nil {
+			return false
+		}
+		addr = addr.Unmap().WithZone("")
+		out[addr] = struct{}{}
+		return addr.IsLoopback()
+	}
+	isLocal := add(node.IP)
+	if add(node.PublicIP) {
+		isLocal = true
+	}
+	for _, raw := range decodeStringArray(node.PublicIPs) {
+		if add(raw) {
+			isLocal = true
+		}
+	}
+	for _, raw := range decodeStringArray(node.PrivateIPs) {
+		if add(raw) {
+			isLocal = true
+		}
+	}
+	return out, isLocal
+}
+
+func serverLocalIPSet() map[netip.Addr]struct{} {
+	out := make(map[netip.Addr]struct{})
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return out
+	}
+	for _, raw := range addrs {
+		var ip net.IP
+		switch v := raw.(type) {
+		case *net.IPNet:
+			ip = v.IP
+		case *net.IPAddr:
+			ip = v.IP
+		}
+		if ip == nil {
+			continue
+		}
+		if addr, ok := netip.AddrFromSlice(ip); ok {
+			out[addr.Unmap().WithZone("")] = struct{}{}
+		}
+	}
+	return out
+}
+
+func parseManagementHostPort(raw string) (string, int) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", 0
+	}
+	if strings.Contains(raw, "://") {
+		parsed, err := url.Parse(raw)
+		if err != nil {
+			return "", 0
+		}
+		portText := parsed.Port()
+		if portText == "" {
+			switch strings.ToLower(parsed.Scheme) {
+			case "https", "wss":
+				return parsed.Hostname(), 443
+			case "http", "ws":
+				return parsed.Hostname(), 80
+			}
+			return parsed.Hostname(), 0
+		}
+		port, err := strconv.Atoi(portText)
+		if err != nil {
+			return "", 0
+		}
+		return parsed.Hostname(), port
+	}
+	host, portText, err := net.SplitHostPort(raw)
+	if err != nil {
+		return "", 0
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		return "", 0
+	}
+	return strings.Trim(strings.TrimSpace(host), "[]"), port
+}
+
+func isColocatedServerAddr(host string, nodeIPs map[netip.Addr]struct{}, nodeIsLocal bool) bool {
+	if host == "" || strings.EqualFold(host, "localhost") {
+		return nodeIsLocal
+	}
+	addr, err := netip.ParseAddr(strings.Trim(strings.TrimSpace(host), "[]"))
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap().WithZone("")
+	if _, matched := nodeIPs[addr]; matched {
+		return true
+	}
+	return (addr.IsLoopback() || addr.IsUnspecified()) && nodeIsLocal
+}
+
+func normalizeExcludedPorts(raw []int) []int {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]int, 0, len(raw))
+	for _, p := range raw {
+		if p >= 1 && p <= 65535 {
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func (g *AgentGateway) checkDarkIPHeartbeat(client *agentConnection, node store.Node, revision int64, observations []protocol.DarkIPObservation) bool {

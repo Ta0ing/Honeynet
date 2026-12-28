@@ -15,11 +15,22 @@ done
 recipient=$(<"$dir/recipient.txt")
 [[ $recipient =~ ^age1(pq1)?[a-z0-9]{50,4000}$ ]] || fail "expected one native age recipient"
 
-snapshots=("$store"/honeynet-*)
-(( ${#snapshots[@]} )) || fail "no snapshots"
-snapshot=${snapshots[${#snapshots[@]}-1]}
-name=${snapshot##*/}
-[[ $name =~ $name_pattern ]] && valid_snapshot "$snapshot" "$name" && check_archives "$snapshot" ||
-  fail "newest snapshot failed integrity checks"
+snapshot=
+name=
+candidates=("$store"/honeynet-*)
+for ((i=${#candidates[@]}-1; i>=0; i--)); do
+  candidate=${candidates[i]}
+  candidate_name=${candidate##*/}
+  [[ $candidate_name =~ $name_pattern ]] || continue
+  if ! valid_snapshot "$candidate" "$candidate_name"; then
+    echo "Honeynet backup: skipping invalid snapshot $candidate_name" >&2
+    continue
+  fi
+  snapshot=$candidate
+  name=$candidate_name
+  break
+done
+[[ -n $snapshot ]] || fail "no valid snapshots"
+check_archives "$snapshot" || fail "newest snapshot failed integrity checks"
 tar --format=ustar -C "$snapshot" -cf - SNAPSHOT SHA256SUMS mysql.sql.gz state.tar.gz |
   "$dir/age" -e -r "$recipient"

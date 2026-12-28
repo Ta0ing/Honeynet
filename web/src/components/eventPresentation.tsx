@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Space, Tag } from '@arco-design/web-react';
+import { Space, Tag, Tooltip } from '@arco-design/web-react';
+import { actorClassMeta, clientSignalLabel } from '../evolution';
 import { eventTypeLabel, nodeName, preferredNodeAddress, RISK_LEVELS } from '../presentation';
 import RiskTag from './RiskTag';
 
@@ -169,6 +170,9 @@ export type ProvenanceInfo = {
   lease_id?: string;
   darkip_mode?: string;
   migrated_ip?: string;
+  edge_node_id?: string;
+  edge_route_id?: string;
+  orig_dst_port?: number;
   original_host?: string;
   original_uri?: string;
 };
@@ -176,7 +180,8 @@ export type ProvenanceInfo = {
 const ingressLabels: Record<string, { label: string; color: string }> = {
   direct: { label: '直连命中', color: 'gray' },
   waf_traction: { label: 'WAF 牵引', color: 'arcoblue' },
-  darkip_migration: { label: '空闲 IP 迁移', color: 'purple' },
+  darkip_migration: { label: '空闲 IP 引流', color: 'purple' },
+  edge_forward: { label: '边缘 L4 投射', color: 'cyan' },
 };
 
 const verifiedByLabels: Record<string, string> = {
@@ -199,7 +204,7 @@ export function provenanceOf(row: any): ProvenanceInfo | undefined {
 
 export function ingressModeOf(row: any) {
   const raw = String(row?.ingress_mode || provenanceOf(row)?.ingress_mode || '').trim().toLowerCase();
-  return raw === 'waf_traction' || raw === 'darkip_migration' ? raw : 'direct';
+  return raw === 'waf_traction' || raw === 'darkip_migration' || raw === 'edge_forward' ? raw : 'direct';
 }
 
 export function ingressModeMeta(mode?: string) {
@@ -264,7 +269,7 @@ export function hasCanaryPivot(row: any) {
 
 export function CanaryPivotTag({ row }: { row: any }) {
   if (!hasCanaryPivot(row)) return null;
-  return <Tag size="small" className="canary-pivot-tag">染色蜜饵命中</Tag>;
+  return <Tag size="small" className="canary-pivot-tag">追踪令牌命中</Tag>;
 }
 
 export function artifactsOf(row: any): CapturedArtifactInfo[] {
@@ -284,7 +289,91 @@ const artifactKindLabels: Record<string, string> = {
   cron_persistence: '计划任务持久化',
   authorized_keys: 'SSH 公钥持久化',
   webshell: 'WebShell 载荷',
+  malware_sample: '恶意二进制样本',
+  sample: '恶意二进制样本',
+  pcap_slice: 'PCAP 报文切片',
+  pcap: 'PCAP 报文切片',
 };
+
+export type ClientAssessmentInfo = {
+  actor_class: string;
+  confidence: number;
+  signals: string[];
+  favicon_mmh3?: number;
+};
+
+export function clientAssessmentOf(row: any): ClientAssessmentInfo | undefined {
+  const raw = row?.client_assessment && typeof row.client_assessment === 'object'
+    ? row.client_assessment
+    : payloadOf(row)?.client_assessment;
+  if (!raw || typeof raw !== 'object' || (raw as any).redacted) return undefined;
+  const actor_class = String((raw as any).actor_class || '').trim().toLowerCase();
+  const confidence = Number((raw as any).confidence ?? 0);
+  const signals = Array.isArray((raw as any).signals)
+    ? (raw as any).signals.map((s: unknown) => String(s || '').trim()).filter(Boolean)
+    : [];
+  const mmh3Raw = Number((raw as any).favicon_mmh3);
+  const favicon_mmh3 = Number.isFinite(mmh3Raw) && mmh3Raw !== 0 ? mmh3Raw : undefined;
+  if (!actor_class && signals.length === 0) return undefined;
+  return {
+    actor_class: actor_class || 'unknown',
+    confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(100, Math.round(confidence))) : 0,
+    signals,
+    favicon_mmh3,
+  };
+}
+
+export function ClientAssessmentTag({ row }: { row: any }) {
+  const assessment = clientAssessmentOf(row);
+  if (!assessment || (assessment.actor_class === 'unknown' && assessment.signals.length === 0)) return null;
+  const meta = actorClassMeta(assessment.actor_class);
+  const tooltipText = assessment.signals.length > 0
+    ? `研判信号：${assessment.signals.map(clientSignalLabel).join('、')}`
+    : undefined;
+  const tag = (
+    <Tag size="small" color={meta.color}>
+      {meta.label}{assessment.confidence > 0 ? ` ${assessment.confidence}%` : ''}
+    </Tag>
+  );
+  return tooltipText ? <Tooltip content={tooltipText}>{tag}</Tooltip> : tag;
+}
+
+export type ClientFingerprintInfo = {
+  kind: 'ja3' | 'hassh';
+  hash: string;
+  raw?: string;
+};
+
+export type DecoyActorInfo = {
+  pid?: number;
+  uid?: number;
+  comm?: string;
+  exe?: string;
+  cmdline?: string;
+};
+
+export function clientFingerprintOf(row: any): ClientFingerprintInfo | undefined {
+  const fp = payloadOf(row)?.client_fp;
+  if (!fp || typeof fp !== 'object' || fp.redacted) return undefined;
+  const kind = String(fp.kind || fp.type || '').trim().toLowerCase();
+  const hash = String(fp.hash || fp.md5 || fp.fingerprint || '').trim().toLowerCase();
+  if ((kind !== 'ja3' && kind !== 'hassh') || !hash) return undefined;
+  const raw = typeof fp.raw === 'string' && fp.raw.trim() ? fp.raw.trim() : undefined;
+  return { kind, hash, raw };
+}
+
+export function decoyActorOf(row: any): DecoyActorInfo | undefined {
+  const payload = payloadOf(row);
+  const rawPid = Number(payload.actor_pid);
+  const pid = Number.isInteger(rawPid) && rawPid > 0 ? rawPid : undefined;
+  const rawUid = Number(payload.actor_uid);
+  const uid = payload.actor_uid !== undefined && payload.actor_uid !== null && Number.isInteger(rawUid) && rawUid >= 0 ? rawUid : undefined;
+  const comm = typeof payload.actor_comm === 'string' && payload.actor_comm.trim() ? payload.actor_comm.trim() : undefined;
+  const exe = typeof payload.actor_exe === 'string' && payload.actor_exe.trim() ? payload.actor_exe.trim() : undefined;
+  const cmdline = typeof payload.actor_cmdline === 'string' && payload.actor_cmdline.trim() ? payload.actor_cmdline.trim() : undefined;
+  if (pid === undefined && !comm && !exe && !cmdline) return undefined;
+  return { pid, uid, comm, exe, cmdline };
+}
 
 export function artifactKindLabel(kind?: string) {
   const key = String(kind || '').trim().toLowerCase();

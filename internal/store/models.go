@@ -9,7 +9,7 @@ import (
 
 type Base struct {
 	ID        string         `json:"id" gorm:"type:char(36);primaryKey"`
-	CreatedAt time.Time      `json:"created_at"`
+	CreatedAt time.Time      `json:"created_at" gorm:"index"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `json:"-" gorm:"index"`
 }
@@ -80,6 +80,7 @@ type Node struct {
 	PrimaryDomainID                string           `json:"primary_domain_id" gorm:"size:36;not null;default:'';index"`
 	Interfaces                     datatypes.JSON   `json:"interfaces,omitempty" gorm:"type:json"`
 	TransportMode                  string           `json:"transport_mode" gorm:"size:16;not null;default:direct"`
+	Role                           string           `json:"role" gorm:"size:24;not null;default:'full'"`
 	OS                             string           `json:"os" gorm:"size:64"`
 	Arch                           string           `json:"arch" gorm:"size:64"`
 	Labels                         datatypes.JSON   `json:"labels" gorm:"type:json"`
@@ -112,6 +113,8 @@ type Node struct {
 	PendingCertificateSerial       string           `json:"-" gorm:"size:64;index"`
 	PendingCertificateNotAfter     *time.Time       `json:"-"`
 	PendingCertificateActivationAt *time.Time       `json:"-" gorm:"index"`
+	ConnectedServerID              string           `json:"connected_server_id,omitempty" gorm:"size:36;not null;default:'';index"`
+	GatewayEpoch                   int64            `json:"gateway_epoch" gorm:"not null;default:0"`
 	Sense                          *NodeSenseConfig `json:"sense,omitempty" gorm:"foreignKey:NodeID"`
 }
 
@@ -150,14 +153,14 @@ type PotService struct {
 
 type PotInstance struct {
 	Base
-	NodeID        string         `json:"node_id" gorm:"type:char(36);index;not null"`
+	NodeID        string         `json:"node_id" gorm:"type:char(36);index;index:idx_pot_node_status,priority:1;not null"`
 	ServiceCode   string         `json:"service_code" gorm:"size:64;index;not null"`
 	TemplateID    *string        `json:"template_id,omitempty" gorm:"type:char(36);index"`
 	Name          string         `json:"name" gorm:"size:128;not null"`
 	Port          int            `json:"port" gorm:"index;not null"`
 	Config        datatypes.JSON `json:"config" gorm:"type:json"`
-	DesiredStatus string         `json:"desired_status" gorm:"size:32;index;not null;default:stopped"`
-	ActualStatus  string         `json:"actual_status" gorm:"size:32;index;not null;default:pending"`
+	DesiredStatus string         `json:"desired_status" gorm:"size:32;index;index:idx_pot_node_status,priority:2;not null;default:stopped"`
+	ActualStatus  string         `json:"actual_status" gorm:"size:32;index;index:idx_pot_node_status,priority:3;not null;default:pending"`
 	LastError     string         `json:"last_error,omitempty" gorm:"size:1024"`
 	Node          *Node          `json:"node,omitempty" gorm:"foreignKey:NodeID"`
 	Service       *PotService    `json:"service,omitempty" gorm:"foreignKey:ServiceCode;references:Code"`
@@ -195,9 +198,9 @@ type AttackEvent struct {
 	PotID              string         `json:"pot_id" gorm:"type:char(36);index"`
 	DecoyID            string         `json:"decoy_id,omitempty" gorm:"type:char(36);index"`
 	Service            string         `json:"service" gorm:"size:64;index:idx_event_service_time"`
-	EventType          string         `json:"event_type" gorm:"size:96;index"`
-	Timestamp          time.Time      `json:"ts" gorm:"column:ts;index:idx_event_time,priority:1;index:idx_event_node_time,priority:2;index:idx_event_service_time,priority:2"`
-	SrcIP              string         `json:"src_ip" gorm:"size:64;index:idx_event_src_time"`
+	EventType          string         `json:"event_type" gorm:"size:96;index;index:idx_event_type_ts,priority:1"`
+	Timestamp          time.Time      `json:"ts" gorm:"column:ts;index:idx_event_time,priority:1;index:idx_event_node_time,priority:2;index:idx_event_service_time,priority:2;index:idx_event_src_ts,priority:2;index:idx_event_type_ts,priority:2"`
+	SrcIP              string         `json:"src_ip" gorm:"size:64;index:idx_event_src_time,priority:1;index:idx_event_src_ts,priority:1"`
 	SrcPort            int            `json:"src_port"`
 	DstIP              string         `json:"dst_ip" gorm:"size:64"`
 	DstPort            int            `json:"dst_port"`
@@ -210,7 +213,7 @@ type AttackEvent struct {
 	AgentRuleRevision  int64          `json:"agent_rule_revision" gorm:"not null;default:0"`
 	ServerRuleRevision int64          `json:"server_rule_revision" gorm:"not null;default:0"`
 	SessionID          string         `json:"session_id" gorm:"type:char(36);index"`
-	CreatedAt          time.Time      `json:"created_at" gorm:"index:idx_event_src_time,priority:2"`
+	CreatedAt          time.Time      `json:"created_at" gorm:"index:idx_event_src_time,priority:2;index:idx_event_created"`
 }
 
 func (AttackEvent) TableName() string { return "events" }
@@ -248,8 +251,8 @@ type Alert struct {
 	Fingerprint string     `json:"fingerprint" gorm:"size:64;uniqueIndex"`
 	SilenceKey  string     `json:"silence_key,omitempty" gorm:"size:64;index"`
 	Title       string     `json:"title" gorm:"size:255;not null"`
-	Level       string     `json:"level" gorm:"size:32;index;not null"`
-	Status      string     `json:"status" gorm:"size:32;index;not null;default:new"`
+	Level       string     `json:"level" gorm:"size:32;index;index:idx_alert_status_level,priority:2;not null"`
+	Status      string     `json:"status" gorm:"size:32;index;index:idx_alert_status_level,priority:1;not null;default:new"`
 	SourceIP    string     `json:"source_ip" gorm:"size:64;index"`
 	NodeID      string     `json:"node_id" gorm:"type:char(36);index"`
 	Service     string     `json:"service" gorm:"size:64"`
@@ -277,6 +280,7 @@ type DetectionRule struct {
 	RuleKey           string         `json:"key" gorm:"size:128;uniqueIndex;not null"`
 	Name              string         `json:"name" gorm:"size:255;not null"`
 	Description       string         `json:"description" gorm:"type:text"`
+	Category          string         `json:"category" gorm:"size:48;not null;default:'';index"`
 	Severity          string         `json:"severity" gorm:"size:32;index;not null"`
 	Source            string         `json:"source" gorm:"size:64;index"`
 	ExternalID        string         `json:"external_id" gorm:"size:128;index"`
@@ -285,6 +289,7 @@ type DetectionRule struct {
 	ServerEnabled     bool           `json:"server_enabled" gorm:"not null"`
 	Revision          int64          `json:"revision" gorm:"not null"`
 	Patterns          datatypes.JSON `json:"patterns" gorm:"type:json;not null"`
+	MITRETactics      datatypes.JSON `json:"mitre_tactics" gorm:"type:json"`
 	OriginalCondition string         `json:"original_condition" gorm:"type:text"`
 	ValidationError   string         `json:"validation_error,omitempty" gorm:"size:1024"`
 }

@@ -92,7 +92,7 @@ export default function SourceActivity() {
   const [params, navigate] = useSearchParams();
   const userId = useAuth((state) => state.user?.id);
   const period = params.get('window') ?? '24h';
-  const ip = params.get('src_ip')?.trim() || '';
+  const ip = (params.get('src_ip') || params.get('ip') || '').trim();
   const to = params.get('to');
   const [draft, setDraft] = useState(ip);
   useEffect(() => setDraft(ip), [ip]);

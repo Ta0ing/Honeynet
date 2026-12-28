@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Empty, Message, Pagination, Select, Spin, Table, Typography } from '@arco-design/web-react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { Alert, Button, Empty, Message, Pagination, Select, Space, Spin, Table, Tabs, Typography } from '@arco-design/web-react';
 import { IconCheckCircle, IconEye, IconFolder, IconLink, IconRight } from '@arco-design/web-react/icon';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
@@ -7,11 +7,14 @@ import { api, errorMessage, formatTime } from '../api';
 import PageHeader from '../components/PageHeader';
 import RiskTag from '../components/RiskTag';
 import AlertContext from '../components/AlertContext';
-import IncidentCenter from '../components/IncidentCenter';
 import { EventEvidenceDrawer, useOpenEvidence } from '../components/EventEvidence';
 import { useNarrowEventList } from '../components/eventPresentation';
 import { buildServiceNameMap } from '../presentation';
 import { useAuth } from '../store';
+
+const AttackEpisodesTab = lazy(() => import('../components/AttackEpisodesTab'));
+const IncidentCenter = lazy(() => import('../components/IncidentCenter'));
+const MitreMatrixPanel = lazy(() => import('../components/MitreMatrixPanel'));
 
 type AlertRow = {
   id: string; event_id?: string; title: string; description?: string; level: string;
@@ -48,20 +51,73 @@ function statusLabel(value: string) {
 }
 
 export default function Alerts() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const user = useAuth((state) => state.user);
   const services = useQuery<any>({ queryKey: ['services', 'display-catalog'], queryFn: () => api.get('/pot-services?page_size=200&include_retired=1') });
   const serviceNames = useMemo(() => buildServiceNameMap(services.data?.items), [services.data]);
   const incidents = params.has('incident') || params.has('relate') || params.has('incidents');
+  const tabParam = params.get('tab');
+  const activeTab = tabParam === 'episodes' ? 'episodes' : tabParam === 'mitre' ? 'mitre' : 'queue';
+
+  const switchTab = (next: string) => {
+    const updated = new URLSearchParams();
+    if (next === 'episodes') updated.set('tab', 'episodes');
+    else if (next === 'mitre') updated.set('tab', 'mitre');
+    else if (tabParam === 'alerts') updated.set('tab', 'alerts');
+    setParams(updated, { replace: true });
+  };
+
   return <>
     {incidents
-      ? <IncidentCenter key={JSON.stringify([user?.id, user?.role, params.get('incident'), params.get('relate')])} serviceNames={serviceNames} />
-      : <AlertQueue serviceNames={serviceNames} />}
+      ? <Suspense fallback={<div style={{ padding: 40, textAlign: 'center' }}><Spin /></div>}>
+        <IncidentCenter key={JSON.stringify([user?.id, user?.role, params.get('incident'), params.get('relate')])} serviceNames={serviceNames} />
+      </Suspense>
+      : activeTab === 'episodes' || activeTab === 'mitre'
+        ? <>
+          <PageHeader
+            title={activeTab === 'mitre' ? 'ATT&CK 矩阵' : '攻击事件'}
+            description={activeTab === 'mitre'
+              ? '按 MITRE ATT&CK 战术与技术查看检测规则覆盖情况及近期命中分布。'
+              : '自动将同一来源的多步探测、凭据尝试与横向移动归并为完整攻击过程。'}
+            extra={
+              <div className="incident-controls">
+                <Button icon={<IconFolder />} onClick={() => setParams({ incidents: '1' })}>调查工单</Button>
+              </div>
+            }
+          />
+          <Tabs activeTab={activeTab} onChange={switchTab} className="view-tabs">
+            <Tabs.TabPane key="queue" title="告警列表" />
+            <Tabs.TabPane key="episodes" title="攻击事件" />
+            <Tabs.TabPane key="mitre" title={activeTab === 'mitre' ? 'ATT&CK 矩阵' : <span data-tour="alerts-mitre">ATT&CK 矩阵</span>} />
+          </Tabs>
+          {activeTab === 'mitre' ? (
+            <div data-tour="alerts-mitre">
+              <Suspense fallback={<div style={{ padding: 40, textAlign: 'center' }}><Spin /></div>}>
+                <MitreMatrixPanel />
+              </Suspense>
+            </div>
+          ) : (
+            <div data-tour="alerts-episodes">
+              <Suspense fallback={<div style={{ padding: 40, textAlign: 'center' }}><Spin /></div>}>
+                <AttackEpisodesTab serviceNames={serviceNames} />
+              </Suspense>
+            </div>
+          )}
+        </>
+        : <AlertQueue serviceNames={serviceNames} activeTab={activeTab} onSwitchTab={switchTab} />}
     <EventEvidenceDrawer serviceNames={serviceNames} />
   </>;
 }
 
-function AlertQueue({ serviceNames }: { serviceNames: Map<string, string> }) {
+function AlertQueue({
+  serviceNames,
+  activeTab,
+  onSwitchTab,
+}: {
+  serviceNames: Map<string, string>;
+  activeTab: string;
+  onSwitchTab: (tab: string) => void;
+}) {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const relatedEvent = searchParams.get('related_event') || undefined;
@@ -136,14 +192,14 @@ function AlertQueue({ serviceNames }: { serviceNames: Map<string, string> }) {
     {canAck && row.event_id && row.source_ip && row.service &&
       <Button className="incident-start" icon={<IconLink />} onClick={() => openIncidents(row.id)}>关联告警</Button>}
   </>;
-  const source = (ip?: string) => ip ? <Typography.Text code copyable>{ip}</Typography.Text> : '未记录';
+  const source = (ip?: string) => ip ? <Typography.Text code copyable style={{ whiteSpace: 'nowrap' }}>{ip}</Typography.Text> : '未记录';
   const service = (value: string) => serviceNames.get(value) || value || '未知服务';
   const columns: any[] = [
     { title: '触发时间', dataIndex: 'created_at', render: formatTime, width: 178 },
-    { title: '级别', dataIndex: 'level', width: 78, render: (value: string) => <RiskTag value={value} /> },
+    { title: '级别', dataIndex: 'level', width: 92, render: (value: string) => <RiskTag value={value} /> },
     { title: '告警内容', render: (_: unknown, row: AlertRow) => description(row) },
     { title: '来源 IP', dataIndex: 'source_ip', width: 190, render: source },
-    { title: '服务', dataIndex: 'service', width: 110, render: service },
+    { title: '服务', dataIndex: 'service', width: 145, render: service },
     { title: '状态', dataIndex: 'status', width: 90, render: statusLabel },
     { title: '操作', width: canAck && status !== 'acked' ? 205 : 132, fixed: 'right', render: (_: unknown, row: AlertRow) => actions(row) },
   ];
@@ -151,15 +207,30 @@ function AlertQueue({ serviceNames }: { serviceNames: Map<string, string> }) {
     pageSize, current: page, total, simple: narrow,
     onChange: (next: number) => setSearchParams(queueParams(filter, next, relatedEvent)),
   };
-  const empty = query.isError ? '告警暂不可用' : '暂无告警';
+  const emptyText = query.isError ? '告警暂不可用' : filter || relatedEvent ? '当前筛选条件下暂无告警' : '暂无告警';
+  const emptyElement = (
+    <Empty
+      description={
+        <Space direction="vertical" size={8} align="center">
+          <span>{emptyText}</span>
+          {(filter || relatedEvent) && <Button size="small" onClick={() => setSearchParams(queueParams(''))}>查看全部告警</Button>}
+        </Space>
+      }
+    />
+  );
   return <>
-    <PageHeader title="告警中心" description="展开告警查看规则、通知和关联线索，核对原始事件后确认。" extra={
+    <PageHeader title="告警中心" description="查看并确认规则命中的安全告警，核对原始请求证据与通知记录。" extra={
       <div className="incident-controls">
-        <Button icon={<IconFolder />} onClick={() => openIncidents()}>事件档案</Button>
+        <Button icon={<IconFolder />} onClick={() => openIncidents()}>调查工单</Button>
         <Select aria-label="告警状态" allowClear={false} style={{ width: 200 }} value={filter}
           onChange={(value) => setSearchParams(queueParams(value, undefined, relatedEvent))} options={statusOptions} />
       </div>
     } />
+    <Tabs activeTab={activeTab} onChange={onSwitchTab} className="view-tabs">
+      <Tabs.TabPane key="queue" title="告警列表" />
+      <Tabs.TabPane key="episodes" title="攻击事件" />
+      <Tabs.TabPane key="mitre" title={<span data-tour="alerts-mitre">ATT&CK 矩阵</span>} />
+    </Tabs>
     {relatedEvent && <Alert style={{ marginBottom: 16 }} content="仅显示此交互步骤触发的告警"
       action={<Button size="mini" type="text" onClick={() => setSearchParams(queueParams(''))}>查看全部告警</Button>} />}
     {query.isError && <Alert type="warning" content="告警查询暂不可用，请稍后重试。" style={{ marginBottom: 16 }} />}
@@ -172,9 +243,9 @@ function AlertQueue({ serviceNames }: { serviceNames: Map<string, string> }) {
           {actions(row)}
           {expanded === row.id && detail(row)}
         </article>)}
-        {!query.isLoading && !items.length && <Empty description={empty} />}
+        {!query.isLoading && !items.length && emptyElement}
         {total > pageSize && <div className="table-pagination"><Pagination {...pagination} /></div>}
-      </Spin> : <Table rowKey="id" loading={query.isLoading} data={items} columns={columns} pagination={pagination} noDataElement={empty} scroll={{ x: 1100 }}
+      </Spin> : <Table rowKey="id" loading={query.isLoading} data={items} columns={columns} pagination={pagination} noDataElement={emptyElement} scroll={{ x: 1100 }}
         components={tableComponents} expandedRowKeys={expanded ? [expanded] : []} expandedRowRender={detail} />}
     </div>
   </>;

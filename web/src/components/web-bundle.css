@@ -1,0 +1,62 @@
+.web-bundle-panel {
+  display: grid;
+  gap: 12px;
+}
+
+.web-bundle-panel .filter-bar {
+  margin-bottom: 0;
+}
+
+.web-bundle-panel .arco-alert {
+  margin-bottom: 0;
+}
+
+.bundle-file-picker {
+  padding: 14px 16px;
+  background: var(--panel-muted);
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  transition: border-color .15s, background-color .15s;
+}
+
+.bundle-file-picker:hover,
+.bundle-file-picker:focus-within {
+  border-color: rgb(var(--primary-6));
+  background: var(--panel-bg);
+}
+
+.bundle-file-picker input[type="file"] {
+  width: 100%;
+  font-size: 13px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.bundle-file-picker input[type="file"]::file-selector-button {
+  margin-right: 12px;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel-bg);
+  color: var(--text-1);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.bundle-file-picker input[type="file"]::file-selector-button:hover {
+  border-color: rgb(var(--primary-6));
+  color: rgb(var(--primary-6));
+}
+
+.bundle-edit-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+}
+
+@media (max-width: 600px) {
+  .bundle-edit-pair {
+    grid-template-columns: 1fr;
+  }
+}

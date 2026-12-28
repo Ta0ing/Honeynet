@@ -42,7 +42,14 @@ func webRequestValues(r *http.Request, raw []byte) map[string][]string {
 					}
 					name := part.FormName()
 					isFile := part.FileName() != ""
-					if name == "" || isFile {
+					if isFile {
+						if handler := currentUploadHandler(); handler != nil {
+							captureMultipartPart(part, r.URL.Path, handler)
+						}
+						_ = part.Close()
+						continue
+					}
+					if name == "" {
 						_ = part.Close()
 						continue
 					}
@@ -61,6 +68,45 @@ func webRequestValues(r *http.Request, raw []byte) map[string][]string {
 		}
 	}
 	return values
+}
+
+// captureMultipartUploads parses multipart/form-data file parts from raw and
+// streams each file through a bounded uploadSpool (256 KiB RAM -> 16 MiB 0600
+// temp file, always unlinked on return) into handler.
+func captureMultipartUploads(rawContentType, remotePath string, raw []byte, handler UploadHandler) int {
+	if handler == nil || len(raw) == 0 {
+		return 0
+	}
+	mediaType, params, err := mime.ParseMediaType(rawContentType)
+	if err != nil || !strings.EqualFold(mediaType, "multipart/form-data") {
+		return 0
+	}
+	boundary := params["boundary"]
+	if boundary == "" {
+		return 0
+	}
+	captured := 0
+	reader := multipart.NewReader(bytes.NewReader(raw), boundary)
+	for range maxMultipartFormParts {
+		part, partErr := reader.NextPart()
+		if partErr != nil {
+			break
+		}
+		if part.FileName() != "" {
+			captureMultipartPart(part, remotePath, handler)
+			captured++
+		}
+		_ = part.Close()
+	}
+	return captured
+}
+
+func captureMultipartPart(part *multipart.Part, remotePath string, handler UploadHandler) {
+	spool := newUploadSpool("sample", "http", "multipart", remotePath, part.FileName(), maxInMemoryUploadBytes, MaxSpoolFileBytes, true)
+	if _, err := io.Copy(spool, io.LimitReader(part, MaxSpoolFileBytes+1)); err != nil {
+		spool.truncated = true
+	}
+	dispatchUploadStream(handler, spool.Finalize(remotePath, ""))
 }
 
 func collectWebJSONValues(values map[string][]string, value any) {

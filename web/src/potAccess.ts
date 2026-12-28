@@ -19,8 +19,23 @@ export const webTemplateServices = new Set<string>([
   'zabbix', 'zhongke-kongzhi', 'zimbra',
 ]);
 
-const browserServices = new Set<string>([...webTemplateServices, 'http', 'https', 'web-template']);
-const secureBrowserServices = new Set<string>([...webTemplateServices, 'https']);
+const cloudNativeWebServices = new Set<string>([
+  'k8s-apiserver', 'docker-registry', 'spring-actuator', 'nacos', 'xxl-job', 'minio-console',
+]);
+
+const enterpriseWebServices = new Set<string>([
+  'ollama', 'vllm-gateway', 'dify', 'langflow',
+  'harbor', 'etcd', 'consul', 'vault', 'grafana', 'prometheus',
+  'rabbitmq', 'activemq', 'sonarqube', 'nexus', 'keycloak', 'fortigate-sslvpn',
+]);
+
+const browserServices = new Set<string>([
+  ...webTemplateServices, ...cloudNativeWebServices, ...enterpriseWebServices,
+  'http', 'https', 'web-template',
+]);
+const secureBrowserServices = new Set<string>([
+  ...webTemplateServices, 'https', 'k8s-apiserver', 'fortigate-sslvpn',
+]);
 const loopbackBinds = new Set(['127.0.0.1', '::1', 'localhost']);
 const wildcardBinds = new Set(['', '0.0.0.0', '::', '*']);
 

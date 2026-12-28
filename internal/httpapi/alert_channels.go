@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/honeynet/honeynet/internal/alerting"
+	"github.com/honeynet/honeynet/internal/cryptoenv"
 	"github.com/honeynet/honeynet/internal/store"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
@@ -49,6 +50,12 @@ func (a *API) createAlertChannel(c *gin.Context) {
 		fail(c, 400, "INVALID_CHANNEL_CONFIG", err.Error())
 		return
 	}
+	encryptedCfg, encErr := a.encryptAlertChannelConfig(item.Type, item.Config)
+	if encErr != nil {
+		fail(c, 500, "ENCRYPT_FAILED", "加密告警通道凭据失败")
+		return
+	}
+	item.Config = datatypes.JSON(encryptedCfg)
 	// Config contains secrets. Avoid logging INSERT/UPDATE parameters, even
 	// on slow or failed queries. GORM substitutes default:true for a false
 	// bool on insert, so persist the requested state before commit.
@@ -104,8 +111,14 @@ func (a *API) updateAlertChannel(c *gin.Context) {
 		fail(c, 400, "INVALID_CHANNEL_CONFIG", "SOAR 通道需要单独新建并明确绑定规则")
 		return
 	}
+	plainExisting, decErr := a.decryptAlertChannelConfig(item.Config)
+	if decErr != nil {
+		fail(c, 500, "DECRYPT_FAILED", "解密现有告警通道配置失败")
+		return
+	}
+	candidate.Config = datatypes.JSON(plainExisting)
 	if len(req.Config) > 0 {
-		existing := json.RawMessage(item.Config)
+		existing := json.RawMessage(plainExisting)
 		if candidate.Type != item.Type {
 			existing = nil
 		}
@@ -120,6 +133,12 @@ func (a *API) updateAlertChannel(c *gin.Context) {
 		fail(c, 400, "INVALID_CHANNEL_CONFIG", err.Error())
 		return
 	}
+	encryptedCfg, encErr := a.encryptAlertChannelConfig(candidate.Type, candidate.Config)
+	if encErr != nil {
+		fail(c, 500, "ENCRYPT_FAILED", "加密告警通道凭据失败")
+		return
+	}
+	candidate.Config = datatypes.JSON(encryptedCfg)
 	db := a.db.WithContext(c.Request.Context()).Session(&gorm.Session{Logger: logger.Discard})
 	before := gin.H{"type": item.Type, "enabled": item.Enabled}
 	changes := map[string]any{"name": candidate.Name, "type": candidate.Type, "enabled": candidate.Enabled, "config": candidate.Config}
@@ -200,6 +219,50 @@ func (a *API) retryAlertDelivery(c *gin.Context) {
 		return
 	}
 	okEmpty(c)
+}
+
+func alertChannelSecretFields(channelType string) []string {
+	switch channelType {
+	case "webhook", alerting.SOAR:
+		return []string{"url", "secret"}
+	case "wecom", "dingtalk", "feishu":
+		return []string{"webhook_url", "secret"}
+	case "email":
+		return []string{"password"}
+	default:
+		return nil
+	}
+}
+
+func (a *API) encryptAlertChannelConfig(channelType string, raw []byte) ([]byte, error) {
+	key, hasKey := a.envelopeKey()
+	if !hasKey || len(raw) == 0 {
+		return raw, nil
+	}
+	fields := alertChannelSecretFields(channelType)
+	out, err := cryptoenv.EncryptJSONFields(key, raw, fields...)
+	if err != nil {
+		return nil, err
+	}
+	if channelType == "webhook" || channelType == alerting.SOAR {
+		out, err = cryptoenv.EncryptJSONStringMapField(key, out, "headers")
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (a *API) decryptAlertChannelConfig(raw []byte) ([]byte, error) {
+	key, hasKey := a.envelopeKey()
+	if !hasKey || len(raw) == 0 {
+		return raw, nil
+	}
+	out, err := cryptoenv.DecryptJSONFields(key, raw, "url", "webhook_url", "secret", "password")
+	if err != nil {
+		return nil, err
+	}
+	return cryptoenv.DecryptJSONStringMapField(key, out, "headers")
 }
 
 func alertChannelView(item store.AlertChannel) gin.H {

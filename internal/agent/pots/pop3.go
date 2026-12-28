@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -18,6 +19,10 @@ type POP3Service struct {
 	once        sync.Once
 	secure      bool
 	tlsProvider TLSProvider
+	fqdn        string
+	domain      string
+	seed        string
+	pid         int
 }
 
 func (s *POP3Service) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
@@ -32,6 +37,14 @@ func (s *POP3Service) Start(ctx context.Context, target protocol.PotTarget, sink
 		}
 	}
 	s.listener = listener
+	s.seed = personaSeedFromConfig(fmt.Sprintf("pop3|%s|%s|%d", target.ID, target.Name, target.Port), target.Config)
+	s.fqdn = resolveMailFQDN(s.seed, target.Config, "pop")
+	if _, dom, ok := strings.Cut(s.fqdn, "."); ok && dom != "" {
+		s.domain = dom
+	} else {
+		s.domain = "corp.internal"
+	}
+	s.pid = 1000 + int(personaSeedUint64(s.seed, "pop3-pid")%28000)
 	go acceptLoop(ctx, listener, func(conn net.Conn) { s.handle(conn, sinkForConn(conn, sink)) })
 	return nil
 }
@@ -50,8 +63,28 @@ func (s *POP3Service) handle(conn net.Conn, sink Sink) {
 	_ = conn.SetDeadline(time.Now().Add(3 * time.Minute))
 	reader := bufio.NewReader(io.LimitReader(conn, 128<<10))
 	src, dst := endpoint(conn.RemoteAddr()), endpoint(conn.LocalAddr())
-	_, _ = io.WriteString(conn, "+OK mail.corp.local POP3 server ready <1896.697170952@mail.corp.local>\r\n")
+	fqdn := s.fqdn
+	if fqdn == "" {
+		fqdn = resolveMailFQDN("default-pop3", nil, "pop")
+	}
+	domain := s.domain
+	if domain == "" {
+		domain = "corp.internal"
+	}
+	pid := s.pid
+	if pid == 0 {
+		pid = 4821
+	}
+	seed := s.seed
+	if seed == "" {
+		seed = "default-pop3"
+	}
+	apopID := fmt.Sprintf("<%d.%d@%s>", pid, time.Now().Unix(), fqdn)
+	_, _ = io.WriteString(conn, "+OK "+fqdn+" POP3 server ready "+apopID+"\r\n")
 	username := ""
+	authenticated := false
+	uidl1 := strings.ToUpper(personaSeedHex(seed, "pop3-uidl-1", 8))
+	uidl2 := strings.ToUpper(personaSeedHex(seed, "pop3-uidl-2", 8))
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
@@ -77,10 +110,14 @@ func (s *POP3Service) handle(conn net.Conn, sink Sink) {
 			_, _ = io.WriteString(conn, "+OK Password required\r\n")
 		case "PASS":
 			sink(protocol.NewEvent("pop3.credential", src, dst, map[string]any{"username": username, "password": argument, "mechanism": "USER/PASS"}, "credential"))
+			time.Sleep(capJitterDuration(15))
+			authenticated = true
 			_, _ = io.WriteString(conn, "+OK Mailbox locked and ready\r\n")
 		case "APOP":
 			user, digest, _ := strings.Cut(argument, " ")
 			sink(protocol.NewEvent("pop3.authentication", src, dst, map[string]any{"username": user, "digest": strings.TrimSpace(digest), "mechanism": "APOP"}, "credential"))
+			time.Sleep(capJitterDuration(15))
+			authenticated = true
 			_, _ = io.WriteString(conn, "+OK Mailbox locked and ready\r\n")
 		case "AUTH":
 			mechanism, initial, _ := strings.Cut(argument, " ")
@@ -97,22 +134,46 @@ func (s *POP3Service) handle(conn net.Conn, sink Sink) {
 					user, password = parts[len(parts)-2], parts[len(parts)-1]
 				}
 				sink(protocol.NewEvent("pop3.credential", src, dst, map[string]any{"username": user, "password": password, "mechanism": "PLAIN"}, "credential"))
+				time.Sleep(capJitterDuration(15))
+				authenticated = true
 				_, _ = io.WriteString(conn, "+OK Authentication successful\r\n")
 			} else {
 				_, _ = io.WriteString(conn, "-ERR Unsupported authentication mechanism\r\n")
 			}
 		case "STAT":
+			if !authenticated {
+				_, _ = io.WriteString(conn, "-ERR Authenticate first\r\n")
+				continue
+			}
 			_, _ = io.WriteString(conn, "+OK 2 640\r\n")
 		case "LIST":
+			if !authenticated {
+				_, _ = io.WriteString(conn, "-ERR Authenticate first\r\n")
+				continue
+			}
 			_, _ = io.WriteString(conn, "+OK 2 messages\r\n1 320\r\n2 320\r\n.\r\n")
 		case "UIDL":
-			_, _ = io.WriteString(conn, "+OK\r\n1 WHQTSWQJQYRAA\r\n2 QHDQKJDTYTREW\r\n.\r\n")
+			if !authenticated {
+				_, _ = io.WriteString(conn, "-ERR Authenticate first\r\n")
+				continue
+			}
+			_, _ = io.WriteString(conn, "+OK\r\n1 "+uidl1+"\r\n2 "+uidl2+"\r\n.\r\n")
 		case "RETR", "TOP":
-			_, _ = io.WriteString(conn, "+OK 160 octets\r\nFrom: security@corp.local\r\nTo: employee@corp.local\r\nSubject: Security notice\r\n\r\nPlease review the attached security notice.\r\n.\r\n")
-		case "DELE", "NOOP", "RSET":
+			if !authenticated {
+				_, _ = io.WriteString(conn, "-ERR Authenticate first\r\n")
+				continue
+			}
+			_, _ = io.WriteString(conn, "+OK 160 octets\r\nFrom: ops@"+domain+"\r\nTo: staff@"+domain+"\r\nSubject: System maintenance window\r\n\r\nScheduled maintenance starts Sunday 02:00 UTC.\r\n.\r\n")
+		case "DELE", "RSET":
+			if !authenticated {
+				_, _ = io.WriteString(conn, "-ERR Authenticate first\r\n")
+				continue
+			}
+			_, _ = io.WriteString(conn, "+OK\r\n")
+		case "NOOP":
 			_, _ = io.WriteString(conn, "+OK\r\n")
 		case "QUIT":
-			_, _ = io.WriteString(conn, "+OK mail.corp.local signing off\r\n")
+			_, _ = io.WriteString(conn, "+OK "+fqdn+" signing off\r\n")
 			return
 		default:
 			_, _ = io.WriteString(conn, "-ERR Unknown command\r\n")

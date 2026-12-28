@@ -133,7 +133,8 @@ func callCredentialResources(t *testing.T, api *API, role, query string) (int, m
 
 func TestCredentialResourcesMaskSensitiveValuesByDefault(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	api, _ := credentialResourceTestAPI(t)
+	api, db := credentialResourceTestAPI(t)
+	api.cfg.RedactSensitiveEvents = true
 	status, response := callCredentialResources(t, api, "admin", "?page_size=20")
 	if status != http.StatusOK {
 		t.Fatalf("status=%d response=%#v", status, response)
@@ -142,16 +143,66 @@ func TestCredentialResourcesMaskSensitiveValuesByDefault(t *testing.T) {
 	items := data["items"].([]any)
 	item := items[0].(map[string]any)
 	if item["password"] != maskedCredentialValue || item["auth_response"] != maskedCredentialValue {
-		t.Fatalf("sensitive values leaked by default: %#v", item)
+		t.Fatalf("sensitive values leaked when RedactSensitiveEvents=true: %#v", item)
 	}
 	if data["sensitive_visible"] != false {
 		t.Fatalf("sensitive_visible=%#v", data["sensitive_visible"])
+	}
+	var audits int64
+	if err := db.Model(&store.AuditLog{}).Count(&audits).Error; err != nil || audits != 0 {
+		t.Fatalf("masked load created audit=%d err=%v", audits, err)
+	}
+}
+
+func TestCredentialResourcesDefaultPlaintextForPrivilegedAndMaskedForViewer(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	api, db := credentialResourceTestAPI(t)
+	api.cfg.RedactSensitiveEvents = false
+
+	for _, role := range []string{"admin", "operator"} {
+		status, response := callCredentialResources(t, api, role, "?page_size=20")
+		if status != http.StatusOK {
+			t.Fatalf("role=%s status=%d response=%#v", role, status, response)
+		}
+		data := responseData(t, response)
+		item := data["items"].([]any)[0].(map[string]any)
+		if item["password"] != "super-secret" || item["auth_response"] != "deadbeef" || data["sensitive_visible"] != true {
+			t.Fatalf("role=%s expected plaintext by default, got %#v", role, data)
+		}
+		topPW := data["top_passwords"].([]any)[0].(map[string]any)
+		if topPW["value"] != "super-secret" {
+			t.Fatalf("role=%s top_passwords masked unexpectedly: %#v", role, topPW)
+		}
+	}
+	var audits int64
+	if err := db.Model(&store.AuditLog{}).Count(&audits).Error; err != nil || audits != 0 {
+		t.Fatalf("default plaintext load should not write noisy reveal audit, got %d err=%v", audits, err)
+	}
+
+	status, response := callCredentialResources(t, api, "viewer", "?page_size=20")
+	if status != http.StatusOK {
+		t.Fatalf("viewer status=%d response=%#v", status, response)
+	}
+	data := responseData(t, response)
+	item := data["items"].([]any)[0].(map[string]any)
+	if item["password"] != maskedCredentialValue || item["auth_response"] != maskedCredentialValue || data["sensitive_visible"] != false {
+		t.Fatalf("viewer must stay masked, got %#v", data)
+	}
+	topPW := data["top_passwords"].([]any)[0].(map[string]any)
+	if topPW["value"] != maskedCredentialValue {
+		t.Fatalf("viewer top_passwords leaked: %#v", topPW)
+	}
+
+	status, response = callCredentialResources(t, api, "viewer", "?include_sensitive=true")
+	if status != http.StatusForbidden || response["code"] != "SENSITIVE_CREDENTIALS_FORBIDDEN" {
+		t.Fatalf("viewer explicit reveal status=%d response=%#v", status, response)
 	}
 }
 
 func TestViewerCannotRevealCredentialValues(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	api, db := credentialResourceTestAPI(t)
+	api.cfg.RedactSensitiveEvents = true
 	status, response := callCredentialResources(t, api, "viewer", "?include_sensitive=true")
 	if status != http.StatusForbidden || response["code"] != "SENSITIVE_CREDENTIALS_FORBIDDEN" {
 		t.Fatalf("status=%d response=%#v", status, response)
@@ -165,6 +216,7 @@ func TestViewerCannotRevealCredentialValues(t *testing.T) {
 func TestOperatorRevealIsExplicitAndAudited(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	api, db := credentialResourceTestAPI(t)
+	api.cfg.RedactSensitiveEvents = true
 	status, response := callCredentialResources(t, api, "operator", "?include_sensitive=true")
 	if status != http.StatusOK {
 		t.Fatalf("status=%d response=%#v", status, response)

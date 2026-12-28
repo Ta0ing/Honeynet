@@ -26,8 +26,8 @@
 | [本地队列](../internal/agent/queue/queue_test.go) | 在死信写入后阻断待传文件更新。重启、归档截断或写入结果不明时，重试后活动归档中保留一份完整事件。同 ID、不同内容的永久拒收事件各留一份。 |
 | [拆批和回执](../internal/agent/client/upload_batch_test.go) | 第二批回执丢失后，重新打开队列只重试未确认的两条记录。首条永久拒收也不会误移除后续同 ID 副本。 |
 | [本机收发](../internal/httpapi/agent_roundtrip_test.go) | 真实 Agent 通过本机双向 TLS 上报三条大事件，拆成两批。模拟端口冲突、恢复监听并访问三次，最终在内存 SQLite 中读回六条事件，待传为零。 |
-| [处理失败重试](../internal/httpapi/ingest_consistency_test.go) | 仅在测试库中模拟业务表缺失。首次失败不确认，恢复后同一事件再上报两次，蜜饵命中只计一次。 |
-| [回执写入失败](../internal/httpapi/ingest_recovery_test.go) | 第二条事件无法完成回执时，只确认第一条。若错误状态也无法写入，返回 503。恢复后整批重放两次，蜜饵命中只计一次，IOC 关联从第一条更新到第二条。 |
+| [处理失败重试](../internal/httpapi/ingest_consistency_test.go) | 仅在测试库中模拟业务表缺失。首次失败不确认，恢复后同一事件再上报两次，诱饵命中只计一次。 |
+| [回执写入失败](../internal/httpapi/ingest_recovery_test.go) | 第二条事件无法完成回执时，只确认第一条。若错误状态也无法写入，返回 503。恢复后整批重放两次，诱饵命中只计一次，IOC 关联从第一条更新到第二条。 |
 | [升级观察](../internal/agent/client/upgrade_test.go)与[回滚](../internal/agentupdate/manager_test.go) | 队列自检失败会重置稳定观察时间。用临时文件模拟程序替换，核对版本错误和超时恢复旧文件，以及中断后有限次重试。 |
 | [回滚中断与备份缺失](../internal/agentupdate/rollback_recovery_test.go)（非 Windows） | 无法记录重试次数时保留原文件和剩余机会。写入恢复后可继续回滚，待旧版启动才确认。备份缺失导致恢复失败后，即使备份重新出现也不会自动重启该任务。 |
 

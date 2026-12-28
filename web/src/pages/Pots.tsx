@@ -1,15 +1,18 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Alert, Badge, Button, Checkbox, Form, Input, InputNumber, Message, Modal, Popconfirm, Select, Space, Switch, Tag, Tooltip, Typography } from '@arco-design/web-react';
-import { IconDelete, IconEdit, IconLaunch, IconPlayArrow, IconPlus, IconSafe, IconStop } from '@arco-design/web-react/icon';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Badge, Button, Checkbox, Empty, Form, Input, InputNumber, Message, Modal, Popconfirm, Radio, Select, Space, Spin, Switch, Tag, Tooltip, Typography } from '@arco-design/web-react';
+import { IconApps, IconDelete, IconDown, IconEdit, IconLaunch, IconPlayArrow, IconPlus, IconRight, IconSafe, IconStop } from '@arco-design/web-react/icon';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorMessage } from '../api';
 import PageHeader from '../components/PageHeader';
 import PersonaProfilesDrawer from '../components/PersonaProfilesDrawer';
 import PotSync from '../components/PotSync';
+import ScenarioBlueprintsDrawer from '../components/ScenarioBlueprintsDrawer';
 import { availableBuiltinPort, BUILTIN_NODE_ID, webTemplateServices, potAccessURL, isBrowserService, isLoopbackBind } from '../potAccess';
+import { deriveScenarioGroups, type ScenarioBlueprint, type WebBundle } from '../evolution';
 import { extractInterfaceIPs } from '../domains';
 import { formatHostPort, preferredNodeAddress } from '../presentation';
 import { loadAssetPage, LoadError, NodeAssetList, useNodeAssets } from './NodeAssets';
+import { useNavigate } from 'react-router-dom';
 import './pots.css';
 
 const actualStatusColors: Record<string, string> = { running: 'green', pending: 'arcoblue', stopped: 'gray', unsupported: 'orange', error: 'red' };
@@ -88,21 +91,53 @@ function ListenerEndpoint({ row }: { row: any }) {
 }
 
 export default function Pots() {
+  const navigate = useNavigate();
   const [visible, setVisible] = useState(false);
+  const client = useQueryClient();
   const [personasOpen, setPersonasOpen] = useState(false);
+  const [scenariosOpen, setScenariosOpen] = useState(false);
   const [editing, setEditing] = useState<any>();
   const [selectedNodeID, setSelectedNodeID] = useState('');
   const [selectedService, setSelectedService] = useState('');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [batchPendingGroup, setBatchPendingGroup] = useState('');
+  const suppressFormChangeRef = useRef(false);
   const [form] = Form.useForm();
   const defenseEnabled = Form.useWatch('ai_defense', form) === true;
   const interactionEnabled = Form.useWatch('ai_interaction', form) === true;
+  const selectedBundleSHA = String(Form.useWatch('web_bundle_sha256', form) || '').trim();
   const assets = useNodeAssets('pots', visible, selectedNodeID, potFilters);
   const { canManage, nodes, options, target, focusID, createID, params, setParams, refresh } = assets;
+  const viewMode: 'list' | 'scenarios' = params.get('view') === 'scenarios' ? 'scenarios' : 'list';
+  const setViewMode = (next: 'list' | 'scenarios') => {
+    const updated = new URLSearchParams(params);
+    if (next === 'scenarios') updated.set('view', 'scenarios');
+    else updated.delete('view');
+    setParams(updated, { replace: true });
+  };
+  const summary = useQuery<any>({
+    queryKey: ['dashboard', 'summary'],
+    queryFn: ({ signal }) => api.get('/dashboard/summary', { signal }),
+    refetchInterval: 30_000,
+    retry: false,
+  });
   const coherenceCheck = useQuery<any>({
     queryKey: ['personas', 'coherence'],
     queryFn: ({ signal }) => api.get('/personas/coherence', { signal }),
     retry: false,
   });
+  const bundleStats = useQuery<{ items: WebBundle[]; total: number }>({
+    queryKey: ['web-bundles', 'pot-strip'],
+    queryFn: ({ signal }) => api.get('/web-bundles', { params: { page: 1, page_size: 1 }, signal }),
+    retry: false,
+  });
+  const scenarios = useQuery<{ items: ScenarioBlueprint[] }>({
+    queryKey: ['scenarios', 'catalog'],
+    queryFn: ({ signal }) => api.get('/scenarios', { signal }),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const scenarioCount = Array.isArray(scenarios.data?.items) ? scenarios.data.items.length : null;
   const status = assets.filters?.actual_status || '';
   const unsettled = Boolean(assets.filters?.unsettled);
   const changeFilters = (nextStatus: string, nextUnsettled: boolean) => {
@@ -123,6 +158,12 @@ export default function Pots() {
   });
   const services = useQuery<any>({ queryKey: ['services'], queryFn: () => api.get('/pot-services?page_size=200') });
   const templates = useQuery<any>({ queryKey: ['templates', 'options'], queryFn: () => api.get('/pot-templates?page_size=200'), enabled: canManage && visible && selectedService === 'web-template' });
+  const webBundles = useQuery<{ items: WebBundle[]; total: number }>({
+    queryKey: ['web-bundles', 'options'],
+    queryFn: ({ signal }) => api.get('/web-bundles', { params: { page_size: 100 }, signal }),
+    enabled: canManage && visible && selectedService === 'web-template',
+    retry: false,
+  });
   const save = useMutation({
     mutationFn: async (value: any) => {
       const code = editing?.service_code || value.service_code;
@@ -133,6 +174,10 @@ export default function Pots() {
       else delete config.ssh_banner;
       if (value.server_header?.trim()) config.server_header = value.server_header.trim();
       else delete config.server_header;
+      if (value.scenario_group?.trim()) config.scenario_group = value.scenario_group.trim();
+      else delete config.scenario_group;
+      if (code === 'web-template' && value.web_bundle_sha256) config.web_bundle_sha256 = value.web_bundle_sha256;
+      else delete config.web_bundle_sha256;
       if (value.stateful_sandbox === true) config.stateful_sandbox = true;
       else delete config.stateful_sandbox;
       if (isBrowserService(code)) config.ai_defense = value.ai_defense === true;
@@ -141,13 +186,16 @@ export default function Pots() {
         config.ai_chat = config.ai_interaction && value.ai_chat === true;
       }
       if (supportsTerminal(code)) config.ai_terminal = value.ai_terminal === true;
+      const nextTemplateID = code === 'web-template'
+        ? (config.web_bundle_sha256 ? '' : (value.template_id || ''))
+        : undefined;
       if (editing) await api.put(`/pots/${editing.id}`, {
         name: value.name,
         port: value.port,
         config,
-        ...(editing.service_code === 'web-template' ? { template_id: value.template_id } : {}),
+        ...(editing.service_code === 'web-template' ? { template_id: nextTemplateID } : {}),
       });
-      else await api.post('/pots', { node_id: value.node_id, service_code: code, template_id: value.template_id, name: value.name, port: value.port, config, desired_status: 'running' });
+      else await api.post('/pots', { node_id: value.node_id, service_code: code, template_id: nextTemplateID, name: value.name, port: value.port, config, desired_status: 'running' });
     },
     onSuccess: () => {
       Message.success(editing ? '配置已保存，等待节点同步并重载' : '部署目标已保存，等待节点同步并启动');
@@ -196,16 +244,23 @@ export default function Pots() {
 
   const openCreate = (nodeID: string) => {
     if (!canManage || (nodeID && !target)) return;
-    form.resetFields();
-    form.setFieldsValue({
-      node_id: nodeID || undefined,
-      bind: '0.0.0.0',
-      tls_profile: undefined,
-      ssh_banner: '',
-      server_header: '',
-      stateful_sandbox: false,
-      ...interactionsOff,
-    });
+    suppressFormChangeRef.current = true;
+    try {
+      form.resetFields();
+      form.setFieldsValue({
+        node_id: nodeID || undefined,
+        bind: '0.0.0.0',
+        tls_profile: undefined,
+        ssh_banner: '',
+        server_header: '',
+        scenario_group: '',
+        web_bundle_sha256: undefined,
+        stateful_sandbox: false,
+        ...interactionsOff,
+      });
+    } finally {
+      suppressFormChangeRef.current = false;
+    }
     setEditing(undefined);
     setSelectedNodeID(nodeID);
     setSelectedService('');
@@ -215,22 +270,29 @@ export default function Pots() {
     setEditing(row);
     setSelectedNodeID(row.node_id);
     setSelectedService(row.service_code);
-    form.setFieldsValue({
-      node_id: row.node_id,
-      service_code: row.service_code,
-      template_id: row.template_id,
-      name: row.name,
-      port: row.port,
-      bind: row.config?.bind || '0.0.0.0',
-      tls_profile: row.config?.tls_profile || undefined,
-      ssh_banner: row.config?.ssh_banner || '',
-      server_header: row.config?.server_header || '',
-      stateful_sandbox: row.config?.stateful_sandbox === true,
-      ai_defense: row.config?.ai_defense === true,
-      ai_interaction: row.config?.ai_interaction === true,
-      ai_chat: row.config?.ai_chat === true,
-      ai_terminal: row.config?.ai_terminal === true,
-    });
+    suppressFormChangeRef.current = true;
+    try {
+      form.setFieldsValue({
+        node_id: row.node_id,
+        service_code: row.service_code,
+        template_id: row.template_id,
+        web_bundle_sha256: row.config?.web_bundle_sha256 || undefined,
+        name: row.name,
+        port: row.port,
+        bind: row.config?.bind || '0.0.0.0',
+        tls_profile: row.config?.tls_profile || undefined,
+        ssh_banner: row.config?.ssh_banner || '',
+        server_header: row.config?.server_header || '',
+        scenario_group: row.config?.scenario_group || '',
+        stateful_sandbox: row.config?.stateful_sandbox === true,
+        ai_defense: row.config?.ai_defense === true,
+        ai_interaction: row.config?.ai_interaction === true,
+        ai_chat: row.config?.ai_chat === true,
+        ai_terminal: row.config?.ai_terminal === true,
+      });
+    } finally {
+      suppressFormChangeRef.current = false;
+    }
     setVisible(true);
   };
   const closeCreate = () => {
@@ -247,13 +309,81 @@ export default function Pots() {
     updated.delete('node_id');
     setParams(updated, { replace: true });
   }, [createID, target, params, setParams]);
+
+  const prefillService = params.get('service_code') || '';
+  const prefillBundle = params.get('web_bundle_sha256') || '';
+  const [pendingPrefill, setPendingPrefill] = useState<{ serviceCode: string; bundleSHA: string } | null>(null);
+  const prefillBuiltinPortPending = useRef(false);
+  useEffect(() => {
+    if (!canManage || (!prefillService && !prefillBundle)) return;
+    suppressFormChangeRef.current = true;
+    try { form.resetFields(); } finally { suppressFormChangeRef.current = false; }
+    setEditing(undefined);
+    const code = prefillService || 'web-template';
+    setSelectedService(code);
+    setVisible(true);
+    setPendingPrefill({ serviceCode: code, bundleSHA: prefillBundle });
+    const updated = new URLSearchParams(params);
+    updated.delete('service_code');
+    updated.delete('web_bundle_sha256');
+    setParams(updated, { replace: true });
+  }, [canManage, prefillService, prefillBundle, params, setParams, form]);
+
+  useEffect(() => {
+    if (!pendingPrefill || !visible || !nodes.length) return;
+    const chosenNode = (focusID && target ? target : nodes.find((n) => n.status === 'online') || nodes[0]);
+    if (!chosenNode) return;
+    setSelectedNodeID(chosenNode.id);
+    setSelectedService(pendingPrefill.serviceCode);
+    const defaultPort = pendingPrefill.serviceCode === 'web-template' ? 8080 : undefined;
+    let allocatedPort = defaultPort;
+    if (chosenNode.id === BUILTIN_NODE_ID && defaultPort !== undefined) {
+      if (listeners.isSuccess && listeners.data) {
+        allocatedPort = availableBuiltinPort(pendingPrefill.serviceCode, defaultPort, listeners.data);
+        prefillBuiltinPortPending.current = false;
+      } else {
+        prefillBuiltinPortPending.current = true;
+      }
+    } else {
+      prefillBuiltinPortPending.current = false;
+    }
+    suppressFormChangeRef.current = true;
+    try {
+      form.setFieldsValue({
+        node_id: chosenNode.id,
+        service_code: pendingPrefill.serviceCode,
+        template_id: undefined,
+        web_bundle_sha256: pendingPrefill.bundleSHA || undefined,
+        bind: '0.0.0.0',
+        port: allocatedPort,
+        scenario_group: pendingPrefill.bundleSHA ? '网页门户克隆' : '',
+        stateful_sandbox: false,
+        ...interactionsOff,
+      });
+    } finally {
+      suppressFormChangeRef.current = false;
+    }
+    setPendingPrefill(null);
+  }, [pendingPrefill, visible, nodes, focusID, target, form, listeners.isSuccess, listeners.data]);
+
+  useEffect(() => {
+    if (!localDeployment || !listeners.isSuccess || !listeners.data || !prefillBuiltinPortPending.current) return;
+    const code = selectedService || 'web-template';
+    const service = serviceItems.find((item: any) => item.code === code);
+    const defaultPort = service?.default_port || (code === 'web-template' ? 8080 : 8080);
+    const allocated = availableBuiltinPort(code, defaultPort, listeners.data);
+    prefillBuiltinPortPending.current = false;
+    form.setFieldValue('port', allocated);
+  }, [localDeployment, listeners.isSuccess, listeners.data, selectedService, serviceItems, form]);
   const onFormChange = (changed: any) => {
+    if (suppressFormChangeRef.current) return;
+    if (Object.prototype.hasOwnProperty.call(changed, 'port')) prefillBuiltinPortPending.current = false;
     if (changed.ai_defense === false) form.setFieldsValue({ ai_interaction: false, ai_chat: false });
     if (changed.ai_interaction === false) form.setFieldValue('ai_chat', false);
     if (Object.prototype.hasOwnProperty.call(changed, 'node_id')) {
       setSelectedNodeID(changed.node_id || '');
       setSelectedService('');
-      form.setFieldsValue({ service_code: undefined, template_id: undefined, ...interactionsOff });
+      form.setFieldsValue({ service_code: undefined, template_id: undefined, web_bundle_sha256: undefined, ...interactionsOff });
     }
     if (changed.service_code) {
       setSelectedService(changed.service_code);
@@ -265,7 +395,16 @@ export default function Pots() {
           : undefined;
         form.setFieldValue('port', localPort || service.default_port);
       }
-      if (changed.service_code !== 'web-template') form.setFieldValue('template_id', undefined);
+      if (changed.service_code !== 'web-template') {
+        form.setFieldValue('template_id', undefined);
+        form.setFieldValue('web_bundle_sha256', undefined);
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(changed, 'web_bundle_sha256') && changed.web_bundle_sha256) {
+      form.setFields({ template_id: { value: undefined, error: undefined } });
+    }
+    if (Object.prototype.hasOwnProperty.call(changed, 'template_id') && changed.template_id) {
+      form.setFieldValue('web_bundle_sha256', undefined);
     }
   };
 
@@ -288,44 +427,210 @@ export default function Pots() {
     </Popconfirm>
   </Space>;
   const columns: any[] = [
-    { title: '实例名称', dataIndex: 'name', render: (value: string, row: any) => <div><Typography.Text bold>{value}</Typography.Text><br /><Typography.Text type="secondary">{row.template ? `${row.template.name} · v${row.template.version}` : (row.service?.name || row.service_code)}</Typography.Text></div> },
-    { title: '所属节点', render: (_: unknown, row: any) => <div className="entity-cell">
+    { title: '实例名称', dataIndex: 'name', width: 210, render: (value: string, row: any) => <div className="entity-cell"><Typography.Text bold>{value}</Typography.Text><Typography.Text type="secondary">{row.template ? `${row.template.name} · v${row.template.version}` : (row.service?.name || row.service_code)}</Typography.Text></div> },
+    { title: '所属节点', width: 185, render: (_: unknown, row: any) => <div className="entity-cell">
       <Typography.Text bold>{row.node?.name || row.node_id}</Typography.Text>
       <Typography.Text type="secondary" code>{preferredNodeAddress(row.node) || '地址未上报'}</Typography.Text>
       <PotSync node={row.node} />
     </div> },
-    { title: '监听端口', width: 230, render: (_: any, row: any) => <ListenerEndpoint row={row} /> },
+    { title: '监听端口', width: 205, render: (_: any, row: any) => <ListenerEndpoint row={row} /> },
     { title: '交互模式', render: (_: any, row: any) => <Space size={4} wrap>
       <Tag color={row.config?.ai_interaction === true || row.config?.ai_terminal === true ? 'arcoblue' : undefined}>{interactionMode(row)}</Tag>
+      {row.config?.scenario_group && <Tag size="small" color="cyan">{row.config.scenario_group}</Tag>}
+      {row.config?.web_bundle_sha256 && <Tag size="small" color="purple">克隆页面包</Tag>}
       {row.config?.tls_profile && <Tag size="small">{row.config.tls_profile}</Tag>}
-      {row.config?.stateful_sandbox === true && <Tag size="small" color="green">CoW 沙箱</Tag>}
+      {row.config?.stateful_sandbox === true && <Tag size="small" color="green">会话沙箱</Tag>}
     </Space> },
     { title: '目标状态', dataIndex: 'desired_status', render: (value: string) => <Tag color={value === 'running' ? 'green' : 'gray'}>{value === 'running' ? '运行' : '停止'}</Tag> },
     { title: '实际状态', render: (_: unknown, row: any) => <PotStatus row={row} /> },
-    ...(canManage ? [{ title: '操作', width: 245, fixed: 'right', render: (_: unknown, row: any) => actions(row) }] : []),
+    ...(canManage ? [{ title: '操作', width: 205, fixed: 'right', render: (_: unknown, row: any) => actions(row) }] : []),
   ];
+
+  const assetRows: any[] = assets.query.data?.items || [];
+  const scenarioGroups = useMemo(() => deriveScenarioGroups(assetRows), [assetRows]);
+  const mountedBundlesCount = useMemo(
+    () => assetRows.filter((row) => Boolean(row.config?.web_bundle_sha256)).length,
+    [assetRows],
+  );
+  const personaSummary = coherenceCheck.data?.summary;
+  const runningPotsText = summary.isError || summary.data?.running_pots == null
+    ? (assets.query.isError ? '—' : String(assetRows.filter((r) => r.actual_status === 'running').length))
+    : `${summary.data.running_pots} / ${summary.data.pots ?? summary.data.running_pots}`;
+
+  const runBatchScenarioAction = async (groupKey: string, groupRows: any[], nextAction: 'start' | 'stop') => {
+    const targets = groupRows.filter((row) => (nextAction === 'start' ? row.desired_status !== 'running' : row.desired_status === 'running'));
+    if (!targets.length) {
+      Message.info(nextAction === 'start' ? '该业务分组实例已全部处于目标运行态' : '该业务分组实例已全部处于目标停止态');
+      return;
+    }
+    setBatchPendingGroup(groupKey);
+    try {
+      const settled = await Promise.allSettled(targets.map((row) => api.post(`/pots/${row.id}/${nextAction}`)));
+      const failed = settled.filter((res) => res.status === 'rejected').length;
+      if (failed === 0) Message.success(`业务分组批量${nextAction === 'start' ? '启动' : '停止'} ${targets.length} 个实例完成`);
+      else Message.warning(`已完成 ${targets.length - failed} 个实例，${failed} 个失败`);
+      await client.invalidateQueries({ queryKey: ['pots'] });
+      refresh();
+    } finally {
+      setBatchPendingGroup('');
+    }
+  };
 
   return <>
     <PageHeader
-      title="蜜罐实例"
-      description={unsettled ? '待核实的实例中，目标状态与节点上报不一致，或节点尚未同步配置。' : `服务目录收录 ${services.data?.total ?? '—'} 种服务，创建时仅可选择节点支持的服务。`}
-      extra={<div className="pot-state-filters">
-        <Select aria-label="实际状态" allowClear={false} options={statusOptions} value={status} onChange={(value) => changeFilters(value, unsettled)} />
+      title="蜜罐管理"
+      description={unsettled ? '待核实的实例中，目标状态与节点上报不一致，或节点尚未同步配置。' : '创建和启停蜜罐实例，按业务分组查看监听端口、运行状态与配置同步情况。'}
+      extra={<Space size={8} wrap>
+        <Badge count={coherenceCheck.data?.summary?.contradictory_nodes || 0} dot>
+          <Button icon={<IconSafe />} onClick={() => setPersonasOpen(true)}>主机指纹配置</Button>
+        </Badge>
+        <Button data-tour="pots-scenarios" icon={<IconApps />} onClick={() => setScenariosOpen(true)}>
+          {scenarioCount != null ? `场景模板 (${scenarioCount})` : '场景模板'}
+        </Button>
+        {canManage && <Button type="primary" icon={<IconPlus />} disabled={Boolean(createID || (focusID && !target))} onClick={() => openCreate(focusID)}>创建蜜罐</Button>}
+      </Space>}
+    />
+    <div className="command-kpi-strip pots-kpi-strip">
+      <button type="button" className="command-kpi-card is-ok" onClick={() => changeFilters('running', false)}>
+        <span>运行中</span>
+        <strong>{runningPotsText}</strong>
+        <small>{summary.data?.unsettled_pots ? `${summary.data.unsettled_pots} 个待核实` : '运行状态与配置同步核实'}</small>
+      </button>
+      <button type="button" className="command-kpi-card" onClick={() => setViewMode(viewMode === 'scenarios' ? 'list' : 'scenarios')}>
+        <span>业务分组</span>
+        <strong>{assets.query.isError ? '—' : scenarioGroups.length}</strong>
+        <small>按业务场景或协议分组</small>
+      </button>
+      <button
+        type="button"
+        className={`command-kpi-card${personaSummary?.contradictory_nodes ? ' is-alert' : ''}`}
+        onClick={() => setPersonasOpen(true)}
+      >
+        <span>指纹一致性</span>
+        <strong>{coherenceCheck.isError || !personaSummary ? '—' : `${personaSummary.coherent_nodes}/${personaSummary.evaluated_nodes}`}</strong>
+        <small>{personaSummary?.contradictory_nodes ? `${personaSummary.contradictory_nodes} 个节点存在特征矛盾` : '节点系统、TLS 与 SSH 特征匹配度'}</small>
+      </button>
+      <button type="button" className="command-kpi-card" onClick={() => navigate('/templates?tab=bundles')}>
+        <span>克隆页面包</span>
+        <strong>{bundleStats.isError ? '—' : (bundleStats.data?.total ?? '—')}</strong>
+        <small>已挂载实例 {mountedBundlesCount} 个</small>
+      </button>
+    </div>
+    <div className="filter-bar pots-toolbar">
+      <Space wrap size={12}>
+        <Radio.Group type="button" size="small" value={viewMode} onChange={(val) => setViewMode(val as 'list' | 'scenarios')}>
+          <Radio value="list">实例清单</Radio>
+          <Radio value="scenarios">业务分组</Radio>
+        </Radio.Group>
+        <Select aria-label="实际状态" size="small" style={{ width: 150 }} allowClear={false} options={statusOptions} value={status} onChange={(value) => changeFilters(value, unsettled)} />
         <Checkbox checked={unsettled} onChange={(checked) => changeFilters(status, checked)}>仅看待核实</Checkbox>
         {assets.filtered && <Button type="text" size="small" onClick={() => changeFilters('', false)}>清除筛选</Button>}
-        <Badge count={coherenceCheck.data?.summary?.contradictory_nodes || 0} dot>
-          <Button icon={<IconSafe />} onClick={() => setPersonasOpen(true)}>主机画像编排</Button>
-        </Badge>
-        {canManage && <Button type="primary" icon={<IconPlus />} disabled={Boolean(createID || (focusID && !target))} onClick={() => openCreate(focusID)}>创建蜜罐</Button>}
-      </div>}
-    />
-    <NodeAssetList assets={assets} columns={columns} width={canManage ? 1110 : 900} mobileRow={(row) => <>
+      </Space>
+      <Typography.Text type="secondary">共 {(assets.query.data?.total ?? assetRows.length).toLocaleString('zh-CN')} 个实例</Typography.Text>
+    </div>
+    {viewMode === 'list' ? <NodeAssetList
+      assets={assets}
+      columns={columns}
+      width={canManage ? 1180 : 960}
+      emptyActions={
+        <>
+          {canManage && (
+            <Button size="small" type="primary" icon={<IconPlus />} disabled={Boolean(createID || (focusID && !target))} onClick={() => openCreate(focusID)}>
+              创建蜜罐
+            </Button>
+          )}
+          <Button size="small" icon={<IconApps />} onClick={() => setScenariosOpen(true)}>
+            从场景模板创建
+          </Button>
+        </>
+      }
+      mobileRow={(row) => <>
       <div className="node-asset-line"><Typography.Text bold>{row.name}</Typography.Text><PotStatus row={row} /></div>
       <div className="node-asset-line"><span>{row.node?.name || row.node_id}</span><PotSync node={row.node} /></div>
       <div>{row.template ? `${row.template.name} · v${row.template.version}` : row.service?.name || row.service_code} · {interactionMode(row)} · 目标{row.desired_status === 'running' ? '运行' : '停止'}</div>
       <ListenerEndpoint row={row} />
       {canManage && actions(row)}
-    </>} />
+    </>} /> : (
+      <div className="pot-scenario-list">
+        {assets.query.isLoading ? (
+          <div className="panel" style={{ padding: 32, textAlign: 'center' }}><Spin /></div>
+        ) : assets.query.isError ? (
+          <LoadError message={errorMessage(assets.query.error)} retry={() => { void assets.query.refetch(); }} />
+        ) : scenarioGroups.length === 0 ? (
+          <div className="panel" style={{ padding: 32 }}>
+            <Empty
+              description={
+                <Space direction="vertical" size={8} align="center">
+                  <span>{assets.filtered ? '当前筛选条件下暂无业务分组' : '暂无业务分组'}</span>
+                  <Space wrap>
+                    {assets.filtered && <Button size="small" onClick={() => changeFilters('', false)}>清除筛选</Button>}
+                    {canManage && <Button size="small" type="primary" icon={<IconPlus />} onClick={() => openCreate(focusID)}>创建蜜罐</Button>}
+                    <Button size="small" icon={<IconApps />} onClick={() => setScenariosOpen(true)}>从场景模板创建</Button>
+                  </Space>
+                </Space>
+              }
+            />
+          </div>
+        ) : (
+          scenarioGroups.map((group) => {
+            const collapsed = collapsedGroups[group.key] === true;
+            const runningCount = group.rows.filter((r) => r.actual_status === 'running').length;
+            const busy = batchPendingGroup === group.key;
+            return (
+              <section className="panel pot-scenario-card" key={group.key}>
+                <div className="pot-scenario-head">
+                  <button
+                    type="button"
+                    className="pot-scenario-toggle"
+                    aria-expanded={!collapsed}
+                    onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.key]: !collapsed }))}
+                  >
+                    {collapsed ? <IconRight /> : <IconDown />}
+                    <Typography.Text bold>{group.name}</Typography.Text>
+                    <Tag size="small" color={group.source === 'tag' ? 'cyan' : group.source === 'persona' ? 'purple' : 'arcoblue'}>
+                      {group.source === 'tag' ? '自定义标签' : group.source === 'persona' ? '指纹配置派生' : '协议分组'}
+                    </Tag>
+                    <Tag size="small" color={runningCount === group.rows.length ? 'green' : runningCount > 0 ? 'orange' : 'gray'}>
+                      运行 {runningCount} / {group.rows.length}
+                    </Tag>
+                  </button>
+                  {canManage && (
+                    <Space size={6}>
+                      <Button size="small" icon={<IconPlayArrow />} loading={busy} onClick={() => void runBatchScenarioAction(group.key, group.rows, 'start')}>
+                        全部启动
+                      </Button>
+                      <Button size="small" icon={<IconStop />} loading={busy} onClick={() => void runBatchScenarioAction(group.key, group.rows, 'stop')}>
+                        全部停止
+                      </Button>
+                    </Space>
+                  )}
+                </div>
+                {!collapsed && (
+                  <div className="pot-scenario-rows">
+                    {group.rows.map((row) => (
+                      <div className="pot-scenario-row" key={row.id}>
+                        <div className="entity-cell">
+                          <Typography.Text bold>{row.name}</Typography.Text>
+                          <Typography.Text type="secondary">
+                            {row.node?.name || row.node_id} · {row.template ? `${row.template.name} · v${row.template.version}` : row.service?.name || row.service_code}
+                          </Typography.Text>
+                        </div>
+                        <ListenerEndpoint row={row} />
+                        <Space size={4} wrap>
+                          <PotStatus row={row} />
+                          <Tag size="small">{interactionMode(row)}</Tag>
+                        </Space>
+                        {canManage ? actions(row) : <div />}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })
+        )}
+      </div>
+    )}
     <Modal className="pot-editor" title={editing ? '编辑蜜罐实例' : '创建蜜罐实例'} visible={visible && canManage} onCancel={closeCreate} onOk={() => form.validate().then(save.mutate)} confirmLoading={save.isPending} okText={editing ? '保存并重载' : '创建并启动'} style={{ width: 620 }}>
       <Form form={form} layout="vertical" onValuesChange={onFormChange}>
         {options.isError && <LoadError message="节点选项暂不可用。" retry={() => options.refetch()} />}
@@ -343,9 +648,22 @@ export default function Pots() {
         {!editing && selectedNodeID && capabilitiesKnown && services.isSuccess &&
           <p className="pot-service-hint">节点最近上报支持 {supportedCount} / {services.data?.total || 0} 种服务，其他服务已禁用。</p>}
         {selectedService === 'web-template' && templates.isError && <LoadError message="模板目录暂不可用。" retry={() => templates.refetch()} />}
-        {selectedService === 'web-template' && <Form.Item label="Web 蜜罐模板" field="template_id" rules={[{ required: true, message: '请选择 Web 蜜罐模板' }]}
-          extra={templates.isSuccess && (templates.data?.items?.length ? '模板更新后，运行中的实例会自动重载' : '暂无模板，请先在“自定义 Web 蜜罐”页面创建')}>
-          <Select showSearch loading={templates.isLoading} placeholder="选择要部署的模板" options={(templates.data?.items || []).map((item: any) => ({ label: `${item.name} · v${item.version}`, value: item.id }))} />
+        {selectedService === 'web-template' && <Form.Item label={selectedBundleSHA ? 'Web 蜜罐模板（已选页面包，可选清空）' : 'Web 蜜罐模板'} field="template_id" rules={selectedBundleSHA ? [] : [{ required: true, message: '请选择 Web 蜜罐模板或挂载克隆页面包' }]}
+          extra={selectedBundleSHA ? '已挂载克隆页面包，将优先直接托管该页面包（无需 YAML 模板）。' : (templates.isSuccess && (templates.data?.items?.length ? '模板更新后，运行中的实例会自动重载' : '暂无模板，可在下方直接选择克隆页面包，或前往“蜜罐模板”创建'))}>
+          <Select allowClear showSearch loading={templates.isLoading} placeholder={selectedBundleSHA ? '已挂载克隆页面包（独立运行，无需模板）' : '选择要部署的模板'} options={(templates.data?.items || []).map((item: any) => ({ label: `${item.name} · v${item.version}`, value: item.id }))} />
+        </Form.Item>}
+        {selectedService === 'web-template' && <Form.Item label="挂载克隆页面包（可独立部署）" field="web_bundle_sha256"
+          extra="选择已克隆并清理外链的离线页面包后，将清空 YAML 模板并直接托管该页面包。">
+          <Select
+            allowClear
+            showSearch
+            loading={webBundles.isLoading}
+            placeholder="不使用克隆页面包（仅用 YAML 模板）"
+            options={(webBundles.data?.items || []).map((bundle) => ({
+              label: `${bundle.name} · ${bundle.file_count} 文件 (${bundle.sha256.slice(0, 10)})`,
+              value: bundle.sha256,
+            }))}
+          />
         </Form.Item>}
         <div className="pot-pair">
           <Form.Item label="实例名称" field="name" rules={[{ required: true }]}><Input placeholder="例如：办公网邮件入口" /></Form.Item>
@@ -362,19 +680,31 @@ export default function Pots() {
           '在 /status/chat 追问队列状态、历史与总量。只记录问题类别和响应状态。')}
         {supportsTerminal(selectedService) && option('ai_terminal', 'terminal.ai_interaction', '模拟终端',
           '直接进入只读报表队列。无需口令，不执行系统命令，不保存输入原文。')}
-        <details className="pot-advanced-group" open={Boolean(editing?.config?.tls_profile || editing?.config?.ssh_banner || editing?.config?.server_header || editing?.config?.stateful_sandbox)}>
-          <summary>拟真与反指纹高级配置（TLS 画像 / Banner / 状态化沙箱）</summary>
+        <details
+          className="pot-advanced-group"
+          open={Boolean(editing?.config?.tls_profile || editing?.config?.ssh_banner || editing?.config?.server_header || editing?.config?.scenario_group || editing?.config?.stateful_sandbox)}
+          onToggle={(event) => {
+            const el = event.currentTarget;
+            if (el.open) {
+              requestAnimationFrame(() => el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+            }
+          }}
+        >
+          <summary>拟真与指纹高级配置（业务分组 / TLS 特征 / Banner / 独立会话沙箱）</summary>
           <div className="pot-advanced-body">
+            <Form.Item label="业务分组名称" field="scenario_group" extra="用于“业务分组”视图按业务场景（如：办公内网诱饵、财务结算区）聚合批量启停。">
+              <Input placeholder="例如：财务内网演练组" />
+            </Form.Item>
             <div className="pot-pair">
-              <Form.Item label="TLS 拟真画像 (tls_profile)" field="tls_profile">
+              <Form.Item label="TLS 握手特征" field="tls_profile">
                 <Select allowClear placeholder="默认节点指纹" options={tlsProfileOptions} />
               </Form.Item>
-              <Form.Item label="HTTP Server 响应头 (server_header)" field="server_header">
+              <Form.Item label="HTTP Server 响应头" field="server_header">
                 <Input placeholder="例如：nginx/1.24.0 或 Microsoft-IIS/10.0" />
               </Form.Item>
             </div>
             <Form.Item
-              label="SSH Banner (ssh_banner)"
+              label="SSH Banner"
               field="ssh_banner"
               rules={[{
                 validator: (value, callback) => {
@@ -391,8 +721,8 @@ export default function Pots() {
               <Input placeholder="例如：SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5" />
             </Form.Item>
             <Form.Item className="pot-option" field="stateful_sandbox" initialValue={false} triggerPropName="checked"
-              label={<span>有界状态化沙箱 (stateful_sandbox)<small>为同一攻击源维护独立的写时复制（CoW）会话状态，提升深交互拟真度。</small></span>}>
-              <Switch aria-label="有界状态化沙箱" checkedText="开启" uncheckedText="关闭" />
+              label={<span>独立会话沙箱<small>为同一攻击源维护独立会话状态，提升交互拟真度。</small></span>}>
+              <Switch aria-label="独立会话沙箱" checkedText="开启" uncheckedText="关闭" />
             </Form.Item>
           </div>
         </details>
@@ -404,6 +734,13 @@ export default function Pots() {
       canManage={canManage}
       initialNodeID={focusID || undefined}
       onApplied={() => { void refresh(); }}
+    />
+    <ScenarioBlueprintsDrawer
+      visible={scenariosOpen}
+      onClose={() => setScenariosOpen(false)}
+      canManage={canManage}
+      initialNodeID={focusID || undefined}
+      onDeployed={() => { void refresh(); }}
     />
   </>;
 }

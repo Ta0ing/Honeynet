@@ -1,0 +1,163 @@
+rule_files:
+  - honeynet-alerts.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: CertExpiringSoon fires when certificate expires in under 7 days
+    interval: 1m
+    input_series:
+      - series: 'honeynet_tls_cert_expiry_days{cert="server"}'
+        values: '5+0x20'
+      - series: 'honeynet_tls_cert_expiry_days{cert="ca"}'
+        values: '30+0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CertExpiringSoon
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: CertExpiringSoon
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              cert: server
+            exp_annotations:
+              summary: "Honeynet TLS certificate server expires in less than 7 days"
+              description: "Certificate server has 5.0 days remaining before expiration."
+
+  - name: NodeOfflineOver5m fires when offline nodes persist over 5 minutes
+    interval: 1m
+    input_series:
+      - series: 'honeynet_nodes_offline_over_5m'
+        values: '2+0x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NodeOfflineOver5m
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: NodeOfflineOver5m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "One or more Honeynet nodes offline over 5 minutes"
+              description: "2 node(s) have remained in offline status for more than 5 minutes."
+
+  - name: NodeOfflineOver5m stays silent when all nodes are online
+    interval: 1m
+    input_series:
+      - series: 'honeynet_nodes_offline_over_5m'
+        values: '0+0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: NodeOfflineOver5m
+        exp_alerts: []
+
+  - name: WALHighUsage fires above 80 percent utilization and ignores zero capacity
+    interval: 1m
+    input_series:
+      - series: 'honeynet_ingest_wal_used_bytes'
+        values: '900+0x10'
+      - series: 'honeynet_ingest_wal_capacity_bytes'
+        values: '1000+0x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: WALHighUsage
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: WALHighUsage
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Honeynet ingest WAL usage above 80%"
+              description: "Ingest WAL utilization is 90% of configured capacity."
+
+  - name: WALHighUsage stays silent when capacity is zero or usage is low
+    interval: 1m
+    input_series:
+      - series: 'honeynet_ingest_wal_used_bytes'
+        values: '500+0x10'
+      - series: 'honeynet_ingest_wal_capacity_bytes'
+        values: '1000+0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: WALHighUsage
+        exp_alerts: []
+
+  - name: BackupStaleOrFailed fires when honeynet_backup_ok is zero
+    interval: 1m
+    input_series:
+      - series: 'honeynet_backup_ok'
+        values: '0+0x15'
+      - series: 'honeynet_backup_last_success_timestamp_seconds'
+        values: '1000+0x15'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: BackupStaleOrFailed
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: BackupStaleOrFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Honeynet local backup failed or is stale (>36h)"
+              description: "Backup status is failing or the last successful snapshot is older than 36 hours."
+
+  - name: BackupStaleOrFailed fires when last successful backup is older than 36 hours
+    interval: 5m
+    input_series:
+      - series: 'honeynet_backup_ok'
+        values: '1+0x500'
+      - series: 'honeynet_backup_last_success_timestamp_seconds'
+        values: '1000+0x500'
+    alert_rule_test:
+      - eval_time: 40h
+        alertname: BackupStaleOrFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Honeynet local backup failed or is stale (>36h)"
+              description: "Backup status is failing or the last successful snapshot is older than 36 hours."
+
+  - name: BackupStaleOrFailed stays silent when backup is healthy and recent
+    interval: 1m
+    input_series:
+      - series: 'honeynet_backup_ok'
+        values: '1+0x20'
+      - series: 'honeynet_backup_last_success_timestamp_seconds'
+        values: '600+0x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BackupStaleOrFailed
+        exp_alerts: []
+
+  - name: HighServerRSS fires when RSS exceeds 750 MiB for 10 minutes
+    interval: 1m
+    input_series:
+      - series: 'honeynet_process_rss_bytes'
+        values: '838860800+0x15'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HighServerRSS
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: HighServerRSS
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Honeynet server RSS exceeds 750 MiB"
+              description: "Server resident memory is 800MiB, approaching the 1 GiB systemd MemoryMax limit."
+
+  - name: HighServerRSS stays silent under threshold
+    interval: 1m
+    input_series:
+      - series: 'honeynet_process_rss_bytes'
+        values: '209715200+0x15'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: HighServerRSS
+        exp_alerts: []

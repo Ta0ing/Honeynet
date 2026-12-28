@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"sync"
@@ -58,8 +59,25 @@ func (s *CoAPService) serve(conn net.PacketConn, target protocol.PotTarget, sink
 		if request.codeDetail == 2 || request.codeDetail == 3 || request.codeDetail == 4 {
 			sink(protocol.NewEvent("coap.write", src, dst, payload, "iot", "write"))
 		}
-		responseBody := configString(target.Config, "response", `{"device":"environment-sensor-01","status":"online"}`)
-		_, _ = conn.WriteTo(coAPResponse(request, []byte(responseBody)), remote)
+		if override := configString(target.Config, "response", ""); override != "" {
+			_, _ = conn.WriteTo(coAPResponse(request, []byte(override)), remote)
+			continue
+		}
+		seed := personaSeedFromConfig(fmt.Sprintf("coap|%s|%s|%d", target.ID, target.Name, target.Port), target.Config)
+		deviceID := personaHostnameFromPool(seed, "coap-dev", []string{"sensor", "iot-node", "gw"})
+		switch request.path {
+		case "/.well-known/core":
+			_, _ = conn.WriteTo(coAPResponse(request, []byte("</sensors/temp>;ct=50,</status>;ct=50")), remote)
+		case "/status", "/":
+			body := fmt.Sprintf(`{"device":"%s","status":"online"}`, deviceID)
+			_, _ = conn.WriteTo(coAPResponse(request, []byte(body)), remote)
+		case "/sensors/temp":
+			temp := 20.5 + float64(personaSeedUint64(seed, "coap-temp")%90)/10.0
+			body := fmt.Sprintf(`{"device":"%s","temp_c":%.1f}`, deviceID, temp)
+			_, _ = conn.WriteTo(coAPResponse(request, []byte(body)), remote)
+		default:
+			_, _ = conn.WriteTo(coAPErrorResponse(request, 0x84), remote) // 4.04 Not Found
+		}
 	}
 }
 
@@ -137,6 +155,15 @@ func coAPExtendedValue(nibble byte, packet []byte, offset *int) (int, bool) {
 	default:
 		return 0, false
 	}
+}
+
+func coAPErrorResponse(request coAPMessage, code byte) []byte {
+	messageType := byte(1)
+	if request.messageType == 0 {
+		messageType = 2
+	}
+	response := []byte{0x40 | messageType<<4 | byte(len(request.token)), code, byte(request.messageID >> 8), byte(request.messageID)}
+	return append(response, request.token...)
 }
 
 func coAPResponse(request coAPMessage, body []byte) []byte {

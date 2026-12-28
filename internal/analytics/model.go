@@ -46,6 +46,7 @@ type Event struct {
 	AgentRuleRevision  int64           `json:"agent_rule_revision"`
 	ServerRuleRevision int64           `json:"server_rule_revision"`
 	SessionID          string          `json:"session_id"`
+	EpisodeID          string          `json:"episode_id,omitempty"`
 	Credential         *Credential     `json:"credential,omitempty"`
 	RecordVersion      uint64          `json:"record_version,omitempty"`
 }
@@ -218,10 +219,18 @@ type EventFilter struct {
 	EventType     string
 	EventClass    string
 	RiskLevel     string
-	SourceIP      string
-	ExactSourceIP string
-	ExactTargetIP string
-	From          time.Time
+	SourceIP           string
+	ExactSourceIP      string
+	ExactTargetIP      string
+	EpisodeID          string
+	IngressMode        string
+	NetworkDomainID    string
+	ClientFP           string
+	StackHint          string
+	CanaryBreadcrumbID string
+	ArtifactSHA256     string
+	ActorClass         string
+	From               time.Time
 	To            time.Time
 	Cursor        *Cursor
 	CursorMode    bool
@@ -255,6 +264,22 @@ type AttackerCount struct {
 	NodeCount    uint64    `json:"node_count"`
 	ServiceCount uint64    `json:"service_count"`
 	PotCount     uint64    `json:"pot_count"`
+}
+
+// SourceActivityRow holds per-source ingress-mode counts aggregated directly in
+// the analytical store (avoiding N+1 per-IP event list queries).
+type SourceActivityRow struct {
+	SourceIP        string `json:"src_ip"`
+	Events          uint64 `json:"events"`
+	EdgeForward     uint64 `json:"edge_forward"`
+	WAFTraction     uint64 `json:"waf_traction"`
+	DarkIPMigration uint64 `json:"darkip_migration"`
+}
+
+// SourceActivityAggregator is optionally implemented by analytics backends
+// that support single-query ingress-mode rollups grouped by src_ip.
+type SourceActivityAggregator interface {
+	AggregateSourceActivity(ctx context.Context, since time.Time, limit int) ([]SourceActivityRow, error)
 }
 
 type DashboardStats struct {

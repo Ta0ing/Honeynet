@@ -43,7 +43,7 @@ function diagnosis(node: NodeCheck, topic: Topic, now: number) {
   const { delivery, detail, forecast, forecastExpired, pending, lastKnown } = observation(node, now);
   if (topic === 'coverage') {
     const basis = coverageBasis(node, detail, lastKnown);
-    return [coverageLabel[node.coverage], node.pending_decoys ? `${basis} · ${node.pending_decoys} 个蜜饵待就绪` : basis];
+    return [coverageLabel[node.coverage], node.pending_decoys ? `${basis} · ${node.pending_decoys} 个诱饵待就绪` : basis];
   }
   if (!delivery) return ['投递待核实', detail];
   const title = delivery.write_failed ? '本地写入失败' : delivery.high ? '队列处于高水位'
@@ -89,7 +89,7 @@ function CheckList({ data, topic, now }: { data: Posture; topic: Topic; now: num
       <div className="check-actions">
         <Link to={`/nodes?node_id=${id}`}>查看节点</Link>
         {topic === 'coverage' && <Link to={`/pots?focus_node=${id}`}>核对蜜罐</Link>}
-        {topic === 'coverage' && node.pending_decoys > 0 && <Link to={`/decoys?focus_node=${id}`}>查看蜜饵</Link>}
+        {topic === 'coverage' && node.pending_decoys > 0 && <Link to={`/decoys?focus_node=${id}`}>查看诱饵</Link>}
         {canOperate && node.can_recheck && <Button size="small" loading={loading} disabled={check.isPending && !loading}
           onClick={() => check.mutate(node.node_id)}>实时复核</Button>}
       </div>
@@ -100,7 +100,7 @@ function CheckList({ data, topic, now }: { data: Posture; topic: Topic; now: num
 function CheckSummary({ topic, data }: { topic: Topic; data: Snapshot }) {
   const { nodes, coverage: c, delivery: d } = data;
   const rows = topic === 'coverage'
-    ? [['运行已核实', c.confirmed], ['运行待核实', c.unverified], ['无运行目标', c.no_target], ['未就绪蜜饵', c.pending_decoys]]
+    ? [['运行已核实', c.confirmed], ['运行待核实', c.unverified], ['无运行目标', c.no_target], ['未就绪诱饵', c.pending_decoys]]
     : [['需关注节点', d.attention], ['接近高水位', d.approaching], ['已达高水位', d.high], ['缺少观测', d.unknown]];
   return <>
     <dl className="check-kpis">{rows.map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>
@@ -116,7 +116,7 @@ function overview(topic: Topic, data?: Snapshot) {
   const { nodes, coverage: c, delivery: d } = data;
   if (topic === 'coverage') return {
     label: `${c.confirmed} / ${nodes} 个节点运行已核实`,
-    note: `${c.unverified} 个待核实 · ${c.no_target} 个无运行目标` + (c.pending_decoys ? ` · ${c.pending_decoys} 个蜜饵待就绪` : ''),
+    note: `${c.unverified} 个待核实 · ${c.no_target} 个无运行目标` + (c.pending_decoys ? ` · ${c.pending_decoys} 个诱饵待就绪` : ''),
     attention: c.unverified || c.pending_decoys,
   };
   if (d.attention) return {

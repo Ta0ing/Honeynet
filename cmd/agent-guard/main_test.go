@@ -9,6 +9,10 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/honeynet/honeynet/internal/agent/darkip"
+	"github.com/honeynet/honeynet/internal/agent/protocol"
+	"github.com/honeynet/honeynet/internal/agent/response"
 )
 
 func TestRollbackPreservesAgentState(t *testing.T) {
@@ -183,5 +187,85 @@ func TestGuardRetainsBusinessFailureReason(t *testing.T) {
 	reason := rollbackReason("pot demo: address in use", errors.New("health deadline"))
 	if !strings.Contains(reason, "health deadline") || !strings.Contains(reason, "pot demo: address in use") {
 		t.Fatal(reason)
+	}
+}
+
+func TestDarkIPGuardCleanupStateDirPreservesRevisionAndClearsEntries(t *testing.T) {
+	cleanupDarkIPState("")
+
+	dir := t.TempDir()
+	manifestPath := filepath.Join(dir, "darkip-leases.json")
+	seed := darkip.Manifest{
+		Revision: 11,
+		Entries: []darkip.ManifestEntry{
+			{
+				LeaseID: "lease-clean-1",
+				CIDR:    "198.51.100.55/32",
+				Mode:    protocol.DarkIPModeL3Sinkhole,
+				TableID: darkip.RouteTableID,
+				ProtoID: darkip.RouteProtoID,
+			},
+		},
+	}
+	raw, err := json.Marshal(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	cleanupDarkIPState(dir)
+
+	afterRaw, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var after darkip.Manifest
+	if err := json.Unmarshal(afterRaw, &after); err != nil {
+		t.Fatal(err)
+	}
+	if after.Revision != 11 || len(after.Entries) != 0 {
+		t.Fatalf("expected revision 11 with cleared entries after guard cleanup, got %+v", after)
+	}
+}
+
+func TestResponseGuardCleanupStateDirPreservesRevisionAndClearsEntries(t *testing.T) {
+	cleanupResponseState("")
+
+	dir := t.TempDir()
+	manifestPath := filepath.Join(dir, response.ManifestFilename)
+	seed := response.Manifest{
+		Revision:       14,
+		ProtectedCIDRs: []string{"192.0.2.1/32"},
+		Entries: []response.ManifestEntry{{
+			LeaseID:       "resp-clean-1",
+			AttackerIP:    "198.51.100.77",
+			Action:        protocol.ResponseActionRateLimit,
+			RatePerSec:    10,
+			Burst:         20,
+			ExpiresAtUnix: 1700001800,
+		}},
+	}
+	raw, err := json.Marshal(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	cleanupResponseState(dir)
+
+	afterRaw, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var after response.Manifest
+	if err := json.Unmarshal(afterRaw, &after); err != nil {
+		t.Fatal(err)
+	}
+	if after.Revision != 14 || len(after.Entries) != 0 {
+		t.Fatalf("expected revision 14 with cleared response entries after guard cleanup, got %+v", after)
 	}
 }

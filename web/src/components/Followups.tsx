@@ -101,7 +101,7 @@ function Comparison({ item, now, close, submit }: {
   const labels = new Set([...item.baseline, ...item.current].map(metric => metric.label));
   return <article className="followup-item">
     <header>
-      <h3><Link to={topic.to} onClick={close}>{topic.label}</Link>{item.from_pi ? <small>{interaction ? 'Pi 取证 · 本地统计' : 'Pi 模型排序'}</small> : item.source === 'snapshot' && <small>本地简报</small>}</h3>
+      <h3><Link to={topic.to} onClick={close}>{topic.label}</Link>{item.from_pi ? <small>{interaction ? '本地统计汇总' : '模型辅助排序'}</small> : item.source === 'snapshot' && <small>本地简报</small>}</h3>
       <span className={'followup-state ' + (late ? 'late' : item.change)}>
         {late ? '复核延迟' : finished && pending ? '未复核' : changeText(item.change)}
       </span>

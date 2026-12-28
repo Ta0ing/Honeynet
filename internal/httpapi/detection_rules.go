@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,6 +38,133 @@ type detectionImportReport struct {
 	Pending int `json:"pending_review"`
 }
 
+type storedRuleExtendedMeta struct {
+	Condition         string   `json:"condition,omitempty"`
+	OriginalCondition string   `json:"original_condition,omitempty"`
+	MITRETechniques   []string `json:"mitre_techniques,omitempty"`
+	EngageActivities  []string `json:"engage_activities,omitempty"`
+}
+
+func encodeStoredRuleExtendedMeta(meta storedRuleExtendedMeta) string {
+	cond := strings.TrimSpace(meta.Condition)
+	if detection.IsLegacyDefaultCondition(cond) {
+		cond = ""
+	}
+	orig := strings.TrimSpace(meta.OriginalCondition)
+	mitre := detection.NormalizeTaxonomyTags(meta.MITRETechniques)
+	engage := detection.NormalizeTaxonomyTags(meta.EngageActivities)
+
+	if len(mitre) == 0 && len(engage) == 0 {
+		if cond == "" {
+			return orig
+		}
+		if orig == "" || orig == cond {
+			return cond
+		}
+	}
+	encoded, err := json.Marshal(storedRuleExtendedMeta{
+		Condition:         cond,
+		OriginalCondition: orig,
+		MITRETechniques:   mitre,
+		EngageActivities:  engage,
+	})
+	if err != nil {
+		return orig
+	}
+	return string(encoded)
+}
+
+func decodeStoredRuleExtendedMeta(raw string, hasValidationError bool) storedRuleExtendedMeta {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return storedRuleExtendedMeta{}
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		var meta storedRuleExtendedMeta
+		if json.Unmarshal([]byte(trimmed), &meta) == nil {
+			if detection.IsLegacyDefaultCondition(meta.Condition) || hasValidationError {
+				meta.Condition = ""
+			}
+			meta.MITRETechniques = detection.NormalizeTaxonomyTags(meta.MITRETechniques)
+			meta.EngageActivities = detection.NormalizeTaxonomyTags(meta.EngageActivities)
+			return meta
+		}
+	}
+	meta := storedRuleExtendedMeta{OriginalCondition: trimmed}
+	if !hasValidationError && !detection.IsLegacyAbsorbedCondition(trimmed) {
+		meta.Condition = strings.Join(strings.Fields(trimmed), " ")
+	}
+	return meta
+}
+
+func decodeStoredStringSlice(raw datatypes.JSON) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var out []string
+	if json.Unmarshal(raw, &out) != nil {
+		return nil
+	}
+	return detection.NormalizeTaxonomyTags(out)
+}
+
+func decodeRawStringSlice(raw datatypes.JSON) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var items []string
+	if json.Unmarshal(raw, &items) != nil {
+		return nil
+	}
+	out := make([]string, 0, len(items))
+	for _, s := range items {
+		if trimmed := strings.TrimSpace(s); trimmed != "" && !slices.Contains(out, trimmed) {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func encodeRawStringSlice(values []string) datatypes.JSON {
+	out := make([]string, 0, len(values))
+	for _, s := range values {
+		if trimmed := strings.TrimSpace(s); trimmed != "" && !slices.Contains(out, trimmed) {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		return datatypes.JSON([]byte("[]"))
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return datatypes.JSON([]byte("[]"))
+	}
+	return datatypes.JSON(b)
+}
+
+func encodeStoredStringSlice(values []string) datatypes.JSON {
+	norm := detection.NormalizeTaxonomyTags(values)
+	if len(norm) == 0 {
+		return datatypes.JSON([]byte("[]"))
+	}
+	b, err := json.Marshal(norm)
+	if err != nil {
+		return datatypes.JSON([]byte("[]"))
+	}
+	return datatypes.JSON(b)
+}
+
+func storedStringSliceEqual(raw []byte, expected []string) bool {
+	var current []string
+	if len(raw) > 0 && json.Unmarshal(raw, &current) != nil {
+		return false
+	}
+	return slices.Equal(detection.NormalizeTaxonomyTags(current), detection.NormalizeTaxonomyTags(expected))
+}
+
 // JSON numbers cannot represent nanosecond Unix revisions exactly in a
 // browser. Keep the numeric field for the Agent protocol and expose an exact
 // decimal string for console/audit display.
@@ -43,19 +172,67 @@ func detectionRuleView(item store.DetectionRule) gin.H {
 	data, _ := json.Marshal(item)
 	view := gin.H{}
 	_ = json.Unmarshal(data, &view)
+	meta := decodeStoredRuleExtendedMeta(item.OriginalCondition, item.ValidationError != "")
+	view["category"] = item.Category
+	view["original_condition"] = meta.OriginalCondition
+	if meta.Condition != "" {
+		view["condition"] = meta.Condition
+	}
+	tactics := decodeStoredStringSlice(item.MITRETactics)
+	if len(tactics) == 0 && len(meta.MITRETechniques) > 0 {
+		tactics = detection.ExpandMITRETactics(meta.MITRETechniques)
+	}
+	if tactics == nil {
+		tactics = []string{}
+	}
+	techs := meta.MITRETechniques
+	if techs == nil {
+		techs = []string{}
+	}
+	view["mitre_tactics"] = tactics
+	view["mitre_techniques"] = techs
+	if len(meta.EngageActivities) > 0 {
+		view["engage_activities"] = meta.EngageActivities
+	}
 	view["revision_text"] = strconv.FormatInt(item.Revision, 10)
 	return view
 }
 
 type detectionRuleRequest struct {
-	Key           *string              `json:"key"`
-	Name          *string              `json:"name"`
-	Description   *string              `json:"description"`
-	Severity      *string              `json:"severity"`
-	Enabled       *bool                `json:"enabled"`
-	AgentEnabled  *bool                `json:"agent_enabled"`
-	ServerEnabled *bool                `json:"server_enabled"`
-	Patterns      *[]detection.Pattern `json:"patterns"`
+	Key              *string              `json:"key"`
+	Name             *string              `json:"name"`
+	Description      *string              `json:"description"`
+	Category         *string              `json:"category"`
+	Severity         *string              `json:"severity"`
+	Enabled          *bool                `json:"enabled"`
+	AgentEnabled     *bool                `json:"agent_enabled"`
+	ServerEnabled    *bool                `json:"server_enabled"`
+	Condition        *string              `json:"condition"`
+	MITRETactics     *[]string            `json:"mitre_tactics"`
+	MITRETechniques  *[]string            `json:"mitre_techniques"`
+	EngageActivities *[]string            `json:"engage_activities"`
+	Patterns         *[]detection.Pattern `json:"patterns"`
+}
+
+func ruleMatchesMITREFilter(item store.DetectionRule, filter string) bool {
+	if filter == "" {
+		return true
+	}
+	meta := decodeStoredRuleExtendedMeta(item.OriginalCondition, item.ValidationError != "")
+	tactics := decodeStoredStringSlice(item.MITRETactics)
+	if len(tactics) == 0 && len(meta.MITRETechniques) > 0 {
+		tactics = detection.ExpandMITRETactics(meta.MITRETechniques)
+	}
+	if strings.HasPrefix(filter, "TA") {
+		return slices.Contains(tactics, filter)
+	}
+	isSub := strings.Contains(filter, ".")
+	for _, tech := range meta.MITRETechniques {
+		if tech == filter || (!isSub && strings.HasPrefix(tech, filter+".")) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *API) listDetectionRules(c *gin.Context) {
@@ -64,6 +241,12 @@ func (a *API) listDetectionRules(c *gin.Context) {
 	if source := strings.TrimSpace(c.Query("source")); source != "" {
 		query = query.Where("source = ?", source)
 	}
+	if category := strings.TrimSpace(c.Query("category")); category != "" {
+		query = query.Where("category = ?", category)
+	}
+	if severity := strings.ToLower(strings.TrimSpace(c.Query("severity"))); severity != "" {
+		query = query.Where("severity = ?", severity)
+	}
 	if enabled := strings.TrimSpace(c.Query("enabled")); enabled == "true" || enabled == "false" {
 		query = query.Where("enabled = ?", enabled == "true")
 	}
@@ -71,10 +254,37 @@ func (a *API) listDetectionRules(c *gin.Context) {
 		pattern := store.LikePattern(search)
 		query = query.Where("name LIKE ? OR rule_key LIKE ? OR external_id LIKE ?", pattern, pattern, pattern)
 	}
+	orderExpr := "CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END"
+	mitreFilter := strings.ToUpper(strings.TrimSpace(c.Query("mitre")))
+	if mitreFilter != "" {
+		var all []store.DetectionRule
+		query.Order("validation_error <> '' DESC").Order(orderExpr).Order("rule_key ASC").Find(&all)
+		filtered := make([]store.DetectionRule, 0, len(all))
+		for _, item := range all {
+			if ruleMatchesMITREFilter(item, mitreFilter) {
+				filtered = append(filtered, item)
+			}
+		}
+		total := int64(len(filtered))
+		start := (p - 1) * size
+		if start > len(filtered) {
+			start = len(filtered)
+		}
+		end := start + size
+		if end > len(filtered) {
+			end = len(filtered)
+		}
+		views := make([]gin.H, 0, end-start)
+		for _, item := range filtered[start:end] {
+			views = append(views, detectionRuleView(item))
+		}
+		ok(c, pageResult(views, total, p, size))
+		return
+	}
 	var total int64
 	query.Count(&total)
 	var items []store.DetectionRule
-	query.Order("validation_error <> '' DESC").Order("severity DESC").Order("rule_key ASC").Offset((p - 1) * size).Limit(size).Find(&items)
+	query.Order("validation_error <> '' DESC").Order(orderExpr).Order("rule_key ASC").Offset((p - 1) * size).Limit(size).Find(&items)
 	views := make([]gin.H, 0, len(items))
 	for _, item := range items {
 		views = append(views, detectionRuleView(item))
@@ -134,9 +344,9 @@ func (a *API) updateDetectionRule(c *gin.Context) {
 		return
 	}
 	updates := map[string]any{
-		"rule_key": item.RuleKey, "name": item.Name, "description": item.Description, "severity": item.Severity,
+		"rule_key": item.RuleKey, "name": item.Name, "description": item.Description, "category": item.Category, "severity": item.Severity,
 		"enabled": item.Enabled, "agent_enabled": item.AgentEnabled, "server_enabled": item.ServerEnabled,
-		"patterns": item.Patterns, "revision": item.Revision, "validation_error": "",
+		"patterns": item.Patterns, "mitre_tactics": item.MITRETactics, "original_condition": item.OriginalCondition, "revision": item.Revision, "validation_error": "",
 	}
 	if err := a.db.Model(&store.DetectionRule{}).Where("id = ?", item.ID).Updates(updates).Error; err != nil {
 		fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "更新检测规则失败")
@@ -198,9 +408,23 @@ func (a *API) importDetectionRules(c *gin.Context) {
 }
 
 func (a *API) importConfiguredDetectionRules() (detectionImportReport, error) {
-	items, err := detection.ImportRuleDirectory(a.cfg.DetectionRulesDir)
-	if err != nil {
-		return detectionImportReport{}, err
+	builtins := detection.BuiltinRules()
+	items := make([]detection.ImportedRule, 0, len(builtins))
+	for _, rule := range builtins {
+		items = append(items, detection.ImportedRule{
+			Rule:     rule,
+			Original: rule.Condition,
+		})
+	}
+	if dir := strings.TrimSpace(a.cfg.DetectionRulesDir); dir != "" {
+		dirItems, err := detection.ImportRuleDirectory(dir)
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				return detectionImportReport{}, err
+			}
+		} else {
+			items = append(items, dirItems...)
+		}
 	}
 	report := detectionImportReport{Total: len(items)}
 	var stored []store.DetectionRule
@@ -218,29 +442,45 @@ func (a *API) importConfiguredDetectionRules() (detectionImportReport, error) {
 	}
 	for _, imported := range items {
 		patterns, _ := json.Marshal(imported.Rule.Patterns)
+		tactics := detection.NormalizeTaxonomyTags(imported.Rule.MITRETactics)
+		if len(tactics) == 0 && len(imported.Rule.MITRETechniques) > 0 {
+			tactics = detection.ExpandMITRETactics(imported.Rule.MITRETechniques)
+		}
+		tacticsJSON := encodeStoredStringSlice(tactics)
+		encodedOrig := encodeStoredRuleExtendedMeta(storedRuleExtendedMeta{
+			Condition:         imported.Rule.Condition,
+			OriginalCondition: imported.Original,
+			MITRETechniques:   imported.Rule.MITRETechniques,
+			EngageActivities:  imported.Rule.EngageActivities,
+		})
 		existing := byKey[imported.Rule.Key]
-		if existing == nil {
+		if existing == nil && imported.Rule.ExternalID != "" {
 			existing = byExternalID[imported.Rule.ExternalID]
 		}
 		if existing == nil {
 			enabled := imported.ValidationError == ""
 			item := store.DetectionRule{
 				Base: store.NewBase(), RuleKey: imported.Rule.Key, Name: imported.Rule.Name, Description: imported.Rule.Description,
-				Severity: imported.Rule.Severity, Source: imported.Rule.Source, ExternalID: imported.Rule.ExternalID,
+				Category: imported.Rule.Category, Severity: imported.Rule.Severity, Source: imported.Rule.Source, ExternalID: imported.Rule.ExternalID,
 				Enabled: enabled, AgentEnabled: enabled, ServerEnabled: enabled, Revision: time.Now().UnixNano(),
-				Patterns: datatypes.JSON(patterns), OriginalCondition: imported.Original, ValidationError: imported.ValidationError,
+				Patterns: datatypes.JSON(patterns), MITRETactics: tacticsJSON, OriginalCondition: encodedOrig, ValidationError: imported.ValidationError,
 			}
 			if err := a.db.Create(&item).Error; err != nil {
 				return report, err
 			}
 			byKey[item.RuleKey] = &item
-			byExternalID[item.ExternalID] = &item
+			if item.ExternalID != "" {
+				byExternalID[item.ExternalID] = &item
+			}
 			report.Created++
 		} else {
 			needsUpdate := existing.RuleKey != imported.Rule.Key || existing.Name != imported.Rule.Name ||
-				existing.Description != imported.Rule.Description || existing.Severity != imported.Rule.Severity ||
+				existing.Description != imported.Rule.Description || existing.Category != imported.Rule.Category ||
+				existing.Severity != imported.Rule.Severity ||
 				existing.Source != imported.Rule.Source || existing.ExternalID != imported.Rule.ExternalID ||
-				!storedPatternsEqual(existing.Patterns, imported.Rule.Patterns) || existing.OriginalCondition != imported.Original ||
+				!storedPatternsEqual(existing.Patterns, imported.Rule.Patterns) ||
+				!storedStringSliceEqual(existing.MITRETactics, tactics) ||
+				existing.OriginalCondition != encodedOrig ||
 				existing.ValidationError != imported.ValidationError
 			if imported.ValidationError != "" && (existing.Enabled || existing.AgentEnabled || existing.ServerEnabled) {
 				needsUpdate = true
@@ -253,9 +493,9 @@ func (a *API) importConfiguredDetectionRules() (detectionImportReport, error) {
 			}
 			updates := map[string]any{
 				"rule_key": imported.Rule.Key, "name": imported.Rule.Name, "description": imported.Rule.Description,
-				"severity": imported.Rule.Severity, "source": imported.Rule.Source,
-				"external_id": imported.Rule.ExternalID, "patterns": datatypes.JSON(patterns),
-				"original_condition": imported.Original, "validation_error": imported.ValidationError, "revision": time.Now().UnixNano(),
+				"category": imported.Rule.Category, "severity": imported.Rule.Severity, "source": imported.Rule.Source,
+				"external_id": imported.Rule.ExternalID, "patterns": datatypes.JSON(patterns), "mitre_tactics": tacticsJSON,
+				"original_condition": encodedOrig, "validation_error": imported.ValidationError, "revision": time.Now().UnixNano(),
 			}
 			if imported.ValidationError != "" {
 				updates["enabled"], updates["agent_enabled"], updates["server_enabled"] = false, false, false
@@ -287,6 +527,13 @@ func applyDetectionRuleRequest(item *store.DetectionRule, request detectionRuleR
 	if request.Description != nil {
 		item.Description = strings.TrimSpace(*request.Description)
 	}
+	if request.Category != nil {
+		cat := strings.ToLower(strings.TrimSpace(*request.Category))
+		if len(cat) > 48 {
+			return errors.New("规则分类长度不能超过 48 字符")
+		}
+		item.Category = cat
+	}
 	if request.Severity != nil {
 		item.Severity = strings.ToLower(strings.TrimSpace(*request.Severity))
 	}
@@ -305,6 +552,65 @@ func applyDetectionRuleRequest(item *store.DetectionRule, request detectionRuleR
 			return err
 		}
 		item.Patterns = data
+	}
+	if request.Condition != nil || request.MITRETactics != nil || request.MITRETechniques != nil || request.EngageActivities != nil {
+		meta := decodeStoredRuleExtendedMeta(item.OriginalCondition, false)
+		if request.Condition != nil {
+			cond := strings.Join(strings.Fields(*request.Condition), " ")
+			if detection.IsLegacyDefaultCondition(cond) {
+				meta.Condition = ""
+			} else {
+				meta.Condition = cond
+			}
+			if item.Source == "custom" {
+				meta.OriginalCondition = cond
+			}
+		}
+		if request.MITRETechniques != nil {
+			// Preserve raw user entries for ValidateRule before normalizing on encode
+			rawList := make([]string, 0, len(*request.MITRETechniques))
+			for _, t := range *request.MITRETechniques {
+				if trimmed := strings.TrimSpace(t); trimmed != "" {
+					rawList = append(rawList, trimmed)
+				}
+			}
+			testRule := detection.Rule{Key: "check", Name: "check", Patterns: []detection.Pattern{{ID: "p", Field: "raw", Operator: detection.PatternContains, Value: "x"}}, MITRETechniques: rawList}
+			if err := detection.ValidateRule(testRule); err != nil {
+				return err
+			}
+			meta.MITRETechniques = detection.NormalizeTaxonomyTags(rawList)
+		}
+		if request.MITRETactics != nil {
+			rawTactics := make([]string, 0, len(*request.MITRETactics))
+			for _, t := range *request.MITRETactics {
+				if norm := detection.NormalizeMITRETactic(t); norm != "" {
+					rawTactics = append(rawTactics, norm)
+				} else if trimmed := strings.TrimSpace(t); trimmed != "" {
+					rawTactics = append(rawTactics, trimmed)
+				}
+			}
+			testRule := detection.Rule{Key: "check", Name: "check", Patterns: []detection.Pattern{{ID: "p", Field: "raw", Operator: detection.PatternContains, Value: "x"}}, MITRETactics: rawTactics}
+			if err := detection.ValidateRule(testRule); err != nil {
+				return err
+			}
+			item.MITRETactics = encodeStoredStringSlice(rawTactics)
+		} else if request.MITRETechniques != nil {
+			item.MITRETactics = encodeStoredStringSlice(detection.ExpandMITRETactics(meta.MITRETechniques))
+		}
+		if request.EngageActivities != nil {
+			rawList := make([]string, 0, len(*request.EngageActivities))
+			for _, t := range *request.EngageActivities {
+				if trimmed := strings.TrimSpace(t); trimmed != "" {
+					rawList = append(rawList, trimmed)
+				}
+			}
+			testRule := detection.Rule{Key: "check", Name: "check", Patterns: []detection.Pattern{{ID: "p", Field: "raw", Operator: detection.PatternContains, Value: "x"}}, EngageActivities: rawList}
+			if err := detection.ValidateRule(testRule); err != nil {
+				return err
+			}
+			meta.EngageActivities = detection.NormalizeTaxonomyTags(rawList)
+		}
+		item.OriginalCondition = encodeStoredRuleExtendedMeta(meta)
 	}
 	return nil
 }
@@ -327,9 +633,16 @@ func detectionProtocolRule(item store.DetectionRule) (detection.Rule, error) {
 	if err := json.Unmarshal(item.Patterns, &patterns); err != nil {
 		return detection.Rule{}, err
 	}
+	meta := decodeStoredRuleExtendedMeta(item.OriginalCondition, item.ValidationError != "")
+	tactics := decodeStoredStringSlice(item.MITRETactics)
+	if len(tactics) == 0 && len(meta.MITRETechniques) > 0 {
+		tactics = detection.ExpandMITRETactics(meta.MITRETechniques)
+	}
 	return detection.Rule{
-		ID: item.ID, Key: item.RuleKey, Name: item.Name, Description: item.Description, Severity: item.Severity,
-		Source: item.Source, ExternalID: item.ExternalID, Revision: item.Revision, Patterns: patterns,
+		ID: item.ID, Key: item.RuleKey, Name: item.Name, Description: item.Description, Category: item.Category, Severity: item.Severity,
+		Source: item.Source, ExternalID: item.ExternalID, Revision: item.Revision,
+		Condition: meta.Condition, MITRETactics: tactics, MITRETechniques: meta.MITRETechniques, EngageActivities: meta.EngageActivities,
+		Patterns: patterns,
 	}, nil
 }
 
@@ -482,8 +795,20 @@ func mergeDetectionHits(serverHits, agentHits []detection.Hit) []detection.Hit {
 	result := make([]detection.Hit, 0, len(serverHits)+len(agentHits))
 	for _, hit := range serverHits {
 		hit = normalizeDetectionHit(hit)
-		if _, exists := agentByKey[hit.RuleKey]; exists {
+		if agentHit, exists := agentByKey[hit.RuleKey]; exists {
 			hit.Confirmed = true
+			if hit.Category == "" && agentHit.Category != "" {
+				hit.Category = agentHit.Category
+			}
+			if len(hit.MITRETactics) == 0 && len(agentHit.MITRETactics) > 0 {
+				hit.MITRETactics = agentHit.MITRETactics
+			}
+			if len(hit.MITRETechniques) == 0 && len(agentHit.MITRETechniques) > 0 {
+				hit.MITRETechniques = agentHit.MITRETechniques
+			}
+			if len(hit.EngageActivities) == 0 && len(agentHit.EngageActivities) > 0 {
+				hit.EngageActivities = agentHit.EngageActivities
+			}
 			delete(agentByKey, hit.RuleKey)
 		}
 		result = append(result, hit)
@@ -496,6 +821,9 @@ func mergeDetectionHits(serverHits, agentHits []detection.Hit) []detection.Hit {
 }
 
 func normalizeDetectionHit(hit detection.Hit) detection.Hit {
+	hit.MITRETactics = detection.NormalizeTaxonomyTags(hit.MITRETactics)
+	hit.MITRETechniques = detection.NormalizeTaxonomyTags(hit.MITRETechniques)
+	hit.EngageActivities = detection.NormalizeTaxonomyTags(hit.EngageActivities)
 	if hit.Source == "custom" {
 		return hit
 	}
@@ -562,8 +890,8 @@ func (a *API) createDetectionAlerts(tx *gorm.DB, event store.AttackEvent) ([]sto
 		fingerprint := hex.EncodeToString(fingerprintSum[:])
 		alert := store.Alert{
 			Base: store.Base{ID: stableUUID("detection-alert", fingerprint)}, EventID: event.EventID, RuleID: hit.RuleID, Fingerprint: fingerprint,
-			Title: hit.Name, Level: hit.Severity, Status: "new", SourceIP: event.SrcIP, NodeID: event.NodeID,
-			Service: event.Service, Description: description,
+			Title: clampVARCHAR(hit.Name, 255), Level: hit.Severity, Status: "new", SourceIP: clampVARCHAR(event.SrcIP, 64), NodeID: event.NodeID,
+			Service: clampVARCHAR(event.Service, 64), Description: clampVARCHAR(description, 1024),
 		}
 		if alert.Level == "" {
 			alert.Level = "medium"

@@ -38,11 +38,15 @@ type Manager struct {
 	onEvent      func(protocol.Event)
 	onAsyncYield func(protocol.DarkIPReceipt)
 
-	revision int64
-	leases   map[string]*activeLease
-	exactIdx map[netip.Addr]*activeLease
-	cidrIdx  []*activeLease
-	catchAll catchAllResponder
+	revision    int64
+	leases      map[string]*activeLease
+	exactIdx    map[netip.Addr]*activeLease
+	cidrIdx     []*activeLease
+	warnings    []string
+	catchAllMu  sync.Mutex
+	catchAllCfg CatchAllConfig
+	catchAll    catchAllResponder
+	stopped     bool
 
 	stopCh   chan struct{}
 	stopOnce sync.Once
@@ -71,7 +75,7 @@ func NewWithBackend(
 		nodeID:       nodeID,
 		manifestPath: filepath.Join(stateDir, manifestFilename),
 		backend:      backend,
-		hostAddrs:    netinfo.HostProtectedAddrs,
+		hostAddrs:    defaultHostProtectedAddrs,
 		now:          time.Now,
 		onEvent:      onEvent,
 		onAsyncYield: onAsyncYield,
@@ -115,6 +119,18 @@ func (m *Manager) Capabilities() []string {
 	return caps
 }
 
+type preflightWarner interface {
+	PreflightWarnings(iface string, isIPv6 bool) []string
+}
+
+// Warnings returns non-fatal host preflight warnings observed during the most
+// recent Dark-IP snapshot apply (such as arp_ignore/arp_announce/rp_filter).
+func (m *Manager) Warnings() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.warnings)
+}
+
 // Revision returns the highest applied Dark-IP snapshot revision.
 func (m *Manager) Revision() int64 {
 	m.mu.RLock()
@@ -130,6 +146,24 @@ func (m *Manager) Apply(ctx context.Context, cmd protocol.DarkIPApply, refID str
 // ApplyWithCatchAll reconciles the desired Dark-IP lease snapshot along with
 // optional catch-all port probe responder settings.
 func (m *Manager) ApplyWithCatchAll(ctx context.Context, cmd protocol.DarkIPApply, refID string, catchAll CatchAllConfig) protocol.DarkIPReceipt {
+	receipt, shouldReconcile := m.applySnapshot(ctx, cmd, refID, catchAll)
+	if shouldReconcile {
+		caWarns, caErr := m.reconcileCatchAll(ctx)
+		warnings := receipt.Warnings
+		for _, w := range caWarns {
+			if !slices.Contains(warnings, w) {
+				warnings = append(warnings, w)
+			}
+		}
+		if caErr != nil {
+			warnings = append(warnings, "dark-IP catch-all responder: "+caErr.Error())
+		}
+		receipt.Warnings = warnings
+	}
+	return receipt
+}
+
+func (m *Manager) applySnapshot(ctx context.Context, cmd protocol.DarkIPApply, refID string, catchAll CatchAllConfig) (protocol.DarkIPReceipt, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -142,21 +176,21 @@ func (m *Manager) ApplyWithCatchAll(ctx context.Context, cmd protocol.DarkIPAppl
 	}
 	if cmd.NodeID != "" && cmd.NodeID != m.nodeID {
 		receipt.Error = "dark-IP snapshot node_id mismatch"
-		return receipt
+		return receipt, false
 	}
 	if cmd.Revision < 0 || (cmd.Revision > 0 && cmd.Revision < m.revision) {
 		receipt.Error = "stale dark-IP revision"
-		return receipt
+		return receipt, false
 	}
 	if cmd.Leases == nil {
 		receipt.Error = "missing dark-IP leases snapshot"
-		return receipt
+		return receipt, false
 	}
 
 	protected, err := parseProtectedCIDRs(cmd.ProtectedCIDRs)
 	if err != nil {
 		receipt.Error = fmt.Sprintf("invalid protected_cidrs: %v", err)
-		return receipt
+		return receipt, false
 	}
 
 	// Build desired map and check duplicate lease IDs.
@@ -164,11 +198,11 @@ func (m *Manager) ApplyWithCatchAll(ctx context.Context, cmd protocol.DarkIPAppl
 	for _, target := range cmd.Leases {
 		if strings.TrimSpace(target.LeaseID) == "" {
 			receipt.Error = "missing dark-IP lease_id"
-			return receipt
+			return receipt, false
 		}
 		if _, dup := desired[target.LeaseID]; dup {
 			receipt.Error = "duplicate dark-IP lease_id: " + target.LeaseID
-			return receipt
+			return receipt, false
 		}
 		desired[target.LeaseID] = target
 	}
@@ -283,6 +317,13 @@ func (m *Manager) ApplyWithCatchAll(ctx context.Context, cmd protocol.DarkIPAppl
 			})
 
 		case protocol.DarkIPModeL2Claim:
+			if warner, ok := m.backend.(preflightWarner); ok {
+				for _, w := range warner.PreflightWarnings(target.Interface, prefix.Addr().Is6()) {
+					if !slices.Contains(warnings, w) {
+						warnings = append(warnings, w)
+					}
+				}
+			}
 			leaseID := target.LeaseID
 			capturedTarget := target
 			err := m.backend.AddL2Claim(ctx, target, prefix, func(peerMAC, trigger string, latency time.Duration) {
@@ -321,21 +362,13 @@ func (m *Manager) ApplyWithCatchAll(ctx context.Context, cmd protocol.DarkIPAppl
 	if cmd.Revision > m.revision {
 		m.revision = cmd.Revision
 	}
+	m.catchAllCfg = cloneCatchAllConfig(catchAll)
+	if m.catchAllCfg.NodeSeed == "" {
+		m.catchAllCfg.NodeSeed = m.nodeID
+	}
+	m.warnings = slices.Clone(warnings)
 	m.rebuildIndexLocked()
 	_ = m.persistManifestLocked(m.revision)
-
-	if m.catchAll != nil {
-		activePrefixes := m.activePrefixesLocked()
-		caWarns, caErr := m.catchAll.Reconcile(ctx, catchAll, activePrefixes)
-		for _, w := range caWarns {
-			if !slices.Contains(warnings, w) {
-				warnings = append(warnings, w)
-			}
-		}
-		if caErr != nil {
-			warnings = append(warnings, "dark-IP catch-all responder: "+caErr.Error())
-		}
-	}
 
 	receipt.Warnings = warnings
 	receipt.Success = allOK
@@ -347,22 +380,61 @@ func (m *Manager) ApplyWithCatchAll(ctx context.Context, cmd protocol.DarkIPAppl
 			}
 		}
 	}
-	return receipt
+	return receipt, true
+}
+
+func (m *Manager) reconcileCatchAll(ctx context.Context) ([]string, error) {
+	if m.catchAll == nil {
+		return nil, nil
+	}
+	// Strict lock order: catchAllMu -> mu (brief snapshot read only).
+	// Never hold m.mu while calling Reconcile, which waits on handlers that call Lookup().
+	m.catchAllMu.Lock()
+	defer m.catchAllMu.Unlock()
+
+	m.mu.RLock()
+	stopped := m.stopped
+	cfg := cloneCatchAllConfig(m.catchAllCfg)
+	activePrefixes := m.activePrefixesLocked()
+	m.mu.RUnlock()
+
+	if stopped {
+		return nil, nil
+	}
+	return m.catchAll.Reconcile(ctx, cfg, activePrefixes)
+}
+
+func cloneCatchAllConfig(cfg CatchAllConfig) CatchAllConfig {
+	cfg.FallbackPorts = slices.Clone(cfg.FallbackPorts)
+	cfg.UDPFallbackPorts = slices.Clone(cfg.UDPFallbackPorts)
+	cfg.ExcludedPorts = slices.Clone(cfg.ExcludedPorts)
+	return cfg
 }
 
 func (m *Manager) handleAsyncConflictYield(leaseID string, target protocol.DarkIPTarget, peerMAC, trigger string, latency time.Duration) {
 	now := m.now()
 	reason := fmt.Sprintf("real host %s detected via %s (yielded in %dms)", peerMAC, trigger, latency.Milliseconds())
+	if peerMAC == "" {
+		reason = fmt.Sprintf("L2 conflict watcher failed (%s; yielded in %dms)", trigger, latency.Milliseconds())
+	}
 
 	m.mu.Lock()
-	if cur := m.leases[leaseID]; cur != nil {
+	changed := false
+	if cur := m.leases[leaseID]; cur != nil && cur.status != protocol.DarkIPStatusConflictYielded {
 		cur.status = protocol.DarkIPStatusConflictYielded
 		cur.errMsg = reason
+		changed = true
 	}
 	rev := m.revision
 	m.rebuildIndexLocked()
 	_ = m.persistManifestLocked(rev)
 	m.mu.Unlock()
+
+	if changed {
+		rCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, _ = m.reconcileCatchAll(rCtx)
+		cancel()
+	}
 
 	if m.onEvent != nil {
 		ev := protocol.NewEvent(protocol.DarkIPConflictEvent,
@@ -471,11 +543,26 @@ func (m *Manager) CatchAllBoundPorts() []int {
 	return m.catchAll.BoundPorts()
 }
 
+// CatchAllBoundUDPPorts reports UDP ports currently bound by the catch-all responder.
+func (m *Manager) CatchAllBoundUDPPorts() []int {
+	if m.catchAll == nil {
+		return nil
+	}
+	return m.catchAll.BoundUDPPorts()
+}
+
 // Shutdown withdraws every managed Dark-IP route and secondary address cleanly.
 func (m *Manager) Shutdown() {
 	m.stopOnce.Do(func() { close(m.stopCh) })
+	m.mu.Lock()
+	m.stopped = true
+	m.catchAllCfg = CatchAllConfig{}
+	m.mu.Unlock()
+
 	if m.catchAll != nil {
+		m.catchAllMu.Lock()
 		_ = m.catchAll.Shutdown()
+		m.catchAllMu.Unlock()
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -504,7 +591,6 @@ func (m *Manager) activePrefixesLocked() []netip.Prefix {
 
 func (m *Manager) reapExpired() {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	now := m.now()
 	changed := false
 	for id, lease := range m.leases {
@@ -517,6 +603,13 @@ func (m *Manager) reapExpired() {
 	if changed {
 		m.rebuildIndexLocked()
 		_ = m.persistManifestLocked(m.revision)
+	}
+	m.mu.Unlock()
+
+	if changed {
+		rCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, _ = m.reconcileCatchAll(rCtx)
+		cancel()
 	}
 }
 
@@ -599,6 +692,21 @@ func (m *Manager) persistManifestLocked(revision int64) error {
 	return writeManifestAtomic(m.manifestPath, m.snapshotManifestLocked(revision))
 }
 
+func defaultHostProtectedAddrs() []netip.Addr {
+	all := netinfo.HostProtectedAddrs()
+	loAliases := preboundLoopbackAliases()
+	if len(loAliases) == 0 {
+		return all
+	}
+	out := make([]netip.Addr, 0, len(all))
+	for _, addr := range all {
+		if _, isAlias := loAliases[addr.Unmap().WithZone("")]; !isAlias {
+			out = append(out, addr)
+		}
+	}
+	return out
+}
+
 func (m *Manager) hostProtectedSet(owned map[netip.Addr]struct{}) map[netip.Addr]struct{} {
 	out := make(map[netip.Addr]struct{})
 	if m.hostAddrs == nil {
@@ -656,8 +764,8 @@ func validateTarget(target protocol.DarkIPTarget, protected []netip.Prefix, host
 	}
 	switch target.Mode {
 	case protocol.DarkIPModeL2Claim:
-		if !addr.Is4() || bits != 32 {
-			return netip.Prefix{}, errors.New("L2 guarded claim requires an IPv4 /32 host address")
+		if (addr.Is4() && bits != 32) || (addr.Is6() && bits != 128) {
+			return netip.Prefix{}, errors.New("L2 guarded claim requires an IPv4 /32 or IPv6 /128 host address")
 		}
 		if strings.TrimSpace(target.Interface) == "" {
 			return netip.Prefix{}, errors.New("L2 guarded claim requires interface")

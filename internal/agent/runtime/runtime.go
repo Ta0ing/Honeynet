@@ -29,6 +29,14 @@ func (i *instance) running() bool {
 	}
 }
 
+// Options configures optional Runtime providers.
+type Options struct {
+	TLS          pots.TLSProvider
+	TemplateRoot string
+	WebBundleDir string
+	StateDir     string
+}
+
 type Runtime struct {
 	mu           sync.Mutex
 	instances    map[string]*instance
@@ -36,7 +44,11 @@ type Runtime struct {
 	sink         pots.Sink
 	tls          pots.TLSProvider
 	templates    string
+	webBundleDir string
+	stateDir     string
 	darkIPLookup func(dstIP string) (protocol.Provenance, bool)
+	edgeMu       sync.Mutex
+	edgeConns    map[edgeConnKey]*edgeConnEntry
 }
 
 // SetDarkIPLookup installs an O(1) destination-IP matcher that attaches
@@ -47,9 +59,26 @@ func (r *Runtime) SetDarkIPLookup(fn func(dstIP string) (protocol.Provenance, bo
 	r.mu.Unlock()
 }
 
+// SetWebBundleDir configures the trusted directory containing synced WebBundles.
+func (r *Runtime) SetWebBundleDir(dir string) {
+	r.mu.Lock()
+	r.webBundleDir = dir
+	r.mu.Unlock()
+}
+
+// MarkApplyFailed clears the applied readiness flag when an external
+// prerequisite (such as WebBundle sync) prevented reconciling a target.
+func (r *Runtime) MarkApplyFailed() {
+	r.mu.Lock()
+	r.applied = false
+	r.mu.Unlock()
+}
+
 type serviceProvider struct {
-	tls       pots.TLSProvider
-	templates string
+	tls          pots.TLSProvider
+	templates    string
+	webBundleDir string
+	stateDir     string
 }
 
 func (p serviceProvider) TLSConfig() *tls.Config {
@@ -59,7 +88,9 @@ func (p serviceProvider) TLSConfig() *tls.Config {
 	return p.tls.TLSConfig()
 }
 
-func (p serviceProvider) TemplateRoot() string { return p.templates }
+func (p serviceProvider) TemplateRoot() string  { return p.templates }
+func (p serviceProvider) WebBundleRoot() string { return p.webBundleDir }
+func (p serviceProvider) StateDir() string      { return p.stateDir }
 
 func New(sink pots.Sink) *Runtime { return &Runtime{instances: map[string]*instance{}, sink: sink} }
 func NewWithTLS(sink pots.Sink, provider pots.TLSProvider) *Runtime {
@@ -67,6 +98,16 @@ func NewWithTLS(sink pots.Sink, provider pots.TLSProvider) *Runtime {
 }
 func NewWithTLSAndTemplates(sink pots.Sink, provider pots.TLSProvider, templateRoot string) *Runtime {
 	return &Runtime{instances: map[string]*instance{}, sink: sink, tls: provider, templates: templateRoot}
+}
+func NewWithOptions(sink pots.Sink, opts Options) *Runtime {
+	return &Runtime{
+		instances:    map[string]*instance{},
+		sink:         sink,
+		tls:          opts.TLS,
+		templates:    opts.TemplateRoot,
+		webBundleDir: opts.WebBundleDir,
+		stateDir:     opts.StateDir,
+	}
 }
 
 func (r *Runtime) Apply(ctx context.Context, targets []protocol.PotTarget) []protocol.PotResult {
@@ -102,7 +143,7 @@ func (r *Runtime) Apply(ctx context.Context, targets []protocol.PotTarget) []pro
 			results = append(results, protocol.PotResult{PotID: target.ID, Status: "stopped", Success: true})
 			continue
 		}
-		provider := serviceProvider{tls: r.tls, templates: r.templates}
+		provider := serviceProvider{tls: r.tls, templates: r.templates, webBundleDir: r.webBundleDir, stateDir: r.stateDir}
 		service, err := pots.New(target.Service, provider)
 		unsupported := errors.Is(err, pots.ErrUnsupportedService)
 		var done <-chan struct{}
@@ -113,6 +154,10 @@ func (r *Runtime) Apply(ctx context.Context, targets []protocol.PotTarget) []pro
 				event.Service = target.Service
 				if event.Dst.Port == 0 {
 					event.Dst.Port = target.Port
+				}
+				if r.applyEdgeAttribution(target.ID, &event) {
+					r.sink(event)
+					return
 				}
 				if lookup != nil && event.Dst.IP != "" && protocol.ReadProvenance(event.Payload, event.Tags).IngressMode == protocol.IngressDirect {
 					if prov, ok := lookup(event.Dst.IP); ok {
@@ -166,6 +211,14 @@ func (r *Runtime) Shutdown() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.applied = false
+	r.edgeMu.Lock()
+	for key, entry := range r.edgeConns {
+		if entry.timer != nil {
+			entry.timer.Stop()
+		}
+		delete(r.edgeConns, key)
+	}
+	r.edgeMu.Unlock()
 	for id, item := range r.instances {
 		_ = item.service.Stop()
 		delete(r.instances, id)

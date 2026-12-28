@@ -24,7 +24,7 @@
   font-size: 12px;
   color: var(--text-2);
 }
-.node-queue-forecast strong { font-size: 13px; font-weight: 500; color: rgb(var(--primary-7)); }
+.node-queue-forecast strong { font-size: 13px; font-weight: 500; color: var(--accent-text, #165dff); }
 @media (max-width: 820px) {
   .node-focus-bar code { display: block; margin-top: 4px; }
   .node-directory .arco-table-pagination { overflow-x: auto; justify-content: flex-start; }
@@ -67,4 +67,32 @@
 .node-nic-addrs code {
   font-size: 11px;
   color: var(--text-1);
+}
+.edge-route-card {
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  background: var(--panel-muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.edge-route-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.edge-route-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+@media (max-width: 720px) {
+  .edge-route-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 480px) {
+  .edge-route-grid {
+    grid-template-columns: 1fr;
+  }
 }

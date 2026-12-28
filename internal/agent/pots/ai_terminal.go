@@ -39,9 +39,13 @@ func (c *terminalConn) Read(p []byte) (int, error) {
 type terminalHandler func(context.Context, net.Conn, *terminalSession)
 
 func startAITerminal(parent context.Context, l net.Listener, sink Sink, handle terminalHandler) func() {
+	return startAITerminalWithOptions(parent, l, sink, false, handle)
+}
+
+func startAITerminalWithOptions(parent context.Context, l net.Listener, sink Sink, recordCommands bool, handle terminalHandler) func() {
 	model := localDecoyModel(l.Addr().(*net.TCPAddr).Port)
 	return startTerminalListener(parent, l, terminalConnections, func(ctx context.Context, conn net.Conn) {
-		runTerminalConnection(ctx, conn, model, sink, handle)
+		runTerminalConnectionWithOptions(ctx, conn, model, sink, recordCommands, handle)
 	})
 }
 
@@ -96,6 +100,10 @@ func startTerminalListener(parent context.Context, l net.Listener, limit int, ha
 }
 
 func runTerminalConnection(parent context.Context, conn net.Conn, model *decoyModel, sink Sink, handle terminalHandler) {
+	runTerminalConnectionWithOptions(parent, conn, model, sink, false, handle)
+}
+
+func runTerminalConnectionWithOptions(parent context.Context, conn net.Conn, model *decoyModel, sink Sink, recordCommands bool, handle terminalHandler) {
 	defer conn.Close()
 	ctx, cancel := context.WithTimeout(parent, statusLifetime)
 	defer cancel()
@@ -103,7 +111,14 @@ func runTerminalConnection(parent context.Context, conn net.Conn, model *decoyMo
 	defer stop()
 	src, dst := endpoint(conn.RemoteAddr()), endpoint(conn.LocalAddr())
 	ip, _ := netip.ParseAddr(src.IP)
-	s := &terminalSession{queue: newStatusSession(ip), model: model, src: src, dst: dst, sink: sinkForConn(conn, sink)}
+	s := &terminalSession{
+		queue:          newStatusSession(ip),
+		model:          model,
+		src:            src,
+		dst:            dst,
+		sink:           sinkForConn(conn, sink),
+		recordCommands: recordCommands,
+	}
 	s.queue.terminal = true
 	handle(ctx, &terminalConn{conn, io.LimitReader(conn, terminalWireLimit)}, s)
 }
@@ -111,12 +126,13 @@ func runTerminalConnection(parent context.Context, conn net.Conn, model *decoyMo
 // One shell or exec owns this state for the lifetime of one connection.
 // Only the model budget is shared between connections on the same listener.
 type terminalSession struct {
-	queue    *statusSession
-	model    *decoyModel
-	src, dst protocol.Endpoint
-	sink     Sink
-	reports  bool
-	turn     int
+	queue          *statusSession
+	model          *decoyModel
+	src, dst       protocol.Endpoint
+	sink           Sink
+	reports        bool
+	turn           int
+	recordCommands bool
 }
 
 func (s *terminalSession) directory() string {
@@ -188,10 +204,15 @@ func (s *terminalSession) reply(ctx context.Context, line string) (string, strin
 		text += v.Note + "\r\n"
 	}
 	s.turn++
-	s.sink(protocol.NewEvent(protocol.AITerminalCapability, s.src, s.dst, map[string]any{
+	evPayload := map[string]any{
 		"interaction_id": s.queue.id, "step": s.turn, "turn": s.turn, "stage": "terminal", "page": 1,
 		"intent": intent, "source": source, "reason": reason, "status": s.queue.last.Status,
-	}, "session", "ai_terminal"))
+	}
+	if s.recordCommands {
+		evPayload["command"] = safePreview(strings.TrimSpace(line), terminalLineLimit)
+	}
+	attachArtifacts(evPayload, "terminal", line)
+	s.sink(protocol.NewEvent(protocol.AITerminalCapability, s.src, s.dst, evPayload, "session", "ai_terminal"))
 	return intent, text
 }
 

@@ -15,15 +15,16 @@ import (
 const MaxCandidatePreviewHosts = 1024
 
 const (
-	ReasonProtectedAddress     = "protected_address"
-	ReasonKnownActiveAsset     = "known_active_asset"
-	ReasonCoverageBusinessIP   = "coverage_business_ip"
-	ReasonNodeInterfaceIP      = "node_interface_ip"
-	ReasonServerControlIP      = "server_control_ip"
-	ReasonTrustedProxy         = "trusted_proxy"
-	ReasonActiveDarkIPLease    = "active_darkip_lease"
-	ReasonReservedOrNonUnicast = "reserved_non_unicast"
-	ReasonNetworkOrBroadcast   = "network_or_broadcast"
+	ReasonProtectedAddress      = "protected_address"
+	ReasonKnownActiveAsset      = "known_active_asset"
+	ReasonPassivelyObservedHost = "passively_observed_host"
+	ReasonCoverageBusinessIP    = "coverage_business_ip"
+	ReasonNodeInterfaceIP       = "node_interface_ip"
+	ReasonServerControlIP       = "server_control_ip"
+	ReasonTrustedProxy          = "trusted_proxy"
+	ReasonActiveDarkIPLease     = "active_darkip_lease"
+	ReasonReservedOrNonUnicast  = "reserved_non_unicast"
+	ReasonNetworkOrBroadcast    = "network_or_broadcast"
 )
 
 var (
@@ -237,13 +238,14 @@ type ProtectedSet struct {
 
 // ProtectedInputs gathers control-plane addresses for one network domain.
 type ProtectedInputs struct {
-	ServerURLs         []string
-	DomainProtected    []string
-	TrustedProxyCIDRs  []string
-	NodeAddresses      []string // IP, PublicIP, PrivateIPs, PublicIPs, Interface CIDRs/IPs
-	CoverageAddresses  []string
-	KnownActiveAddrs   []string
-	ActiveDarkIPLeases []string
+	ServerURLs             []string
+	DomainProtected        []string
+	TrustedProxyCIDRs      []string
+	NodeAddresses          []string // IP, PublicIP, PrivateIPs, PublicIPs, Interface CIDRs/IPs
+	CoverageAddresses      []string
+	KnownActiveAddrs       []string
+	ActiveDarkIPLeases     []string
+	PassivelyObservedAddrs []string
 }
 
 // BuildProtectedSet compiles ProtectedInputs into a deterministic ProtectedSet.
@@ -261,7 +263,17 @@ func BuildProtectedSet(in ProtectedInputs) *ProtectedSet {
 	ps.addEntries(&ps.assetRules, in.CoverageAddresses, ReasonCoverageBusinessIP)
 	ps.addEntries(&ps.assetRules, in.KnownActiveAddrs, ReasonKnownActiveAsset)
 	ps.addEntries(&ps.assetRules, in.ActiveDarkIPLeases, ReasonActiveDarkIPLease)
+	ps.addEntries(&ps.assetRules, in.PassivelyObservedAddrs, ReasonPassivelyObservedHost)
 	return ps
+}
+
+// AddPassivelyObservedHosts records zero-scan passively observed live host IPs
+// so Dark-IP candidate previews exclude active hosts without probing the network.
+func (ps *ProtectedSet) AddPassivelyObservedHosts(entries []string) {
+	if ps == nil || len(entries) == 0 {
+		return
+	}
+	ps.addEntries(&ps.assetRules, entries, ReasonPassivelyObservedHost)
 }
 
 func (ps *ProtectedSet) addCoreAddr(addr netip.Addr, reason string) {

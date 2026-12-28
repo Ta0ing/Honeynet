@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -22,10 +23,38 @@ const (
 	StateDisabled    = "disabled"
 	StateError       = "error"
 
-	maxPrefixesPerUpdate = 128
+	maxPrefixesPerUpdate   = 128
+	maxV6PrefixesPerUpdate = 64
 )
 
-// PeerConfig holds validated parameters for one RFC 4271 BGP-4 speaker peer.
+// ErrMD5Unavailable is returned when md5_password is configured and kernel
+// RFC 2385 TCP_MD5SIG cannot be enforced, preventing plaintext BGP fallback.
+var ErrMD5Unavailable = errors.New("BGP TCP_MD5SIG required but unavailable")
+
+type sockoptOutcome struct {
+	TTLEnforced          bool
+	AppliedTTL           int
+	MD5Enforced          bool
+	MD5UnsupportedReason string
+}
+
+// MD5UnsupportedReason returns a truthful explanation when an MD5 password is
+// configured on an OS platform whose kernel lacks RFC 2385 TCP_MD5SIG support.
+func MD5UnsupportedReason(md5Password string) string {
+	if md5Password == "" {
+		return ""
+	}
+	if len(md5Password) > TCPMD5SigMaxKeyLen {
+		return ErrMD5KeyTooLong.Error()
+	}
+	supported, reason := PlatformTCPMD5Support()
+	if supported {
+		return ""
+	}
+	return reason
+}
+
+// PeerConfig holds validated parameters for one RFC 4271 / RFC 4760 BGP speaker peer.
 type PeerConfig struct {
 	ID               string
 	Name             string
@@ -38,49 +67,58 @@ type PeerConfig struct {
 	RouterID         netip.Addr
 	HoldTimeSeconds  int
 	KeepaliveSeconds int
+	EBGPMultihopTTL  int
 	Communities      []uint32
 	LocalPref        uint32
 	MD5Password      string
 }
 
-// HostRoute represents one /32 IPv4 sinkhole host route and its next-hop.
+// HostRoute represents one single-host (/32 IPv4 or /128 IPv6) sinkhole route and its next-hop.
 type HostRoute struct {
 	Prefix  netip.Prefix
 	NextHop netip.Addr
 }
 
-// StatusSnapshot reports live session state and RIB-Out telemetry for a peer.
+// StatusSnapshot reports live session state, socket security telemetry, and RIB-Out for a peer.
 type StatusSnapshot struct {
-	PeerID            string     `json:"peer_id"`
-	Name              string     `json:"name"`
-	DomainID          string     `json:"network_domain_id"`
-	PeerIP            string     `json:"peer_ip"`
-	PeerASN           uint32     `json:"peer_asn"`
-	SessionState      string     `json:"session_state"`
-	AnnouncedCount    int        `json:"announced_count"`
-	AnnouncedPrefixes []string   `json:"announced_prefixes"`
-	UptimeSeconds     int64      `json:"uptime_seconds"`
-	LastKeepaliveAt   *time.Time `json:"last_keepalive_at,omitempty"`
-	LastError         string     `json:"last_error"`
-	ObservedAt        time.Time  `json:"observed_at"`
+	PeerID               string     `json:"peer_id"`
+	Name                 string     `json:"name"`
+	DomainID             string     `json:"network_domain_id"`
+	PeerIP               string     `json:"peer_ip"`
+	PeerASN              uint32     `json:"peer_asn"`
+	EBGPMultihopTTL      int        `json:"ebgp_multihop_ttl,omitempty"`
+	MD5Enforced          bool       `json:"md5_enforced"`
+	MD5UnsupportedReason string     `json:"md5_unsupported_reason,omitempty"`
+	Warnings             []string   `json:"warnings,omitempty"`
+	SessionState         string     `json:"session_state"`
+	AnnouncedCount       int        `json:"announced_count"`
+	AnnouncedPrefixes    []string   `json:"announced_prefixes"`
+	UptimeSeconds        int64      `json:"uptime_seconds"`
+	LastKeepaliveAt      *time.Time `json:"last_keepalive_at,omitempty"`
+	LastError            string     `json:"last_error"`
+	ObservedAt           time.Time  `json:"observed_at"`
 }
 
-// Session manages the RFC 4271 FSM and RIB-Out synchronization for a single BGP peer.
+// Session manages the RFC 4271 / RFC 4760 FSM and RIB-Out synchronization for a single BGP peer.
 type Session struct {
-	mu              sync.Mutex
-	cfg             PeerConfig
-	state           string
-	conn            net.Conn
-	fourBytePeer    bool
-	establishedAt   time.Time
-	lastKeepaliveAt *time.Time
-	lastError       string
-	desired         map[netip.Prefix]netip.Addr
-	ribOut          map[netip.Prefix]netip.Addr
-	onStatus        func(StatusSnapshot)
-	dialTimeout     time.Duration
-	reconnectMin    time.Duration
-	reconnectMax    time.Duration
+	mu                   sync.Mutex
+	cfg                  PeerConfig
+	state                string
+	conn                 net.Conn
+	fourBytePeer         bool
+	ipv6UnicastPeer      bool
+	appliedTTL           int
+	md5Enforced          bool
+	md5UnsupportedReason string
+	establishedAt        time.Time
+	lastKeepaliveAt      *time.Time
+	lastError            string
+	desired              map[netip.Prefix]netip.Addr
+	ribOut               map[netip.Prefix]netip.Addr
+	onStatus             func(StatusSnapshot)
+	dialTimeout          time.Duration
+	reconnectMin         time.Duration
+	reconnectMax         time.Duration
 
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -101,14 +139,15 @@ func NewSession(cfg PeerConfig, onStatus func(StatusSnapshot)) *Session {
 		initialState = StateDisabled
 	}
 	return &Session{
-		cfg:          cfg,
-		state:        initialState,
-		desired:      map[netip.Prefix]netip.Addr{},
-		ribOut:       map[netip.Prefix]netip.Addr{},
-		onStatus:     onStatus,
-		dialTimeout:  4 * time.Second,
-		reconnectMin: 250 * time.Millisecond,
-		reconnectMax: 15 * time.Second,
+		cfg:                  cfg,
+		state:                initialState,
+		md5UnsupportedReason: MD5UnsupportedReason(cfg.MD5Password),
+		desired:              map[netip.Prefix]netip.Addr{},
+		ribOut:               map[netip.Prefix]netip.Addr{},
+		onStatus:             onStatus,
+		dialTimeout:          4 * time.Second,
+		reconnectMin:         250 * time.Millisecond,
+		reconnectMax:         15 * time.Second,
 	}
 }
 
@@ -139,6 +178,18 @@ func (s *Session) Status() StatusSnapshot {
 	return s.snapshotLocked()
 }
 
+// ActiveSocketHopLimit inspects the kernel IP_TTL / IPV6_UNICAST_HOPS option on
+// the active Established TCP socket (primarily for verification & diagnostics).
+func (s *Session) ActiveSocketHopLimit() (int, error) {
+	s.mu.Lock()
+	conn := s.conn
+	s.mu.Unlock()
+	if conn == nil {
+		return 0, errors.New("BGP session is not connected")
+	}
+	return readSocketHopLimit(conn)
+}
+
 func (s *Session) snapshotLocked() StatusSnapshot {
 	now := time.Now().UTC()
 	prefixes := make([]string, 0, len(s.ribOut))
@@ -150,19 +201,35 @@ func (s *Session) snapshotLocked() StatusSnapshot {
 	if s.state == StateEstablished && !s.establishedAt.IsZero() {
 		uptime = max(0, int64(now.Sub(s.establishedAt).Seconds()))
 	}
+	var warnings []string
+	if s.md5UnsupportedReason != "" {
+		warnings = append(warnings, s.md5UnsupportedReason)
+	}
+	if s.state == StateEstablished && !s.ipv6UnicastPeer {
+		for pfx := range s.desired {
+			if pfx.Addr().Is6() {
+				warnings = append(warnings, "peer did not negotiate MP-BGP IPv6 Unicast (AFI=2 SAFI=1); IPv6 /128 routes withheld")
+				break
+			}
+		}
+	}
 	return StatusSnapshot{
-		PeerID:            s.cfg.ID,
-		Name:              s.cfg.Name,
-		DomainID:          s.cfg.DomainID,
-		PeerIP:            s.cfg.PeerIP.String(),
-		PeerASN:           s.cfg.PeerASN,
-		SessionState:      s.state,
-		AnnouncedCount:    len(prefixes),
-		AnnouncedPrefixes: prefixes,
-		UptimeSeconds:     uptime,
-		LastKeepaliveAt:   s.lastKeepaliveAt,
-		LastError:         s.lastError,
-		ObservedAt:        now,
+		PeerID:               s.cfg.ID,
+		Name:                 s.cfg.Name,
+		DomainID:             s.cfg.DomainID,
+		PeerIP:               s.cfg.PeerIP.String(),
+		PeerASN:              s.cfg.PeerASN,
+		EBGPMultihopTTL:      s.cfg.EBGPMultihopTTL,
+		MD5Enforced:          s.md5Enforced,
+		MD5UnsupportedReason: s.md5UnsupportedReason,
+		Warnings:             warnings,
+		SessionState:         s.state,
+		AnnouncedCount:       len(prefixes),
+		AnnouncedPrefixes:    prefixes,
+		UptimeSeconds:        uptime,
+		LastKeepaliveAt:      s.lastKeepaliveAt,
+		LastError:            s.lastError,
+		ObservedAt:           now,
 	}
 }
 
@@ -176,14 +243,14 @@ func (s *Session) emitStatus() {
 	s.onStatus(snap)
 }
 
-// SetDesiredRoutes updates the target /32 routes and immediately synchronizes
-// differential UPDATE announcements/withdrawals if the session is Established.
+// SetDesiredRoutes updates the target /32 and /128 host routes and immediately
+// synchronizes differential UPDATE announcements/withdrawals if Established.
 func (s *Session) SetDesiredRoutes(routes []HostRoute) (announced int, withdrawn int, prefixes []string, err error) {
 	return s.syncRoutes(routes, false)
 }
 
 // Resync forces reconciliation (and re-advertisement of any missing or forced
-// /32 prefixes) on an Established session.
+// /32 or /128 prefixes) on an Established session.
 func (s *Session) Resync(routes []HostRoute) (announced int, withdrawn int, prefixes []string, err error) {
 	return s.syncRoutes(routes, true)
 }
@@ -194,8 +261,8 @@ func (s *Session) syncRoutes(routes []HostRoute, forceReannounce bool) (int, int
 		if err := ValidateHostRoutePrefix(rt.Prefix); err != nil {
 			return 0, 0, nil, err
 		}
-		if !rt.NextHop.IsValid() || !rt.NextHop.Is4() || rt.NextHop.IsUnspecified() {
-			return 0, 0, nil, ErrInvalidNextHop
+		if err := validateNextHopForFamily(rt.NextHop, rt.Prefix.Addr().Is4()); err != nil {
+			return 0, 0, nil, err
 		}
 		validated[rt.Prefix] = rt.NextHop
 	}
@@ -302,9 +369,27 @@ func (s *Session) writeFrameLocked(frame []byte) error {
 }
 
 func (s *Session) sendWithdrawalsLocked(prefixes []netip.Prefix) error {
-	for start := 0; start < len(prefixes); start += maxPrefixesPerUpdate {
-		end := min(len(prefixes), start+maxPrefixesPerUpdate)
-		frame, err := EncodeUpdate(UpdateSpec{Withdrawn: prefixes[start:end]})
+	var v4, v6 []netip.Prefix
+	for _, pfx := range prefixes {
+		if pfx.Addr().Is4() {
+			v4 = append(v4, pfx)
+		} else if pfx.Addr().Is6() && s.ipv6UnicastPeer {
+			v6 = append(v6, pfx)
+		}
+	}
+	for start := 0; start < len(v4); start += maxPrefixesPerUpdate {
+		end := min(len(v4), start+maxPrefixesPerUpdate)
+		frame, err := EncodeUpdate(UpdateSpec{Withdrawn: v4[start:end]})
+		if err != nil {
+			return err
+		}
+		if err := s.writeFrameLocked(frame); err != nil {
+			return err
+		}
+	}
+	for start := 0; start < len(v6); start += maxV6PrefixesPerUpdate {
+		end := min(len(v6), start+maxV6PrefixesPerUpdate)
+		frame, err := EncodeUpdate(UpdateSpec{Withdrawn: v6[start:end]})
 		if err != nil {
 			return err
 		}
@@ -327,6 +412,9 @@ func (s *Session) reconcileLocked(forceReannounce bool) (int, int, error) {
 	byNextHop := map[netip.Addr][]netip.Prefix{}
 	announcedCount := 0
 	for pfx, nh := range s.desired {
+		if pfx.Addr().Is6() && !s.ipv6UnicastPeer {
+			continue
+		}
 		curNH, exists := s.ribOut[pfx]
 		if !forceReannounce && exists && curNH == nh {
 			continue
@@ -355,8 +443,12 @@ func (s *Session) reconcileLocked(forceReannounce bool) (int, int, error) {
 	for _, nh := range nextHops {
 		list := byNextHop[nh]
 		slices.SortFunc(list, func(a, b netip.Prefix) int { return a.Addr().Compare(b.Addr()) })
-		for start := 0; start < len(list); start += maxPrefixesPerUpdate {
-			end := min(len(list), start+maxPrefixesPerUpdate)
+		chunkLimit := maxPrefixesPerUpdate
+		if nh.Is6() {
+			chunkLimit = maxV6PrefixesPerUpdate
+		}
+		for start := 0; start < len(list); start += chunkLimit {
+			end := min(len(list), start+chunkLimit)
 			chunk := list[start:end]
 			frame, err := EncodeUpdate(UpdateSpec{
 				Announced:   chunk,
@@ -443,9 +535,33 @@ func (s *Session) runOnce(ctx context.Context) (bool, error) {
 	s.mu.Unlock()
 
 	s.setState(StateConnect, "")
+	network := "tcp4"
+	if cfg.PeerIP.Unmap().Is6() {
+		network = "tcp6"
+	}
 	target := net.JoinHostPort(cfg.PeerIP.String(), strconv.Itoa(cfg.PeerPort))
-	dialer := net.Dialer{Timeout: dialTimeout}
-	conn, err := dialer.DialContext(ctx, "tcp", target)
+	var sockOut sockoptOutcome
+	dialer := net.Dialer{
+		Timeout: dialTimeout,
+		Control: func(netw, _ string, rawConn syscall.RawConn) error {
+			return applyDialerSockopts(netw, cfg, rawConn, &sockOut)
+		},
+	}
+	conn, err := dialer.DialContext(ctx, network, target)
+	s.mu.Lock()
+	s.appliedTTL = sockOut.AppliedTTL
+	if cfg.MD5Password != "" {
+		s.md5Enforced = sockOut.MD5Enforced
+		if sockOut.MD5Enforced {
+			s.md5UnsupportedReason = ""
+		} else if sockOut.MD5UnsupportedReason != "" {
+			s.md5UnsupportedReason = sockOut.MD5UnsupportedReason
+		}
+	} else {
+		s.md5Enforced = false
+		s.md5UnsupportedReason = ""
+	}
+	s.mu.Unlock()
 	if err != nil {
 		return false, fmt.Errorf("dial BGP peer %s: %w", target, err)
 	}
@@ -514,6 +630,7 @@ func (s *Session) runOnce(ctx context.Context) (bool, error) {
 	s.mu.Lock()
 	s.conn = conn
 	s.fourBytePeer = peerOpen.HasFourOctetASN
+	s.ipv6UnicastPeer = peerOpen.HasIPv6Unicast
 	s.state = StateEstablished
 	s.establishedAt = now
 	s.lastKeepaliveAt = &now

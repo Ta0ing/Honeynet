@@ -32,6 +32,7 @@ type attackEventView struct {
 	IngressMode       string                      `json:"ingress_mode"`
 	NetworkDomainID   string                      `json:"network_domain_id"`
 	NetworkDomainName string                      `json:"network_domain_name"`
+	EpisodeID         string                      `json:"episode_id,omitempty"`
 	Provenance        *protocol.Provenance        `json:"provenance,omitempty"`
 	CanaryAttribution *protocol.CanaryAttribution `json:"canary_attribution,omitempty"`
 	Artifacts         []protocol.CapturedArtifact `json:"artifacts,omitempty"`
@@ -377,6 +378,9 @@ func loadEventViewsWithDisclosure(db *gorm.DB, events []store.AttackEvent, discl
 		view.IngressMode = mode
 		view.NetworkDomainID = dID
 		view.NetworkDomainName = dName
+		if view.EpisodeID == "" {
+			view.EpisodeID = readEpisodeIDFromPayload(event.Payload)
+		}
 		view.Provenance = provPtr
 		view.CanaryAttribution = canaryAttr
 		view.Artifacts = artifacts

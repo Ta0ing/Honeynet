@@ -134,7 +134,7 @@ func checkAssetMarkers(t *testing.T, api *API) {
 		importRecord(200, false, false)
 	}
 	var logs []store.AuditLog
-	if err := api.db.Where("user_id = ?", user.ID).Find(&logs).Error; err != nil || len(logs) != 16 {
+	if err := api.db.Where("user_id = ? AND action <> ?", user.ID, "AUTH_DENIED").Find(&logs).Error; err != nil || len(logs) != 16 {
 		t.Fatalf("audit count %d err=%v", len(logs), err)
 	}
 }

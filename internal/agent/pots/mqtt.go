@@ -61,6 +61,7 @@ func (s *MQTTService) handle(conn net.Conn, sink Sink) {
 		sink(protocol.NewEvent("mqtt.credential", src, dst, map[string]any{
 			"username": connect.username, "password": connect.password, "client_id": connect.clientID,
 		}, "credential"))
+		time.Sleep(capJitterDuration(15))
 	}
 	if connect.version == 5 {
 		_, _ = conn.Write([]byte{0x20, 0x03, 0x00, 0x00, 0x00})
@@ -75,6 +76,10 @@ func (s *MQTTService) handle(conn net.Conn, sink Sink) {
 		switch header >> 4 {
 		case 3:
 			handleMQTTPublish(conn, header, payload, src, dst, sink)
+		case 6: // PUBREL -> PUBCOMP (QoS 2 completion)
+			if len(payload) >= 2 {
+				_, _ = conn.Write([]byte{0x70, 0x02, payload[0], payload[1]})
+			}
 		case 8:
 			handleMQTTSubscribe(conn, connect.version, payload, src, dst, sink)
 		case 12:
@@ -187,6 +192,8 @@ func handleMQTTPublish(conn net.Conn, header byte, payload []byte, src, dst prot
 	}, "iot", "session"))
 	if qos == 1 {
 		_, _ = conn.Write([]byte{0x40, 0x02, byte(packetID >> 8), byte(packetID)})
+	} else if qos == 2 {
+		_, _ = conn.Write([]byte{0x50, 0x02, byte(packetID >> 8), byte(packetID)}) // PUBREC
 	}
 }
 

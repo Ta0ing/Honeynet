@@ -109,14 +109,18 @@ func TestSOARChannelRequiresExplicitActivation(t *testing.T) {
 		t.Fatal("SOAR channel state or masking changed")
 	}
 	var logs []store.AuditLog
-	if err := db.Find(&logs).Error; err != nil || len(logs) != 3 {
-		t.Fatal("SOAR audit count", len(logs), err)
+	if err := db.Where("action IN ?", []string{"POST", "PUT", "DELETE"}).Find(&logs).Error; err != nil || len(logs) != 3 {
+		t.Fatal("SOAR mutation audit count", len(logs), err)
 	}
 	for _, entry := range logs {
 		detail := string(entry.Detail)
 		if strings.Contains(detail, "private-") || strings.Contains(detail, "config") || !strings.Contains(detail, item.ID) {
 			t.Fatal("SOAR audit disclosed private config or omitted identifier")
 		}
+	}
+	var deniedCount int64
+	if err := db.Model(&store.AuditLog{}).Where("action = ?", "AUTH_DENIED").Count(&deniedCount).Error; err != nil || deniedCount == 0 {
+		t.Fatal("expected AUTH_DENIED audit entries for forbidden SOAR calls", deniedCount, err)
 	}
 	if strings.Contains(traces.String(), "private-") {
 		t.Fatal("database logs exposed SOAR config")

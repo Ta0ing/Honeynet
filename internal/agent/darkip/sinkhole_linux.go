@@ -28,17 +28,21 @@ func newPlatformBackend() Backend {
 }
 
 func (b *linuxBackend) Capabilities() []string {
-	var out []string
+	out := []string{DarkIPCatchAllCapability}
 	if b.caps.freebind {
 		out = append(out, protocol.DarkIPFreebindCapability)
 	}
 	if b.caps.netAdmin {
-		out = append(out, protocol.DarkIPL3Capability, protocol.DarkIPSecondaryCapability, DarkIPCatchAllCapability)
+		out = append(out, protocol.DarkIPL3Capability, protocol.DarkIPSecondaryCapability)
 	}
 	if b.caps.netAdmin && b.caps.netRaw {
 		out = append(out, protocol.DarkIPL2Capability)
 	}
 	return out
+}
+
+func (b *linuxBackend) PreflightWarnings(iface string, isIPv6 bool) []string {
+	return checkL2SysctlPreflightWarnings(iface, isIPv6)
 }
 
 func (b *linuxBackend) loopbackIndex() (int, error) {

@@ -24,13 +24,14 @@ import (
 )
 
 type UpgradeManager struct {
-	db     *gorm.DB
-	cfg    config.Config
-	signer *agentupdate.Signer
-	agents *AgentGateway
-	hub    *Hub
-	wake   chan struct{}
-	start  sync.Once
+	db       *gorm.DB
+	cfg      config.Config
+	signer   *agentupdate.Signer
+	agents   *AgentGateway
+	hub      *Hub
+	wake     chan struct{}
+	start    sync.Once
+	isLeader func() bool
 }
 
 var supportedAgentBuilds = []struct{ OS, Arch string }{
@@ -526,6 +527,9 @@ func (m *UpgradeManager) NodeResult(nodeID, version string, report nodeUpgradeRe
 }
 
 func (m *UpgradeManager) reconcile() {
+	if m.isLeader != nil && !m.isLeader() {
+		return
+	}
 	var rollouts []store.UpgradeRollout
 	if err := m.db.Where("status = ?", "running").Order("created_at").Find(&rollouts).Error; err != nil {
 		return
@@ -665,11 +669,31 @@ func (m *UpgradeManager) completeRollout(rollout *store.UpgradeRollout) {
 
 func (a *API) listAgentReleases(c *gin.Context) {
 	var releases []store.AgentRelease
-	a.db.Order("created_at DESC").Find(&releases)
+	if err := a.db.Order("created_at DESC").Find(&releases).Error; err != nil {
+		fail(c, 500, "UPGRADE_QUERY_FAILED", "查询发布版本失败")
+		return
+	}
+	buildsByRelease := make(map[string][]store.AgentBuild, len(releases))
+	if len(releases) > 0 {
+		releaseIDs := make([]string, 0, len(releases))
+		for _, release := range releases {
+			releaseIDs = append(releaseIDs, release.ID)
+		}
+		var allBuilds []store.AgentBuild
+		if err := a.db.Where("release_id IN ?", releaseIDs).Order("os,arch").Find(&allBuilds).Error; err != nil {
+			fail(c, 500, "UPGRADE_QUERY_FAILED", "查询发布构建失败")
+			return
+		}
+		for _, build := range allBuilds {
+			buildsByRelease[build.ReleaseID] = append(buildsByRelease[build.ReleaseID], build)
+		}
+	}
 	items := make([]gin.H, 0, len(releases))
 	for _, release := range releases {
-		var builds []store.AgentBuild
-		a.db.Where("release_id = ?", release.ID).Order("os,arch").Find(&builds)
+		builds := buildsByRelease[release.ID]
+		if builds == nil {
+			builds = []store.AgentBuild{}
+		}
 		availableBuilds := 0
 		for _, build := range builds {
 			if _, err := verifyAgentBuildArtifact(a.cfg, build, false); err == nil {
@@ -700,23 +724,48 @@ func (a *API) scanAgentRelease(c *gin.Context) {
 
 func (a *API) listUpgradeRollouts(c *gin.Context) {
 	var rollouts []store.UpgradeRollout
-	a.db.Order("created_at DESC").Find(&rollouts)
+	if err := a.db.Order("created_at DESC").Find(&rollouts).Error; err != nil {
+		fail(c, 500, "UPGRADE_QUERY_FAILED", "查询升级批次失败")
+		return
+	}
+	tasksByRollout := make(map[string][]store.UpgradeTask, len(rollouts))
+	nodeByID := map[string]store.Node{}
+	if len(rollouts) > 0 {
+		rolloutIDs := make([]string, 0, len(rollouts))
+		for _, rollout := range rollouts {
+			rolloutIDs = append(rolloutIDs, rollout.ID)
+		}
+		var allTasks []store.UpgradeTask
+		if err := a.db.Where("rollout_id IN ?", rolloutIDs).Order("wave,created_at").Find(&allTasks).Error; err != nil {
+			fail(c, 500, "UPGRADE_QUERY_FAILED", "查询升级任务失败")
+			return
+		}
+		seenNodes := make(map[string]struct{}, len(allTasks))
+		nodeIDs := make([]string, 0, len(allTasks))
+		for _, task := range allTasks {
+			tasksByRollout[task.RolloutID] = append(tasksByRollout[task.RolloutID], task)
+			if task.NodeID != "" {
+				if _, ok := seenNodes[task.NodeID]; !ok {
+					seenNodes[task.NodeID] = struct{}{}
+					nodeIDs = append(nodeIDs, task.NodeID)
+				}
+			}
+		}
+		if len(nodeIDs) > 0 {
+			var nodes []store.Node
+			if err := a.db.Select("id", "name", "group_name", "status", "version", "ip", "public_ip", "os", "arch").Where("id IN ?", nodeIDs).Find(&nodes).Error; err != nil {
+				fail(c, 500, "UPGRADE_QUERY_FAILED", "查询升级节点失败")
+				return
+			}
+			nodeByID = make(map[string]store.Node, len(nodes))
+			for _, node := range nodes {
+				nodeByID[node.ID] = node
+			}
+		}
+	}
 	items := make([]gin.H, 0, len(rollouts))
 	for _, rollout := range rollouts {
-		var tasks []store.UpgradeTask
-		a.db.Where("rollout_id = ?", rollout.ID).Order("wave,created_at").Find(&tasks)
-		nodeIDs := make([]string, 0, len(tasks))
-		for _, task := range tasks {
-			nodeIDs = append(nodeIDs, task.NodeID)
-		}
-		var nodes []store.Node
-		if len(nodeIDs) > 0 {
-			a.db.Select("id", "name", "group_name", "status", "version", "ip", "public_ip", "os", "arch").Where("id IN ?", nodeIDs).Find(&nodes)
-		}
-		nodeByID := make(map[string]store.Node, len(nodes))
-		for _, node := range nodes {
-			nodeByID[node.ID] = node
-		}
+		tasks := tasksByRollout[rollout.ID]
 		taskViews := make([]gin.H, 0, len(tasks))
 		counts := map[string]int{}
 		for _, task := range tasks {

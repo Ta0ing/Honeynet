@@ -149,7 +149,7 @@ func TestPiBriefingProofIsolationAndAudit(t *testing.T) {
 		t.Fatalf("got %d provider calls", calls.Load())
 	}
 	var logs []store.AuditLog
-	if err := h.db.Find(&logs).Error; err != nil || len(logs) != 2 {
+	if err := h.db.Where("action <> ?", "AUTH_DENIED").Find(&logs).Error; err != nil || len(logs) != 2 {
 		t.Fatalf("audit: %v, %d rows", err, len(logs))
 	}
 	for _, entry := range logs {

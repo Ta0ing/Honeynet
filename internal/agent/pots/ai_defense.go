@@ -82,7 +82,7 @@ func (d *aiDefense) limit(w http.ResponseWriter, r *http.Request, raw []byte, si
 	}
 	w.Header().Set("Retry-After", strconv.Itoa(retry))
 	w.Header().Set("Cache-Control", "no-store")
-	http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
+	writeNoSniffPlain(w, http.StatusTooManyRequests, http.StatusText(http.StatusTooManyRequests)+"\n", "")
 	return true
 }
 
@@ -129,7 +129,9 @@ func (d *aiDefense) removeOldest() {
 func aiSignals(r *http.Request, raw []byte) []string {
 	var signals []string
 	switch strings.TrimSuffix(r.URL.Path, "/") {
-	case "/v1/models", "/v1/chat/completions", "/v1/responses", "/v1/messages", "/api/generate", "/api/chat", "/api/tags":
+	case "/v1/models", "/v1/chat/completions", "/v1/completions", "/v1/responses", "/v1/messages",
+		"/v1/chat-messages", "/v1/workflows/run",
+		"/api/generate", "/api/chat", "/api/tags", "/api/pull", "/api/ps", "/api/show":
 		signals = append(signals, "model_endpoint")
 	case "/mcp", "/llms.txt", "/llms-full.txt", "/.well-known/ai-plugin.json", "/.well-known/agent.json", "/.well-known/agent-card.json":
 		signals = append(signals, "agent_discovery")

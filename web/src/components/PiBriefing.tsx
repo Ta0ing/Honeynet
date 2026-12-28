@@ -22,7 +22,7 @@ type Result = { snapshot?: Snapshot; report?: Briefing; error?: string; running?
 
 function EvidenceList({ snapshot, onOpen }: { snapshot: Snapshot; onOpen?: () => void }) {
   return <section className="pi-evidence">
-    <h3>取证记录 <small>采集于 {formatTime(snapshot.observedAt)}</small></h3>
+    <h3>核查统计记录 <small>采集于 {formatTime(snapshot.observedAt)}</small></h3>
     {snapshot.records.map(({ topic, metrics }) => <article key={topic}>
       <h4>{labels[topic]}</h4>
       <dl>{metrics.map(({ label, value, focus }) => {
@@ -112,7 +112,7 @@ function BriefingDrawer({ admin, onConfigure }: Props & { admin: boolean }) {
       if (!signal.aborted) setResult((state) => ({ snapshot: state.snapshot, report: result, usedModel: true }));
     } catch (cause) {
       if (signal.aborted) return;
-      const message = cause instanceof Error && !(cause instanceof TypeError) ? cause.message : '无法加载 Pi 组件，请刷新页面后重试。';
+      const message = cause instanceof Error && !(cause instanceof TypeError) ? cause.message : '无法加载简报组件，请刷新页面后重试。';
       setResult({ ...local.current, error: message });
       void status.refetch();
     } finally {
@@ -121,26 +121,28 @@ function BriefingDrawer({ admin, onConfigure }: Props & { admin: boolean }) {
   }
 
   const next = snapshot?.topics[snapshot.records.length];
-  const progress = !snapshot ? 'Pi 正在选择核查主题…' : next
+  const progress = !snapshot ? '正在选择核查主题…' : next
     ? `正在读取${labels[next]}（${snapshot.records.length + 1}/${snapshot.topics.length}）…`
-    : 'Pi 正在按紧急程度排序…';
+    : '正在按紧急程度排序…';
   const ranked = report?.summary_source === 'model';
   const inventory = snapshot?.records.find(row => row.topic === 'coverage')?.metrics.find(metric => metric.focus === 'addresses');
   const review = report?.recommendations.find(item => item.topic === 'coverage');
   return <>
-    <Button icon={<IconRobot />} onClick={() => { setVisible(true); void refresh('shift'); }}>Pi 运营简报</Button>
-    <Drawer title="Pi 运营简报" width={520} visible={visible} onCancel={close} unmountOnExit
+    <Button icon={<IconRobot />} onClick={() => { setVisible(true); void refresh('shift'); }}>运营简报</Button>
+    <Drawer className="pi-briefing-drawer" title="运营简报" width={520} visible={visible} onCancel={close} unmountOnExit
       footer={running ? <Button onClick={() => { cancel(); setResult({ ...local.current, cancelled: true }); }}>取消研判</Button> : <Space>
         <Button type={ready ? 'secondary' : 'primary'} loading={loading} onClick={() => refresh(objective)}>刷新本地统计</Button>
         {ready && <Button type="primary" disabled={checking || loading} onClick={start}>{usedModel ? '重新研判' : '开始研判'}</Button>}
       </Space>}>
       <div className="pi-briefing">
-        <Radio.Group name="pi-objective" type="button" options={objectives} value={objective} disabled={running} onChange={refresh} />
+        <div className="pi-objective-bar">
+          <Radio.Group name="pi-objective" type="button" options={objectives} value={objective} disabled={running} onChange={refresh} />
+        </div>
         <p className="pi-boundary"><IconSafe /><span>
           {status.isError ? <>无法读取模型状态。<Button type="text" size="small" onClick={() => status.refetch()}>重新检查</Button></>
             : checking ? '正在检查模型状态…'
-            : ready ? <>手动研判时，{settings?.pi_local_only ? '本机 Pi 模型' : 'Pi 模型'}仅接收目标和统计计数，选择并排列核查主题。</>
-            : settings?.pi_local_only ? '本机 Pi 模型暂不可用，可继续查看本地统计。'
+            : ready ? <>手动研判时，{settings?.pi_local_only ? '本地模型' : '辅助模型'}仅接收目标和统计计数，选择并排列核查主题。</>
+            : settings?.pi_local_only ? '本地模型暂不可用，可继续查看本地统计。'
             : <>{enabled ? '模型配置不完整。' : 'AI 分析尚未启用。'}本地统计和跟进可用。
               {admin && (onConfigure
                 ? <Button type="text" size="small" onClick={() => { close(); onConfigure(); }}>在线配置</Button>
@@ -154,7 +156,7 @@ function BriefingDrawer({ admin, onConfigure }: Props & { admin: boolean }) {
         </div>
         {report && <>
           <section className="pi-summary">
-            <h3>{ranked ? 'Pi 模型排序' : '本地统计摘要'}<small>{ranked ? '指标来自本地快照' : usedModel ? 'Pi 已完成取证' : '按快照计数生成'}</small></h3>
+            <h3>{ranked ? '模型辅助排序' : '本地统计摘要'}<small>{ranked ? '指标来自本地快照' : usedModel ? '已完成数据汇总' : '按快照计数生成'}</small></h3>
             <p>{report.summary}</p>
             {inventory && review?.path !== addressPath && <div className="pi-follow-action">
               <Link to={addressPath} onClick={close}>核对业务地址清单 <IconArrowRight /></Link>
@@ -180,8 +182,8 @@ function BriefingDrawer({ admin, onConfigure }: Props & { admin: boolean }) {
             <article>
               <dl>
                 {report.steering.network_domains !== undefined && <div><dt>纳管网络域</dt><dd>{report.steering.network_domains.toLocaleString('zh-CN')}</dd></div>}
-                {report.steering.active_traction_leases !== undefined && <div><dt>WAF 生效租约</dt><dd>{report.steering.active_traction_leases.toLocaleString('zh-CN')}</dd></div>}
-                {report.steering.active_darkip_leases !== undefined && <div><dt>空闲 IP 迁移</dt><dd>{report.steering.active_darkip_leases.toLocaleString('zh-CN')}</dd></div>}
+                {report.steering.active_traction_leases !== undefined && <div><dt>WAF 生效引流</dt><dd>{report.steering.active_traction_leases.toLocaleString('zh-CN')}</dd></div>}
+                {report.steering.active_darkip_leases !== undefined && <div><dt>空闲 IP 引流</dt><dd>{report.steering.active_darkip_leases.toLocaleString('zh-CN')}</dd></div>}
                 {report.steering.conflict_yielded_leases !== undefined && <div><dt>冲突已让位</dt><dd>{report.steering.conflict_yielded_leases.toLocaleString('zh-CN')}</dd></div>}
               </dl>
               <div className="pi-follow-action">

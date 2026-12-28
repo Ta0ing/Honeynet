@@ -93,7 +93,7 @@ try {
     assert.equal(await modal.getByRole('switch').getAttribute('aria-checked'), 'false');
   };
   const inspect = (kind, id = target.id, extra = '') => page.goto(base + '/' + kind + '?focus_node=' + encodeURIComponent(id) + extra);
-  const entries = [['pots', '蜜罐', '站点 '], ['decoys', '蜜饵', '文档 ']];
+  const entries = [['pots', '蜜罐', '站点 '], ['decoys', '诱饵', '文档 ']];
   for (const [kind, label, name] of entries) {
     await inspect(kind, target.id, '&node_id=' + other.id);
     await page.locator('.node-asset-focus').getByText(target.name, { exact: true }).waitFor();
@@ -124,17 +124,18 @@ try {
     assert.equal(await modal.count(), 0);
     await inspect(kind, 'removed');
     await text('未找到对应节点，请核对节点 ID。').waitFor();
-    assert.equal(await button('创建' + label).isDisabled(), true);
+    const headerCreate = page.locator('.page-header').getByRole('button', { name: '创建' + label, exact: true });
+    assert.equal(await headerCreate.isDisabled(), true);
     assert.equal(await text('该节点尚未部署' + label).count(), 0);
     unavailable = 'nodes';
     await inspect(kind, empty.id);
     await text('节点信息暂不可用。').waitFor();
-    assert.equal(await button('创建' + label).isDisabled(), true);
+    assert.equal(await headerCreate.isDisabled(), true);
     assert.equal(await text('该节点尚未部署' + label).count(), 0);
     unavailable = '';
     await button('重试').click();
     await text('该节点尚未部署' + label).waitFor();
-    assert.equal(await button('创建' + label).isEnabled(), true);
+    assert.equal(await headerCreate.isEnabled(), true);
     unavailable = kind;
     await inspect(kind);
     await text(label + '列表暂不可用。').waitFor();
@@ -150,7 +151,7 @@ try {
   }
   assert.deepEqual(writes, []);
 
-  const filters = page.locator('.pot-state-filters');
+  const filters = page.locator('.pots-toolbar');
   const onlyUnsettled = filters.getByText('仅看待核实', { exact: true });
   const selectStatus = async label => {
     await filters.locator('.arco-select-view').click();
@@ -270,7 +271,7 @@ try {
   assert.equal(writes[0].body.node_id, target.id);
   assert.deepEqual(writes[0].body.config, { bind: '0.0.0.0', ai_defense: false, ai_interaction: false, ai_chat: false });
   await inspect('decoys');
-  await button('创建蜜饵').click();
+  await button('创建诱饵').click();
   await checkSelected(target.name);
   const path = modal.locator('.arco-form-item').filter({ hasText: '节点绝对路径' }).locator('input');
   assert.ok((await path.inputValue()).startsWith('C:'));

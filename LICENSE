@@ -4,6 +4,12 @@
 
 Required Notice: Copyright 2026 Ta0ing
 
+> **商业授权补充声明 / Commercial Use Prohibition**
+>
+> 本项目自有代码遵循 PolyForm Noncommercial License 1.0.0，**未经版权持有人书面授权，禁止任何形式的商业使用**（包括但不限于商业部署、收费托管/SaaS、转售或商业产品集成）。如需商业授权，须事先联系版权持有人 `Ta0ing` 获取书面许可。
+>
+> Original Honeynet code is governed by the PolyForm Noncommercial License 1.0.0. **Commercial use is strictly prohibited without prior written authorization from Ta0ing** (including commercial deployment, paid hosting/SaaS, resale, or integration into commercial products). Contact the copyright holder `Ta0ing` in advance for a separate written commercial license.
+
 ## Acceptance
 
 In order to get any license under these terms, you must agree to them as both strict obligations and conditions to all your licenses.
@@ -73,3 +79,7 @@ The **licensor** is the individual or entity offering these terms, and the **sof
 **Your licenses** are all the licenses granted to you for the software under these terms.
 
 **Use** means anything you do with the software requiring one of your licenses.
+
+---
+
+> **商业授权补充声明 / Commercial Use Prohibition (Notice)**: 未经版权持有人（Ta0ing）书面授权，禁止任何形式的商业使用 / Commercial use is strictly prohibited without prior written authorization from Ta0ing.

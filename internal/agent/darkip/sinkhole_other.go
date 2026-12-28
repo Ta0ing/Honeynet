@@ -4,6 +4,7 @@ package darkip
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
 	"time"
 
@@ -14,9 +15,14 @@ type unsupportedBackend struct{}
 
 func newPlatformBackend() Backend { return unsupportedBackend{} }
 
-func (unsupportedBackend) Capabilities() []string { return nil }
+func (unsupportedBackend) Capabilities() []string {
+	return []string{DarkIPCatchAllCapability}
+}
 
-func (unsupportedBackend) AddL3Sinkhole(netip.Prefix) ([]string, error) {
+func (unsupportedBackend) AddL3Sinkhole(prefix netip.Prefix) ([]string, error) {
+	if hasPreboundHostAlias(prefix) {
+		return []string{fmt.Sprintf("portable Dark-IP using pre-bound local host alias %s", prefix.Masked())}, nil
+	}
 	return nil, ErrUnsupported
 }
 

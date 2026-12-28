@@ -33,7 +33,7 @@ import (
 const (
 	potPreviewTicketTTL = 10 * time.Minute
 
-	studioPreviewSiteCSP = "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; font-src 'self' data:; frame-src 'self'; frame-ancestors 'self'; form-action 'self'; object-src 'none'"
+	studioPreviewSiteCSP = "sandbox allow-scripts allow-forms; default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; font-src 'self' data:; frame-src 'self'; frame-ancestors 'self'; form-action 'self'; object-src 'none'"
 
 	studioUnmatchedMutationJSON = `{"code":500,"status":false,"success":false,"msg":"用户名或密码错误","message":"Invalid username or password"}`
 
@@ -100,10 +100,22 @@ func (a *API) verifyPotPreviewTicket(code, ticket string, now time.Time) bool {
 func applyPreviewSiteHeaders(h http.Header) {
 	h.Set("X-Frame-Options", "SAMEORIGIN")
 	h.Set("Content-Security-Policy", studioPreviewSiteCSP)
-	h.Set("Access-Control-Allow-Origin", "*")
+	h.Del("Access-Control-Allow-Origin")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cache-Control", "private, no-store")
-	h.Del("X-Content-Type-Options")
+	h.Set("X-Content-Type-Options", "nosniff")
+}
+
+// allowOpaquePreviewOrigin permits CORS-mode subresources (webfonts, XHRs, and
+// preflights) solely from opaque-origin sandboxed preview iframes ("Origin:
+// null") after the caller has verified the preview ticket. Never emits "*" or
+// Allow-Credentials.
+func allowOpaquePreviewOrigin(c *gin.Context) {
+	h := c.Writer.Header()
+	h.Add("Vary", "Origin")
+	if strings.TrimSpace(c.GetHeader("Origin")) == "null" {
+		h.Set("Access-Control-Allow-Origin", "null")
+	}
 }
 
 func studioTemplatePackExists(dir string) bool {
@@ -571,7 +583,7 @@ small{display:block;margin-top:14px;color:#6b7280}
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>自定义 Web 诱捕门户</title>
+<title>自定义 Web 蜜罐门户</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f3f5f8;color:#1d2129;font:14px/1.55 "PingFang SC","Microsoft YaHei",system-ui,sans-serif}
@@ -738,17 +750,17 @@ button{width:100%;padding:11px;margin-top:10px;background:#165dff;color:#fff;bor
 func nonWebServiceMetadata(svc store.PotService) (string, []string) {
 	switch svc.Code {
 	case "ssh":
-		return "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.6", []string{"交互式口令与公钥指纹捕获", "染色凭据失陷源溯源", "有界状态沙箱与模拟终端"}
+		return "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.6", []string{"交互式口令与公钥指纹捕获", "追踪令牌泄露源定位", "独立会话沙箱与模拟终端"}
 	case "telnet", "cisco-router", "huawei-switch", "h3c-switch":
-		return "Ubuntu 22.04.4 LTS\r\nlogin: ", []string{"交互式登录与命令会话捕获", "染色凭据失陷源溯源", "支持模拟终端与设备提示符仿真"}
+		return "Ubuntu 22.04.4 LTS\r\nlogin: ", []string{"交互式登录与命令会话捕获", "追踪令牌泄露源定位", "支持模拟终端与设备提示符仿真"}
 	case "redis":
-		return "+PONG\r\n-NOAUTH Authentication required.", []string{"AUTH / ACL 凭据捕获", "有界写时复制状态沙箱", "染色凭据失陷源溯源"}
+		return "+PONG\r\n-NOAUTH Authentication required.", []string{"AUTH / ACL 凭据捕获", "独立会话沙箱", "追踪令牌泄露源定位"}
 	case "mysql":
-		return "5.7.44-log (MySQL Native Auth Handshake v10)", []string{"握手与身份认证捕获", "SQL 探测查询记录", "染色凭据失陷源溯源"}
+		return "5.7.44-log (MySQL Native Auth Handshake v10)", []string{"握手与身份认证捕获", "SQL 探测查询记录", "追踪令牌泄露源定位"}
 	case "postgresql":
-		return "PostgreSQL 15.6 (AuthenticationMD5Password)", []string{"启动参数与口令捕获", "查询审计记录", "染色凭据失陷源溯源"}
+		return "PostgreSQL 15.6 (AuthenticationMD5Password)", []string{"启动参数与口令捕获", "查询审计记录", "追踪令牌泄露源定位"}
 	case "mssql":
-		return "Microsoft SQL Server 2019 (TDS 7.4 Prelogin)", []string{"TDS 预登录与登录凭据捕获", "染色凭据失陷源溯源"}
+		return "Microsoft SQL Server 2019 (TDS 7.4 Prelogin)", []string{"TDS 预登录与登录凭据捕获", "追踪令牌泄露源定位"}
 	case "ftp":
 		return "220 (vsFTPd 3.0.5)", []string{"USER/PASS 凭据捕获", "目录浏览与上传意图记录"}
 	case "smb":
@@ -846,6 +858,7 @@ func (a *API) servePotServicePreviewPreflight(c *gin.Context) {
 		c.Status(http.StatusForbidden)
 		return
 	}
+	allowOpaquePreviewOrigin(c)
 	h := c.Writer.Header()
 	h.Set("Access-Control-Allow-Methods", "GET, HEAD, POST")
 	if requested := strings.TrimSpace(c.GetHeader("Access-Control-Request-Headers")); requested != "" && len(requested) <= 1024 {
@@ -864,6 +877,7 @@ func (a *API) servePotServicePreviewSite(c *gin.Context) {
 		c.String(http.StatusForbidden, "preview ticket invalid or expired")
 		return
 	}
+	allowOpaquePreviewOrigin(c)
 
 	var svc store.PotService
 	if err := a.db.First(&svc, "code = ?", code).Error; err != nil {
@@ -1543,7 +1557,7 @@ func (a *API) clonePotServiceTemplate(c *gin.Context) {
 		return
 	}
 	if !store.IsWebPotService(svc.Code) {
-		fail(c, http.StatusBadRequest, "NOT_WEB_SERVICE", "仅 Web 诱捕服务支持派生自定义 Web 模板")
+		fail(c, http.StatusBadRequest, "NOT_WEB_SERVICE", "仅 Web 蜜罐服务支持派生自定义 Web 模板")
 		return
 	}
 

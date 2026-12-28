@@ -3,8 +3,11 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -249,21 +252,90 @@ func (a *API) listAssets(c *gin.Context) {
 		OpenPorts  string `json:"open_ports"`
 		EventCount int64  `json:"event_count"`
 	}
+	db := a.db.WithContext(c.Request.Context())
 	var rows []row
-	a.db.Table("nodes n").Select("n.id,n.name,n.ip,n.os,n.arch,n.status,COUNT(DISTINCT p.id) AS pot_count,COALESCE(GROUP_CONCAT(DISTINCT p.port ORDER BY p.port), '') AS open_ports,0 AS event_count").Joins("LEFT JOIN pot_instances p ON p.node_id=n.id AND p.deleted_at IS NULL").Where("n.deleted_at IS NULL").Group("n.id,n.name,n.ip,n.os,n.arch,n.status").Order("n.created_at DESC").Scan(&rows)
-	if a.analytics != nil && len(rows) > 0 {
-		ids := make([]string, 0, len(rows))
-		for _, item := range rows {
-			ids = append(ids, item.ID)
+	if err := db.Model(&store.Node{}).
+		Select("id, name, ip, os, arch, status").
+		Order("created_at DESC").
+		Scan(&rows).Error; err != nil {
+		fail(c, http.StatusInternalServerError, "ASSET_QUERY_FAILED", "查询节点资产失败")
+		return
+	}
+	if len(rows) == 0 {
+		ok(c, rows)
+		return
+	}
+	ids := make([]string, len(rows))
+	idxByID := make(map[string]int, len(rows))
+	for i := range rows {
+		ids[i] = rows[i].ID
+		idxByID[rows[i].ID] = i
+	}
+	var pots []struct {
+		NodeID       string
+		Port         int
+		ActualStatus string
+	}
+	if err := db.Model(&store.PotInstance{}).
+		Select("node_id, port, actual_status").
+		Where("node_id IN ?", ids).
+		Scan(&pots).Error; err != nil {
+		fail(c, http.StatusInternalServerError, "ASSET_QUERY_FAILED", "查询节点蜜罐失败")
+		return
+	}
+	openPortSets := make(map[string]map[int]struct{}, len(rows))
+	for _, p := range pots {
+		idx, ok := idxByID[p.NodeID]
+		if !ok {
+			continue
 		}
-		if counts, err := a.analytics.CountByNodes(c.Request.Context(), ids); err == nil {
+		rows[idx].PotCount++
+		if p.ActualStatus == "running" && p.Port > 0 {
+			set := openPortSets[p.NodeID]
+			if set == nil {
+				set = make(map[int]struct{})
+				openPortSets[p.NodeID] = set
+			}
+			set[p.Port] = struct{}{}
+		}
+	}
+	for id, set := range openPortSets {
+		ports := make([]int, 0, len(set))
+		for port := range set {
+			ports = append(ports, port)
+		}
+		slices.Sort(ports)
+		parts := make([]string, len(ports))
+		for i, port := range ports {
+			parts[i] = strconv.Itoa(port)
+		}
+		rows[idxByID[id]].OpenPorts = strings.Join(parts, ",")
+	}
+	if a.analytics != nil {
+		if counts, err := a.analytics.CountByNodes(c.Request.Context(), ids); err != nil {
+			log.Printf("listAssets analytics count failed: %v", err)
+		} else {
 			for index := range rows {
 				rows[index].EventCount = int64(counts[rows[index].ID])
 			}
 		}
-	} else if a.analytics == nil {
-		for index := range rows {
-			a.db.Model(&store.AttackEvent{}).Where("node_id = ?", rows[index].ID).Count(&rows[index].EventCount)
+	} else {
+		var eventCounts []struct {
+			NodeID string
+			Total  int64
+		}
+		if err := db.Model(&store.AttackEvent{}).
+			Select("node_id, COUNT(*) AS total").
+			Where("node_id IN ?", ids).
+			Group("node_id").
+			Scan(&eventCounts).Error; err != nil {
+			fail(c, http.StatusInternalServerError, "ASSET_QUERY_FAILED", "查询节点事件统计失败")
+			return
+		}
+		for _, ec := range eventCounts {
+			if idx, ok := idxByID[ec.NodeID]; ok {
+				rows[idx].EventCount = ec.Total
+			}
 		}
 	}
 	ok(c, rows)

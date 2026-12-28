@@ -9,14 +9,16 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/honeynet/honeynet/internal/agent/protocol"
 )
 
 const (
-	maxMemcachedValue = 1 << 20
-	maxMemcachedItems = 4096
+	maxMemcachedValue   = 1 << 20
+	maxMemcachedItems   = 4096
+	maxMemcachedSources = 256
 )
 
 type memcachedItem struct {
@@ -25,10 +27,12 @@ type memcachedItem struct {
 }
 
 type MemcachedService struct {
-	listener net.Listener
-	once     sync.Once
-	mu       sync.RWMutex
-	items    map[string]memcachedItem
+	listener  net.Listener
+	once      sync.Once
+	mu        sync.RWMutex
+	itemsByIP map[string]map[string]memcachedItem
+	conns     atomic.Int64
+	seed      string
 }
 
 func (s *MemcachedService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
@@ -37,7 +41,8 @@ func (s *MemcachedService) Start(ctx context.Context, target protocol.PotTarget,
 		return err
 	}
 	s.listener = listener
-	s.items = make(map[string]memcachedItem)
+	s.itemsByIP = make(map[string]map[string]memcachedItem)
+	s.seed = personaSeedFromConfig(fmt.Sprintf("memcached|%s|%s|%d", target.ID, target.Name, target.Port), target.Config)
 	go acceptLoop(ctx, listener, func(conn net.Conn) { s.handle(conn, sinkForConn(conn, sink)) })
 	return nil
 }
@@ -51,8 +56,31 @@ func (s *MemcachedService) Stop() error {
 	return err
 }
 
+func (s *MemcachedService) bucketLocked(srcIP string, create bool) map[string]memcachedItem {
+	if s.itemsByIP == nil {
+		if !create {
+			return nil
+		}
+		s.itemsByIP = make(map[string]map[string]memcachedItem)
+	}
+	bucket, ok := s.itemsByIP[srcIP]
+	if !ok && create {
+		if len(s.itemsByIP) >= maxMemcachedSources {
+			for k := range s.itemsByIP {
+				delete(s.itemsByIP, k)
+				break
+			}
+		}
+		bucket = make(map[string]memcachedItem)
+		s.itemsByIP[srcIP] = bucket
+	}
+	return bucket
+}
+
 func (s *MemcachedService) handle(conn net.Conn, sink Sink) {
 	defer conn.Close()
+	s.conns.Add(1)
+	defer s.conns.Add(-1)
 	_ = conn.SetDeadline(time.Now().Add(3 * time.Minute))
 	reader := bufio.NewReaderSize(conn, 16<<10)
 	src, dst := endpoint(conn.RemoteAddr()), endpoint(conn.LocalAddr())
@@ -71,9 +99,17 @@ func (s *MemcachedService) handle(conn net.Conn, sink Sink) {
 		case "version":
 			_, _ = io.WriteString(conn, "VERSION 1.6.21\r\n")
 		case "stats":
-			_, _ = io.WriteString(conn, "STAT version 1.6.21\r\nSTAT curr_connections 2\r\nSTAT curr_items 0\r\nEND\r\n")
+			s.mu.RLock()
+			currItems := len(s.bucketLocked(src.IP, false))
+			s.mu.RUnlock()
+			uptime := personaUptimeSeconds(s.seed, "memcached-uptime", time.Now())
+			currConns := s.conns.Load()
+			if currConns < 1 {
+				currConns = 1
+			}
+			_, _ = fmt.Fprintf(conn, "STAT uptime %d\r\nSTAT version 1.6.21\r\nSTAT curr_connections %d\r\nSTAT curr_items %d\r\nEND\r\n", uptime, currConns, currItems)
 		case "get", "gets":
-			s.writeItems(conn, fields[1:])
+			s.writeItems(conn, src.IP, fields[1:])
 		case "set", "add", "replace", "append", "prepend":
 			if !s.storeItem(reader, conn, command, fields, src, dst, sink) {
 				return
@@ -84,8 +120,9 @@ func (s *MemcachedService) handle(conn net.Conn, sink Sink) {
 				continue
 			}
 			s.mu.Lock()
-			_, exists := s.items[fields[1]]
-			delete(s.items, fields[1])
+			bucket := s.bucketLocked(src.IP, false)
+			_, exists := bucket[fields[1]]
+			delete(bucket, fields[1])
 			s.mu.Unlock()
 			if exists {
 				_, _ = io.WriteString(conn, "DELETED\r\n")
@@ -93,7 +130,39 @@ func (s *MemcachedService) handle(conn net.Conn, sink Sink) {
 				_, _ = io.WriteString(conn, "NOT_FOUND\r\n")
 			}
 		case "incr", "decr":
-			_, _ = io.WriteString(conn, "NOT_FOUND\r\n")
+			if len(fields) < 3 {
+				_, _ = io.WriteString(conn, "CLIENT_ERROR bad command line format\r\n")
+				continue
+			}
+			delta, err := strconv.ParseUint(fields[2], 10, 64)
+			if err != nil {
+				_, _ = io.WriteString(conn, "CLIENT_ERROR invalid numeric delta argument\r\n")
+				continue
+			}
+			s.mu.Lock()
+			bucket := s.bucketLocked(src.IP, false)
+			item, exists := bucket[fields[1]]
+			if !exists {
+				s.mu.Unlock()
+				_, _ = io.WriteString(conn, "NOT_FOUND\r\n")
+				continue
+			}
+			cur, parseErr := strconv.ParseUint(strings.TrimSpace(string(item.value)), 10, 64)
+			if parseErr != nil {
+				s.mu.Unlock()
+				_, _ = io.WriteString(conn, "CLIENT_ERROR cannot increment or decrement non-numeric value\r\n")
+				continue
+			}
+			var next uint64
+			if command == "incr" {
+				next = cur + delta
+			} else if delta < cur {
+				next = cur - delta
+			}
+			item.value = []byte(strconv.FormatUint(next, 10))
+			bucket[fields[1]] = item
+			s.mu.Unlock()
+			_, _ = fmt.Fprintf(conn, "%d\r\n", next)
 		case "quit":
 			return
 		default:
@@ -119,10 +188,11 @@ func (s *MemcachedService) storeItem(reader *bufio.Reader, conn net.Conn, comman
 	key := fields[1]
 	item := memcachedItem{flags: fields[2], value: append([]byte(nil), data[:length]...)}
 	s.mu.Lock()
-	_, exists := s.items[key]
+	bucket := s.bucketLocked(src.IP, true)
+	_, exists := bucket[key]
 	stored := command == "set" || (command == "add" && !exists) || (command == "replace" && exists)
 	if command == "append" && exists {
-		existing := s.items[key]
+		existing := bucket[key]
 		if len(existing.value)+len(item.value) <= maxMemcachedValue {
 			item.flags = existing.flags
 			item.value = append(append([]byte(nil), existing.value...), item.value...)
@@ -130,18 +200,18 @@ func (s *MemcachedService) storeItem(reader *bufio.Reader, conn net.Conn, comman
 		}
 	}
 	if command == "prepend" && exists {
-		existing := s.items[key]
+		existing := bucket[key]
 		if len(existing.value)+len(item.value) <= maxMemcachedValue {
 			item.flags = existing.flags
 			item.value = append(item.value, existing.value...)
 			stored = true
 		}
 	}
-	if !exists && len(s.items) >= maxMemcachedItems {
+	if !exists && len(bucket) >= maxMemcachedItems {
 		stored = false
 	}
 	if stored {
-		s.items[key] = item
+		bucket[key] = item
 	}
 	s.mu.Unlock()
 	sink(protocol.NewEvent("memcached.item", src, dst, map[string]any{
@@ -155,11 +225,12 @@ func (s *MemcachedService) storeItem(reader *bufio.Reader, conn net.Conn, comman
 	return true
 }
 
-func (s *MemcachedService) writeItems(conn net.Conn, keys []string) {
+func (s *MemcachedService) writeItems(conn net.Conn, srcIP string, keys []string) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	bucket := s.bucketLocked(srcIP, false)
 	for _, key := range keys {
-		item, ok := s.items[key]
+		item, ok := bucket[key]
 		if !ok {
 			continue
 		}

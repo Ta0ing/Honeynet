@@ -6,7 +6,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/honeynet/honeynet/internal/agent/protocol"
 	"github.com/honeynet/honeynet/internal/steering"
 	"github.com/honeynet/honeynet/internal/store"
@@ -257,5 +259,82 @@ func TestDarkIPMultiBindPreviewVendorCommandsReceiptAndConflictYield(t *testing.
 	env.doJSON("viewer", http.MethodGet, "/api/v1/alerts?level=high", nil, http.StatusOK, &alerts)
 	if len(alerts.Items) == 0 || !strings.Contains(alerts.Items[0].Title, "192.0.2.4") {
 		t.Fatalf("expected high operational alert for darkip conflict yield, got %+v", alerts.Items)
+	}
+}
+
+func TestDarkIPCandidatesPreviewExcludesPassivelyObservedLiveHostsZeroScan(t *testing.T) {
+	env := newSteeringTestEnv(t)
+
+	var dom networkDomainView
+	env.doJSON("admin", http.MethodPost, "/api/v1/network-domains", map[string]any{
+		"slug":               "passive-sense-vlan",
+		"name":               "被动存活台账网段",
+		"kind":               "vlan",
+		"cidrs":              []string{"198.51.100.0/29"},
+		"protected_addrs":    []string{"198.51.100.1"},
+		"known_active_addrs": []string{"198.51.100.2"},
+	}, http.StatusCreated, &dom)
+
+	node := store.Node{
+		Base:            store.NewBase(),
+		Name:            "sense-observer-node",
+		PrimaryDomainID: dom.ID,
+		IP:              "198.51.100.3",
+		AddressMode:     "custom",
+		Status:          "online",
+	}
+	if err := env.db.Create(&node).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Record a passive scan event originating from 198.51.100.5 on sense-observer-node
+	// (proving 198.51.100.5 is a live host on this domain), plus an unrelated event from
+	// another domain's node (which must NOT pollute dom.ID).
+	now := time.Now().UTC()
+	passiveSenseEv := store.AttackEvent{
+		EventID:   uuid.NewString(),
+		NodeID:    node.ID,
+		Service:   "sense",
+		EventType: "port.scan",
+		Timestamp: now.Add(-10 * time.Minute),
+		SrcIP:     "198.51.100.5",
+		SrcPort:   53000,
+		DstIP:     "198.51.100.3",
+		DstPort:   445,
+		Payload:   []byte(`{"mode":"passive","protocol":"tcp","stack_hint":"windows"}`),
+		Tags:      []byte(`["scan","passive","tcp"]`),
+		CreatedAt: now.Add(-10 * time.Minute),
+	}
+	if err := env.db.Create(&passiveSenseEv).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	var preview struct {
+		Candidates []string `json:"candidates"`
+		Excluded   []struct {
+			IP     string `json:"ip"`
+			Reason string `json:"reason"`
+		} `json:"excluded"`
+	}
+	env.doJSON("operator", http.MethodPost, "/api/v1/steering/dark-ip/candidates:preview", map[string]any{
+		"network_domain_id": dom.ID,
+		"cidr":              "198.51.100.0/29",
+	}, http.StatusOK, &preview)
+
+	// In 198.51.100.0/29: .0 net, .1 protected, .2 known_active, .3 node, .5 passively_observed_host, .7 broadcast
+	// -> Candidates MUST be [.4, .6]!
+	wantCandidates := []string{"198.51.100.4", "198.51.100.6"}
+	if !slices.Equal(preview.Candidates, wantCandidates) {
+		t.Fatalf("candidates = %v, want %v (excluded=%+v)", preview.Candidates, wantCandidates, preview.Excluded)
+	}
+	foundPassiveReason := false
+	for _, ex := range preview.Excluded {
+		if ex.IP == "198.51.100.5" && ex.Reason == steering.ReasonPassivelyObservedHost {
+			foundPassiveReason = true
+			break
+		}
+	}
+	if !foundPassiveReason {
+		t.Fatalf("expected 198.51.100.5 excluded with reason %q, got %+v", steering.ReasonPassivelyObservedHost, preview.Excluded)
 	}
 }

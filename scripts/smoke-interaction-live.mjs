@@ -57,7 +57,7 @@ try {
     await shot(consolePage, id === TEST_HTTP_EVENT ? 'chat-trail' : id === TEST_SSH_EVENT ? 'ssh-trail' : 'telnet-trail');
   }
   await consolePage.goto(CONSOLE_URL + '/dashboard');
-  await button(consolePage, 'Pi 运营简报').click();
+  await button(consolePage, '运营简报').click();
   const review = consolePage.locator('.pi-interactions');
   const rows = name => review.getByRole('table', { name }).locator('tbody tr').evaluateAll(
     list => list.map(row => Array.from(row.cells, cell => cell.textContent.trim())));
@@ -65,7 +65,7 @@ try {
   if (TEST_PI_REVIEW === 'model') {
     await button(consolePage, '开始研判').click();
     // All targets are healthy. Pi completes the tools without fabricating a ranked incident.
-    await consolePage.getByText('Pi 已完成取证', { exact: true }).waitFor({ timeout: 35_000 });
+    await consolePage.getByText('已完成数据汇总', { exact: true }).waitFor({ timeout: 35_000 });
     assert.equal(await consolePage.locator('.pi-evidence article').count(), 3);
     await review.getByRole('table', { name: '交互响应来源' }).waitFor();
   }

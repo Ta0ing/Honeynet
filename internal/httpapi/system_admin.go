@@ -20,8 +20,13 @@ func (a *API) removingLastEnabledAdmin(item store.User, nextRole string, nextEna
 	if item.Role != "admin" || !item.Enabled || (nextRole == "admin" && nextEnabled) {
 		return false
 	}
+	if a == nil || a.db == nil {
+		return true
+	}
 	var others int64
-	a.db.Model(&store.User{}).Where("id <> ? AND role = ? AND enabled = ?", item.ID, "admin", true).Count(&others)
+	if err := a.db.Model(&store.User{}).Where("id <> ? AND role = ? AND enabled = ?", item.ID, "admin", true).Count(&others).Error; err != nil {
+		return true
+	}
 	return others == 0
 }
 
@@ -36,17 +41,26 @@ func (a *API) login(c *gin.Context) {
 		return
 	}
 	clientIP := c.ClientIP()
+	username := strings.TrimSpace(req.Username)
+	pairKey := strings.ToLower(username) + "\x00" + clientIP
 	if !a.loginLimiter.allow(clientIP) {
+		a.recordAudit(c, "", username, "LOGIN_LOCKED", "/api/v1/auth/login", map[string]any{"status": http.StatusTooManyRequests, "reason": "ip_rate_limited"}, true)
 		fail(c, http.StatusTooManyRequests, "LOGIN_RATE_LIMITED", "登录尝试次数过多，请稍后重试")
 		return
 	}
-	username := strings.TrimSpace(req.Username)
+	if !a.loginLimiter.allow(pairKey) {
+		a.recordAudit(c, "", username, "LOGIN_LOCKED", "/api/v1/auth/login", map[string]any{"status": http.StatusTooManyRequests, "reason": "pair_locked"}, true)
+		fail(c, http.StatusTooManyRequests, "LOGIN_LOCKED", "登录尝试次数过多，请稍后重试")
+		return
+	}
 	var user store.User
 	lookupErr := a.db.Where("username = ?", username).First(&user).Error
 	now := time.Now()
-	if lookupErr == nil && user.Enabled && user.LockedUntil != nil && now.Before(*user.LockedUntil) {
-		a.loginLimiter.failure(clientIP)
+	if lookupErr == nil && user.Enabled && user.LockedUntil != nil && now.Before(*user.LockedUntil) && a.loginLimiter.hasFailures(pairKey) {
+		a.loginLimiter.failureWithLimit(pairKey, accountFailureLimit)
+		a.loginLimiter.failureWithLimit(clientIP, loginIPFailureLimit)
 		time.Sleep(250 * time.Millisecond)
+		a.recordAudit(c, user.ID, user.Username, "LOGIN_LOCKED", "/api/v1/auth/login", map[string]any{"status": http.StatusTooManyRequests, "reason": "account_ip_locked"}, true)
 		fail(c, http.StatusTooManyRequests, "LOGIN_LOCKED", "登录尝试次数过多，请稍后重试")
 		return
 	}
@@ -61,12 +75,26 @@ func (a *API) login(c *gin.Context) {
 		if lookupErr == nil && user.Enabled {
 			accountLocked = a.recordFailedLogin(user.ID, now)
 		}
-		ipLocked := a.loginLimiter.failure(clientIP)
+		// Always lock on the exact same (username, IP) threshold for existing
+		// and unknown usernames so remote attackers cannot globally lock out
+		// admin or enumerate usernames via asymmetric lockout thresholds.
+		pairLocked := a.loginLimiter.failureWithLimit(pairKey, accountFailureLimit)
+		ipLocked := a.loginLimiter.failureWithLimit(clientIP, loginIPFailureLimit)
 		time.Sleep(250 * time.Millisecond)
-		if accountLocked || ipLocked {
+		if accountLocked || pairLocked || ipLocked {
+			auditUID := ""
+			if lookupErr == nil {
+				auditUID = user.ID
+			}
+			a.recordAudit(c, auditUID, username, "LOGIN_LOCKED", "/api/v1/auth/login", map[string]any{"status": http.StatusTooManyRequests, "reason": "threshold_reached"}, true)
 			fail(c, http.StatusTooManyRequests, "LOGIN_LOCKED", "登录尝试次数过多，请稍后重试")
 			return
 		}
+		auditUID := ""
+		if lookupErr == nil {
+			auditUID = user.ID
+		}
+		a.recordAudit(c, auditUID, username, "LOGIN_FAILED", "/api/v1/auth/login", map[string]any{"status": http.StatusUnauthorized, "reason": "invalid_credentials"}, true)
 		fail(c, 401, "LOGIN_FAILED", "用户名或密码错误")
 		return
 	}
@@ -74,6 +102,7 @@ func (a *API) login(c *gin.Context) {
 		fail(c, 500, "LOGIN_STATE_ERROR", "登录失败")
 		return
 	}
+	a.loginLimiter.success(pairKey)
 	a.loginLimiter.success(clientIP)
 	authUser := AuthUser{ID: user.ID, Username: user.Username, Role: user.Role, TokenVersion: user.TokenVersion}
 	token, expiresAt, err := a.tokens.Issue(authUser)
@@ -81,6 +110,7 @@ func (a *API) login(c *gin.Context) {
 		fail(c, 500, "TOKEN_ERROR", "登录失败")
 		return
 	}
+	a.recordAudit(c, user.ID, user.Username, "LOGIN", "/api/v1/auth/login", map[string]any{"status": http.StatusOK, "role": user.Role}, false)
 	ok(c, gin.H{"token": token, "expires_at": expiresAt, "user": authUser, "display_name": user.DisplayName})
 }
 

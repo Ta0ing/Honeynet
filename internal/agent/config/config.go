@@ -30,13 +30,20 @@ type Config struct {
 	RenewBefore       time.Duration `json:"renew_before,omitempty"`
 	UpdatePublicKey   string        `json:"update_public_key,omitempty"`
 	UpdateKeyID       string        `json:"update_key_id,omitempty"`
-	TemplateRoot      string        `json:"template_root,omitempty"`
-	StateDir          string        `json:"state_dir"`
-	ProxyURL          string        `json:"proxy_url,omitempty"`
-	NetworkDomainHint string        `json:"network_domain_hint,omitempty"`
-	DisableSelfUpdate bool          `json:"disable_self_update,omitempty"`
-	ConfigPath        string        `json:"-"`
-	InsecureTLS       bool          `json:"insecure_tls,omitempty"`
+	TemplateRoot              string        `json:"template_root,omitempty"`
+	WebBundleDir              string        `json:"web_bundle_dir,omitempty"`
+	Role                      string        `json:"role,omitempty"`
+	SegmentedQueue            bool          `json:"segmented_queue"`
+	SuppressMaintenanceActors bool          `json:"suppress_maintenance_actors,omitempty"`
+	SandboxListenAddr         string        `json:"sandbox_listen_addr,omitempty"`
+	AllowedEdgeNodeIDs        []string      `json:"allowed_edge_node_ids,omitempty"`
+	EdgeFileDecoys            bool          `json:"edge_file_decoys,omitempty"`
+	StateDir                  string        `json:"state_dir"`
+	ProxyURL                  string        `json:"proxy_url,omitempty"`
+	NetworkDomainHint         string        `json:"network_domain_hint,omitempty"`
+	DisableSelfUpdate         bool          `json:"disable_self_update,omitempty"`
+	ConfigPath                string        `json:"-"`
+	InsecureTLS               bool          `json:"insecure_tls,omitempty"`
 }
 
 func DefaultPath() string {
@@ -48,7 +55,7 @@ func DefaultStateDir() string {
 }
 
 func Load(path string) (Config, error) {
-	cfg := Config{ConfigPath: path}
+	cfg := Config{ConfigPath: path, SegmentedQueue: true}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -77,9 +84,41 @@ func (c *Config) Normalize() error {
 	if c.StateDir == "" {
 		c.StateDir = filepath.Join(filepath.Dir(c.ConfigPath), "state")
 	}
+	c.Role = strings.ToLower(strings.TrimSpace(c.Role))
+	if c.Role == "" {
+		c.Role = protocol.AgentRoleFull
+	}
+	switch c.Role {
+	case protocol.AgentRoleFull, protocol.AgentRoleEdgeLite, protocol.AgentRoleSandbox:
+	default:
+		return fmt.Errorf("role must be %s, %s, or %s", protocol.AgentRoleFull, protocol.AgentRoleEdgeLite, protocol.AgentRoleSandbox)
+	}
 	c.TemplateRoot = strings.TrimSpace(c.TemplateRoot)
-	if c.TemplateRoot == "" {
-		c.TemplateRoot = DefaultTemplateRoot()
+	c.WebBundleDir = strings.TrimSpace(c.WebBundleDir)
+	if c.Role != protocol.AgentRoleEdgeLite {
+		if c.TemplateRoot == "" {
+			c.TemplateRoot = DefaultTemplateRoot()
+		}
+		if c.WebBundleDir == "" {
+			c.WebBundleDir = filepath.Join(c.StateDir, "web-bundles")
+		}
+	}
+	c.SandboxListenAddr = strings.TrimSpace(c.SandboxListenAddr)
+	if len(c.AllowedEdgeNodeIDs) > 0 {
+		seen := make(map[string]struct{}, len(c.AllowedEdgeNodeIDs))
+		cleaned := make([]string, 0, len(c.AllowedEdgeNodeIDs))
+		for _, raw := range c.AllowedEdgeNodeIDs {
+			id := strings.TrimSpace(raw)
+			if id == "" {
+				continue
+			}
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			cleaned = append(cleaned, id)
+		}
+		c.AllowedEdgeNodeIDs = cleaned
 	}
 	c.AgentURL = strings.TrimRight(strings.TrimSpace(c.AgentURL), "/")
 	if c.AgentURL == "" {

@@ -16,10 +16,9 @@ import (
 	"strconv"
 	"strings"
 
+	agentconfig "github.com/honeynet/honeynet/internal/agent/config"
 	"github.com/honeynet/honeynet/internal/agent/protocol"
 )
-
-const unmatchedWebMutationJSON = `{"code":500,"status":false,"success":false,"msg":"用户名或密码错误","message":"Invalid username or password"}`
 
 // This list mirrors every static Web entry in
 // honeypot-templates-server/services/config.json. The configuration file and
@@ -52,11 +51,12 @@ func init() {
 			panic("Web template conflicts with native service: " + code)
 		}
 		factories[code] = func(provider TLSProvider) Service {
-			root := ""
-			if source, ok := provider.(TemplateRootProvider); ok {
-				root = source.TemplateRoot()
+			return &WebTemplateService{
+				code:         code,
+				templateRoot: resolveTemplateRoot(provider),
+				bundleRoot:   resolveWebBundleRoot(provider),
+				tlsProvider:  provider,
 			}
-			return &WebTemplateService{code: code, templateRoot: root, tlsProvider: provider}
 		}
 	}
 }
@@ -175,17 +175,38 @@ func resolveWebTemplateEntry(templateRoot, code string, entry webTemplateConfig)
 
 type WebTemplateService struct {
 	httpListener
-	code         string
-	templateRoot string
-	tlsProvider  TLSProvider
-	template     resolvedWebTemplate
+	code           string
+	templateRoot   string
+	bundleRoot     string
+	tlsProvider    TLSProvider
+	template       resolvedWebTemplate
+	isWebBundle    bool
+	webBundleSHA   string
+	stripPoweredBy bool
 }
 
 func (s *WebTemplateService) Start(ctx context.Context, target protocol.PotTarget, sink Sink) error {
-	template, err := resolveWebTemplate(s.templateRoot, s.code)
-	if err != nil {
-		return err
+	var (
+		template resolvedWebTemplate
+		err      error
+	)
+	if bundleDir := strings.TrimSpace(configString(target.Config, "web_bundle_dir", "")); bundleDir != "" {
+		template, err = resolveWebBundle(s.bundleRoot, s.code, bundleDir, target.Config)
+		if err != nil {
+			return err
+		}
+		s.isWebBundle = true
+		s.webBundleSHA = strings.TrimSpace(configString(target.Config, "web_bundle_sha256", ""))
+	} else {
+		template, err = resolveWebTemplate(s.templateRoot, s.code)
+		if err != nil {
+			return err
+		}
+		s.isWebBundle = false
+		s.webBundleSHA = ""
 	}
+	s.stripPoweredBy = s.isWebBundle || target.Config["strip_powered_by"] == true
+
 	listener, err := listenTCP(ctx, target)
 	if err != nil {
 		return err
@@ -199,14 +220,188 @@ func (s *WebTemplateService) Start(ctx context.Context, target protocol.PotTarge
 	s.template = template
 	s.traction = newTractionResolver(target.Config)
 	defense := newAIDefense(target.Config)
+	customServer := sanitizeHeaderOrSubject(configString(target.Config, "server_header", ""), "")
+	faviconMMH3 := readTemplateFaviconMMH3(template.Root)
+	classifier := newWebActorClassifier(target, template.Secure && profileOffersH2(target.Config), customServer, faviconMMH3)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.handle(w, r, sinkForRequest(r, sink), defense)
+		s.handle(w, r, sinkForRequest(r, sink), defense, classifier, customServer)
 	})
 	s.startHTTP(ctx, listener, handler, 128<<10)
 	return nil
 }
 
-func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink Sink, defense *aiDefense) {
+func resolveWebBundle(configuredRoot, code, rawBundleDir string, cfg map[string]any) (resolvedWebTemplate, error) {
+	if rawBundleDir == "" || strings.ContainsRune(rawBundleDir, '\x00') || !filepath.IsAbs(rawBundleDir) {
+		return resolvedWebTemplate{}, errors.New("web_bundle_dir must be a non-empty absolute directory path")
+	}
+	cleanBundle := filepath.Clean(rawBundleDir)
+
+	var candidateRoots []string
+	if strings.TrimSpace(configuredRoot) != "" {
+		candidateRoots = []string{filepath.Clean(configuredRoot)}
+	} else {
+		stateDir := agentconfig.DefaultStateDir()
+		candidateRoots = []string{
+			filepath.Join(stateDir, "web-bundles"),
+			filepath.Join(stateDir, "bundles"),
+		}
+	}
+
+	resolvedBundle, err := verifyContainedDirNoSymlinkEscape(candidateRoots, cleanBundle)
+	if err != nil {
+		return resolvedWebTemplate{}, fmt.Errorf("invalid web_bundle_dir: %w", err)
+	}
+
+	indexName := "index.html"
+	rootRel := ""
+	subDir := ""
+	secure := cfg["https"] == true || cfg["tls"] == true || strings.TrimSpace(configString(cfg, "tls_profile", "")) != ""
+
+	for _, manifestName := range []string{"config.json", "manifest.json"} {
+		manifestPath := filepath.Join(resolvedBundle, manifestName)
+		if info, statErr := os.Lstat(manifestPath); statErr == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular() {
+			if raw, readErr := os.ReadFile(manifestPath); readErr == nil {
+				var entry webTemplateConfig
+				if json.Unmarshal(raw, &entry) == nil && (entry.Root != "" || entry.Index != "") {
+					if entry.Root != "" && safeRelative(entry.Root) {
+						rootRel = entry.Root
+					}
+					if entry.Index != "" && safeRelative(entry.Index) {
+						indexName = entry.Index
+					}
+					if templateBool(entry.HTTPS) {
+						secure = true
+					}
+				} else {
+					// Also support honeypot-templates-server / webclone manifest format:
+					// { "<svc>": { "root": "root", "index": "index.html", "https": ... } }
+					var keyed map[string]webTemplateConfig
+					if json.Unmarshal(raw, &keyed) == nil && len(keyed) > 0 {
+						var chosenKey string
+						var chosen webTemplateConfig
+						if candidate, ok := keyed[code]; ok {
+							chosenKey, chosen = code, candidate
+						} else if len(keyed) == 1 {
+							for k, v := range keyed {
+								chosenKey, chosen = k, v
+							}
+						}
+						if chosenKey != "" && safeRelative(chosenKey) {
+							subDir = chosenKey
+							if chosen.Root != "" && safeRelative(chosen.Root) {
+								rootRel = chosen.Root
+							}
+							if chosen.Index != "" && safeRelative(chosen.Index) {
+								indexName = chosen.Index
+							}
+							if templateBool(chosen.HTTPS) {
+								secure = true
+							}
+						}
+					}
+				}
+			}
+			break
+		}
+	}
+
+	var serveRoot string
+	if rootRel != "" {
+		base := resolvedBundle
+		if subDir != "" {
+			base = filepath.Join(resolvedBundle, filepath.FromSlash(subDir))
+		}
+		candidate := filepath.Join(base, filepath.FromSlash(rootRel))
+		if verified, err := verifyContainedDirNoSymlinkEscape([]string{resolvedBundle}, candidate); err == nil {
+			serveRoot = verified
+		} else {
+			return resolvedWebTemplate{}, fmt.Errorf("web_bundle_dir manifest root escape rejected: %w", err)
+		}
+	} else if info, statErr := os.Lstat(filepath.Join(resolvedBundle, "root")); statErr == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+		serveRoot = filepath.Join(resolvedBundle, "root")
+	} else {
+		serveRoot = resolvedBundle
+	}
+
+	resolvedIndex, err := containedFileExact(serveRoot, indexName)
+	if err != nil {
+		return resolvedWebTemplate{}, fmt.Errorf("web_bundle_dir index %q unavailable: %w", indexName, err)
+	}
+	indexInfo, lstatErr := os.Lstat(resolvedIndex)
+	if lstatErr != nil || indexInfo.Mode()&os.ModeSymlink != 0 || !indexInfo.Mode().IsRegular() {
+		return resolvedWebTemplate{}, errors.New("web_bundle_dir index cannot be a symlink")
+	}
+
+	return resolvedWebTemplate{
+		Code:   code,
+		Root:   serveRoot,
+		Index:  filepath.ToSlash(indexName),
+		Secure: secure,
+	}, nil
+}
+
+func verifyContainedDirNoSymlinkEscape(allowedRoots []string, targetDir string) (string, error) {
+	for _, root := range allowedRoots {
+		if root == "" || !filepath.IsAbs(root) {
+			continue
+		}
+		resolvedRoot, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			continue
+		}
+		rootInfo, err := os.Stat(resolvedRoot)
+		if err != nil || !rootInfo.IsDir() {
+			continue
+		}
+		resolvedTarget, err := filepath.EvalSymlinks(targetDir)
+		if err != nil {
+			continue
+		}
+		rel, err := filepath.Rel(resolvedRoot, resolvedTarget)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		// Walk each relative path component under resolvedRoot to ensure no symlink
+		// was traversed inside the bundles directory itself.
+		cursor := resolvedRoot
+		symlinkClean := true
+		for _, segment := range strings.Split(rel, string(filepath.Separator)) {
+			if segment == "" || segment == "." {
+				continue
+			}
+			cursor = filepath.Join(cursor, segment)
+			info, lstatErr := os.Lstat(cursor)
+			if lstatErr != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+				symlinkClean = false
+				break
+			}
+		}
+		if !symlinkClean {
+			continue
+		}
+		return resolvedTarget, nil
+	}
+	return "", errors.New("directory must be a symlink-free subdirectory under the agent web-bundles root")
+}
+
+func readTemplateFaviconMMH3(root string) int32 {
+	favPath, err := containedFileExact(root, "favicon.ico")
+	if err != nil {
+		return 0
+	}
+	f, err := os.Open(favPath)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, 256<<10+1))
+	if err != nil || len(raw) == 0 || len(raw) > 256<<10 {
+		return 0
+	}
+	return ComputeFaviconMMH3(raw)
+}
+
+func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink Sink, defense *aiDefense, classifier *webActorClassifier, customServer string) {
 	defer r.Body.Close()
 	r, raw := readEvidence(w, r, 64<<10+1)
 	if r == nil {
@@ -221,63 +416,109 @@ func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink
 	if r.TLS != nil {
 		scheme = "https"
 	}
+	templateSource := "honeypot-templates-server"
+	if s.isWebBundle {
+		templateSource = "web_bundle"
+	}
 	rawRequest, bodyBase64 := httpRequestSnapshot(r, raw, truncated)
-	payload := map[string]any{
-		"method": r.Method, "path": r.URL.RequestURI(), "host": r.Host, "scheme": scheme,
-		"user_agent": r.UserAgent(), "headers": r.Header, "body": string(raw), "body_truncated": truncated,
-		"template_code": s.code, "template_source": "honeypot-templates-server",
-		"raw_request": rawRequest,
-	}
-	if bodyBase64 != "" {
-		payload["body"] = "[binary body]"
-		payload["body_base64"] = bodyBase64
-	}
-	attachArtifacts(payload, scheme, r.URL.RequestURI(), string(raw))
-	username, password, token, mechanism := extractHTTPAuth(r, values)
-	if username != "" || password != "" || token != "" {
-		extras := map[string]any{"path": r.URL.Path}
-		if token != "" {
-			extras["token"] = token
+	emitRequest := func(assessment protocol.ClientAssessment) (string, string, string, string) {
+		payload := map[string]any{
+			"method": r.Method, "path": r.URL.RequestURI(), "host": r.Host, "scheme": scheme,
+			"user_agent": r.UserAgent(), "headers": r.Header, "body": string(raw), "body_truncated": truncated,
+			"template_code": s.code, "template_source": templateSource,
+			"raw_request": rawRequest,
 		}
-		attachAuthAttempt(payload, scheme, mechanism, username, password, extras)
+		if s.webBundleSHA != "" {
+			payload["web_bundle_sha256"] = s.webBundleSHA
+		}
+		if bodyBase64 != "" {
+			payload["body"] = "[binary body]"
+			payload["body_base64"] = bodyBase64
+		}
+		attachHTTPForwardedAudit(r, payload)
+		attachArtifacts(payload, scheme, r.URL.RequestURI(), string(raw))
+		username, password, token, mechanism := extractHTTPAuth(r, values)
+		if username != "" || password != "" || token != "" {
+			extras := map[string]any{"path": r.URL.Path}
+			if token != "" {
+				extras["token"] = token
+			}
+			attachAuthAttempt(payload, scheme, mechanism, username, password, extras)
+		}
+
+		ev := protocol.NewEvent("web.request", endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context())), payload, "http", s.code, "web-template")
+		protocol.AttachClientAssessment(&ev, assessment)
+		sink(ev)
+
+		if username != "" || password != "" {
+			credPayload := map[string]any{
+				"username": username, "password": password, "mechanism": mechanism, "path": r.URL.Path,
+				"template_code": s.code, "template_source": templateSource,
+			}
+			if s.webBundleSHA != "" {
+				credPayload["web_bundle_sha256"] = s.webBundleSHA
+			}
+			extras := map[string]any{"path": r.URL.Path}
+			if token != "" {
+				extras["token"] = token
+			}
+			attachAuthAttempt(credPayload, scheme, mechanism, username, password, extras)
+			sink(protocol.NewEvent("web.credential", endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context())), credPayload, "credential", s.code, "web-template"))
+		}
+		return username, password, token, mechanism
 	}
 
-	sink(protocol.NewEvent("web.request", endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context())), payload, "http", s.code, "web-template"))
-
-	if username != "" || password != "" {
-		credPayload := map[string]any{
-			"username": username, "password": password, "mechanism": mechanism, "path": r.URL.Path,
-			"template_code": s.code, "template_source": "honeypot-templates-server",
-		}
-		extras := map[string]any{"path": r.URL.Path}
-		if token != "" {
-			extras["token"] = token
-		}
-		attachAuthAttempt(credPayload, scheme, mechanism, username, password, extras)
-		sink(protocol.NewEvent("web.credential", endpoint(remoteAddr(r.RemoteAddr)), endpoint(localAddr(r.Context())), credPayload, "credential", s.code, "web-template"))
+	if classifier.HandleControlRoute(w, r, raw, sink, func(ca protocol.ClientAssessment) {
+		_, _, _, _ = emitRequest(ca)
+	}) {
+		return
 	}
+
+	assessment := classifier.AssessRequest(r)
+	username, password, token, _ := emitRequest(assessment)
 
 	if defense.limit(w, r, raw, sink) {
 		return
 	}
 
-	asset, matched, err := s.resolveRequestAsset(r)
-	if err != nil {
-		if !matched && r.Method != http.MethodGet && r.Method != http.MethodHead && isXHRJSONRequest(r) {
-			writeUnmatchedXHRJSON(w, r)
+	if classifier != nil && classifier.enableCrawlerTrap && r.URL.Path == "/robots.txt" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		var existingRobots []byte
+		if robotsFile, err := containedFileExact(s.template.Root, "robots.txt"); err == nil {
+			existingRobots, _ = os.ReadFile(robotsFile)
+		}
+		if classifier.ServeRobotsTxt(w, r, existingRobots) {
 			return
 		}
-		http.NotFound(w, r)
+	}
+
+	hasAuth := username != "" || password != "" || token != ""
+	asset, matched, err := s.resolveRequestAsset(r)
+	if err != nil {
+		if !matched && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			if isWebAuthMutation(r, hasAuth) {
+				writeWebTemplateAuthFailure(w, r, s.code)
+			} else {
+				writeWebTemplateProbeError(w, r, s.code)
+			}
+			return
+		}
+		writeWebTemplateProbeError(w, r, s.code)
 		return
 	}
-	if !matched && r.Method != http.MethodGet && r.Method != http.MethodHead && isXHRJSONRequest(r) {
-		writeUnmatchedXHRJSON(w, r)
-		return
+	if !matched && r.Method != http.MethodGet && r.Method != http.MethodHead {
+		if !isWebAuthMutation(r, hasAuth) {
+			writeWebTemplateProbeError(w, r, s.code)
+			return
+		}
+		if isStructuredMutationRequest(r) {
+			writeWebTemplateAuthFailure(w, r, s.code)
+			return
+		}
 	}
 
 	file, err := os.Open(asset)
 	if err != nil {
-		http.NotFound(w, r)
+		writeWebTemplateProbeError(w, r, s.code)
 		return
 	}
 	defer file.Close()
@@ -286,13 +527,16 @@ func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink
 	var headBuf [512]byte
 	n, readErr := io.ReadFull(file, headBuf[:])
 	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
-		http.NotFound(w, r)
+		writeWebTemplateProbeError(w, r, s.code)
 		return
 	}
 	head := headBuf[:n]
 
 	response := readWebTemplateResponse(asset + ".res")
-	copyWebTemplateHeaders(w.Header(), response.Headers, r)
+	copyWebTemplateHeaders(w.Header(), response.Headers, r, s.stripPoweredBy)
+	if customServer != "" && w.Header().Get("Server") == "" {
+		w.Header().Set("Server", customServer)
+	}
 	if w.Header().Get("Content-Type") == "" {
 		contentType := inferWebAssetContentType(asset, head)
 		if strings.Contains(strings.ToLower(contentType), "charset=utf-8") {
@@ -302,12 +546,28 @@ func (s *WebTemplateService) handle(w http.ResponseWriter, r *http.Request, sink
 		}
 		w.Header().Set("Content-Type", contentType)
 	}
-	if statErr == nil {
-		w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
-	}
 	status := response.Status
 	if status < 200 || status > 599 {
 		status = http.StatusOK
+	}
+
+	contentTypeLower := strings.ToLower(w.Header().Get("Content-Type"))
+	if classifier.EnabledHTMLInjection() && status == http.StatusOK && strings.Contains(contentTypeLower, "text/html") && (statErr != nil || info.Size() <= maxHTMLInjectBytes) {
+		rest, _ := io.ReadAll(io.LimitReader(file, maxHTMLInjectBytes))
+		fullBody := make([]byte, 0, len(head)+len(rest))
+		fullBody = append(fullBody, head...)
+		fullBody = append(fullBody, rest...)
+		injected := classifier.InjectHTML(fullBody)
+		w.Header().Set("Content-Length", strconv.Itoa(len(injected)))
+		w.WriteHeader(status)
+		if r.Method != http.MethodHead {
+			_, _ = w.Write(injected)
+		}
+		return
+	}
+
+	if statErr == nil {
+		w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 	}
 	w.WriteHeader(status)
 	if r.Method != http.MethodHead {
@@ -330,15 +590,6 @@ func isXHRJSONRequest(r *http.Request) bool {
 	return strings.Contains(accept, "application/json") || strings.Contains(contentType, "application/json")
 }
 
-func writeUnmatchedXHRJSON(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Content-Length", strconv.Itoa(len(unmatchedWebMutationJSON)))
-	w.WriteHeader(http.StatusOK)
-	if r.Method != http.MethodHead {
-		_, _ = io.WriteString(w, unmatchedWebMutationJSON)
-	}
-}
-
 func isBlockedWebTemplatePath(rawPath string) bool {
 	if strings.ContainsRune(rawPath, '\x00') {
 		return true
@@ -346,8 +597,10 @@ func isBlockedWebTemplatePath(rawPath string) bool {
 	normalized := strings.ReplaceAll(rawPath, "\\", "/")
 	cleaned := path.Clean("/" + normalized)
 	lower := strings.ToLower(cleaned)
-	if strings.HasSuffix(lower, ".req") || strings.HasSuffix(lower, ".res") {
-		return true
+	for _, suffix := range []string{".req", ".res", ".readme", ".md", ".bak", ".old", ".swp", ".orig", ".tmp"} {
+		if strings.HasSuffix(lower, suffix) {
+			return true
+		}
 	}
 	for part := range strings.SplitSeq(strings.Trim(cleaned, "/"), "/") {
 		switch strings.ToLower(part) {
@@ -364,7 +617,7 @@ func (s *WebTemplateService) resolveRequestAsset(r *http.Request) (string, bool,
 		return "", false, os.ErrNotExist
 	}
 	isRead := r.Method == http.MethodGet || r.Method == http.MethodHead
-	xhrJSON := !isRead && isXHRJSONRequest(r)
+	xhrJSON := !isRead && isStructuredMutationRequest(r)
 
 	var candidates []string
 	seen := make(map[string]bool)
@@ -627,11 +880,15 @@ func readWebTemplateResponse(file string) webTemplateResponse {
 	return result
 }
 
-func copyWebTemplateHeaders(destination http.Header, source map[string]string, request *http.Request) {
+func copyWebTemplateHeaders(destination http.Header, source map[string]string, request *http.Request, stripPoweredBy bool) {
 	for name, value := range source {
 		switch strings.ToLower(name) {
 		case "content-length", "content-encoding", "transfer-encoding", "connection", "date":
 			continue
+		case "x-powered-by":
+			if stripPoweredBy {
+				continue
+			}
 		case "location":
 			if parsed, err := url.Parse(value); err == nil && parsed.IsAbs() {
 				value = parsed.RequestURI()

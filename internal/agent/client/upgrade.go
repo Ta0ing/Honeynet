@@ -123,6 +123,7 @@ func (c *Client) applyRules(session *wsSession, envelope wsEnvelope) error {
 
 // checkServices is called with r.mu held. An empty current runtime only counts
 // as ready after an explicit complete snapshot with no running targets.
+// edge_lite nodes deliberately disable local pots and are exempt from pot checks.
 func (r *upgradeReadiness) checkServices(c *Client) error {
 	switch {
 	case !r.connected:
@@ -131,6 +132,8 @@ func (r *upgradeReadiness) checkServices(c *Client) error {
 		return fmt.Errorf("apply detection rules: %w", r.rulesErr)
 	case r.health.RuleDigest == "":
 		return errors.New("waiting for detection rules")
+	case c.effectiveRole() == protocol.AgentRoleEdgeLite || c.runtime == nil:
+		return nil
 	case r.potsErr != nil:
 		return r.potsErr
 	case r.health.RunningPots == nil:
@@ -145,17 +148,19 @@ func (r *upgradeReadiness) probe(c *Client, baseline *agentupdate.Health) error 
 	if err := r.checkServices(c); err != nil {
 		return err
 	}
-	statuses := c.runtime.Statuses()
-	running := make([]string, 0, len(statuses))
-	for _, item := range statuses {
-		if item["status"] != "running" {
-			return fmt.Errorf("pot %s is %s", item["id"], item["status"])
+	if c.runtime != nil && c.effectiveRole() != protocol.AgentRoleEdgeLite {
+		statuses := c.runtime.Statuses()
+		running := make([]string, 0, len(statuses))
+		for _, item := range statuses {
+			if item["status"] != "running" {
+				return fmt.Errorf("pot %s is %s", item["id"], item["status"])
+			}
+			running = append(running, item["id"])
 		}
-		running = append(running, item["id"])
-	}
-	slices.Sort(running)
-	if !slices.Equal(running, r.health.RunningPots) {
-		return errors.New("active listeners differ from running pot targets")
+		slices.Sort(running)
+		if !slices.Equal(running, r.health.RunningPots) {
+			return errors.New("active listeners differ from running pot targets")
+		}
 	}
 	err := c.queue.CheckReady()
 	r.health.QueueReady = err == nil

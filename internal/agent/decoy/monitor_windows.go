@@ -64,7 +64,7 @@ type winSingleMonitor struct {
 	once    sync.Once
 }
 
-func newFileMonitor(path string, callback func(string)) (fileMonitor, error) {
+func newFileMonitor(path string, callback func(string, *AccessActor)) (fileMonitor, error) {
 	if callback == nil {
 		return nil, errors.New("decoy callback is required")
 	}
@@ -74,7 +74,7 @@ func newFileMonitor(path string, callback func(string)) (fileMonitor, error) {
 	if base == "" || base == "." || base == string(filepath.Separator) {
 		return nil, errors.New("invalid decoy file path")
 	}
-	dirKey, watchID, err := defaultWinHub.add(dir, base, callback)
+	dirKey, watchID, err := defaultWinHub.add(dir, base, func(action string) { callback(action, nil) })
 	if err != nil {
 		return nil, err
 	}

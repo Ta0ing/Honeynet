@@ -1,12 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Descriptions, Form, Grid, Input, InputNumber, Message, Modal, Popconfirm, Select, Space, Table, Tag, Typography } from '@arco-design/web-react';
-import { IconDelete, IconEdit, IconPlus, IconRefresh, IconStorage } from '@arco-design/web-react/icon';
+import { IconCopy, IconDelete, IconEdit, IconPlus, IconRefresh, IconStorage } from '@arco-design/web-react/icon';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { api, errorMessage, formatTime } from '../api';
 import PageHeader from '../components/PageHeader';
 import RiskTag from '../components/RiskTag';
-import { eventTypeLabel } from '../presentation';
+import { copyText, eventTypeLabel } from '../presentation';
 import { useAuth } from '../store';
 import { usePlatformBranding } from '../branding';
 
@@ -21,6 +21,8 @@ const channelTypes = [
 ];
 const typeLabels = Object.fromEntries(channelTypes.map((item) => [item.value, item.label]));
 const deliveryColors: Record<string, string> = { sent: 'green', pending: 'blue', sending: 'arcoblue', retrying: 'orange', failed: 'red', skipped: 'gray' };
+const deliveryLabels: Record<string, string> = { sent: '已发送', pending: '等待发送', sending: '发送中', retrying: '重试中', failed: '发送失败', skipped: '已跳过' };
+const roleLabels: Record<string, string> = { admin: '管理员', operator: '运营人员', viewer: '只读用户' };
 
 type EngineState = 'healthy' | 'degraded' | 'disabled' | 'unknown';
 type EngineView = {
@@ -138,13 +140,37 @@ export default function System() {
   const [savingRule, setSavingRule] = useState(false);
   const [userModal, setUserModal] = useState(false);
   const [editingUser, setEditingUser] = useState<any>();
+  const [deliveryPage, setDeliveryPage] = useState(1);
+  const [deliveryPageSize, setDeliveryPageSize] = useState(20);
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditPageSize, setAuditPageSize] = useState(20);
+  const deliveriesCardRef = useRef<HTMLDivElement>(null);
+  const [deliveriesVisible, setDeliveriesVisible] = useState(() => typeof IntersectionObserver === 'undefined');
   const [form] = Form.useForm();
   const [userForm] = Form.useForm();
+  useEffect(() => {
+    const el = deliveriesCardRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => setDeliveriesVisible(Boolean(entries[0]?.isIntersecting)),
+      { threshold: 0.01 },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const users = useQuery<any[]>({ queryKey: ['users'], queryFn: () => api.get('/users'), enabled: role === 'admin' });
-  const auditLogs = useQuery<any>({ queryKey: ['audit-logs'], queryFn: () => api.get('/audit-logs?page_size=50'), enabled: role === 'admin' });
+  const auditLogs = useQuery<any>({
+    queryKey: ['audit-logs', auditPage, auditPageSize],
+    queryFn: ({ signal }) => api.get('/audit-logs', { params: { page: auditPage, page_size: auditPageSize }, signal }),
+    enabled: role === 'admin',
+  });
   const rules = useQuery<any[]>({ queryKey: ['rules'], queryFn: () => api.get('/alert-rules') });
   const channels = useQuery<any[]>({ queryKey: ['alert-channels'], queryFn: () => api.get('/alert-channels') });
-  const deliveries = useQuery<any>({ queryKey: ['alert-deliveries'], queryFn: () => api.get('/alert-deliveries?page_size=30'), refetchInterval: 5000 });
+  const deliveries = useQuery<any>({
+    queryKey: ['alert-deliveries', deliveryPage, deliveryPageSize],
+    queryFn: ({ signal }) => api.get('/alert-deliveries', { params: { page: deliveryPage, page_size: deliveryPageSize }, signal }),
+    refetchInterval: deliveriesVisible ? 5_000 : false,
+  });
   const system = useQuery<any>({ queryKey: ['dashboard', 'summary'], queryFn: () => api.get('/dashboard/summary') });
   const analytics = useQuery<any>({
     queryKey: ['analytics', 'status'],
@@ -272,7 +298,7 @@ export default function System() {
   const deliveryColumns: any[] = [
     { title: '时间', dataIndex: 'created_at', render: formatTime, width: 180 },
     { title: '通道', render: (_: any, row: any) => <div>{row.channel_name}<br /><Typography.Text type="secondary">{typeLabels[row.channel_type] || row.channel_type}</Typography.Text></div> },
-    { title: '状态', dataIndex: 'status', render: (value: string) => <Tag color={deliveryColors[value] || 'gray'}>{value}</Tag> },
+    { title: '状态', dataIndex: 'status', render: (value: string) => <Tag color={deliveryColors[value] || 'gray'}>{deliveryLabels[value] || value}</Tag> },
     { title: '尝试', dataIndex: 'attempt', width: 80 },
     { title: '结果', dataIndex: 'last_error', render: (value: string, row: any) => value ? <Typography.Text type="secondary" ellipsis={{ showTooltip: true }}>{value}</Typography.Text> : formatTime(row.delivered_at) },
     { title: '操作', width: 90, render: (_: any, row: any) => ['failed', 'skipped'].includes(row.status) && role !== 'viewer' ? <Button type="text" onClick={() => retryDelivery.mutate(row.id)}>重试</Button> : null },
@@ -280,7 +306,7 @@ export default function System() {
   const userColumns: any[] = [
     { title: '用户名', dataIndex: 'username', render: (value: string, row: any) => <Space><Typography.Text bold>{value}</Typography.Text>{row.id === authUser?.id && <Tag color="blue">当前账号</Tag>}</Space> },
     { title: '显示名称', dataIndex: 'display_name', render: (value: string) => value || '—' },
-    { title: '角色', dataIndex: 'role', render: (value: string) => <Tag color={value === 'admin' ? 'red' : value === 'operator' ? 'arcoblue' : 'gray'}>{value === 'admin' ? '管理员' : value === 'operator' ? '运营人员' : '只读用户'}</Tag> },
+    { title: '角色', dataIndex: 'role', render: (value: string) => <Tag color={value === 'admin' ? 'red' : value === 'operator' ? 'arcoblue' : 'gray'}>{roleLabels[value] || value}</Tag> },
     { title: '状态', render: (_: any, row: any) => row.locked_until && new Date(row.locked_until) > new Date() ? <Tag color="orange">登录锁定</Tag> : <Tag color={row.enabled ? 'green' : 'red'}>{row.enabled ? '启用' : '禁用'}</Tag> },
     { title: '最后登录', dataIndex: 'last_login_at', render: (value: string) => value ? formatTime(value) : '从未登录' },
     { title: '操作', width: 130, render: (_: any, row: any) => <Space><Button type="text" icon={<IconEdit />} onClick={() => openUser(row)}>编辑</Button>{row.id !== authUser?.id && <Popconfirm title="删除账号会立即撤销其所有会话，确认继续？" onOk={() => deleteUser.mutate(row.id)}><Button type="text" status="danger" icon={<IconDelete />} /></Popconfirm>}</Space> },
@@ -294,7 +320,7 @@ export default function System() {
   ];
 
   return <>
-    <PageHeader title="系统管理" description="双引擎运行状态、账号权限、告警规则与外发通道配置" />
+    <PageHeader title="账号与系统" description="查看数据库运行状态、管理平台账号权限、配置告警通知渠道并查阅审计日志。" />
     <Card title="数据引擎" className="engine-overview" extra={<Button type="text" icon={<IconRefresh />} loading={system.isFetching || analytics.isFetching} onClick={() => { system.refetch(); analytics.refetch(); }}>刷新状态</Button>}>
       <Alert type="info" content="业务数据引擎只管理节点、规则、告警流程等业务数据；安全分析引擎专门承载蜜罐攻击事件与分析数据，两个引擎职责相互隔离。" />
       <Grid.Row gutter={[16, 16]}>
@@ -321,7 +347,50 @@ export default function System() {
         <div className="detail-row"><span>IP 归属地</span><Tag color={system.data?.geoip_enabled ? 'green' : 'gray'}>{system.data?.geoip_enabled ? 'IPIP 城市库' : '未启用'}</Tag></div>
         <div className="detail-row"><span>实时通道</span><Tag color="green">WebSocket</Tag></div>
         <div className="detail-row"><span>告警投递</span><Tag color="purple">持久化重试</Tag></div>
-        <div className="detail-row"><span>当前权限</span><Tag>{role}</Tag></div>
+        <div className="detail-row"><span>当前权限</span><Tag>{role ? (roleLabels[role] || role) : '—'}</Tag></div>
+      </Card>
+      <Card title="OpenMetrics 可观测性 (/metrics)" className="panel-card">
+        <Descriptions
+          border
+          size="small"
+          column={1}
+          data={[
+            { label: '暴露端点', value: <Typography.Text code copyable>GET /metrics</Typography.Text> },
+            { label: '访问鉴权', value: '回环地址 (127.0.0.1 / ::1) 直接放行；外部采集需配置 observability.metrics_token (HONEYPOT_METRICS_TOKEN) 并携带 Authorization: Bearer <token>，未配置时 fail-closed 返回 403。' },
+            {
+              label: '核心指标族',
+              value: (
+                <Space size={4} wrap>
+                  {[
+                    'honeynet_ingest_wal_used_bytes',
+                    'honeynet_ingest_ack_latency_seconds',
+                    'honeynet_agent_queued_events',
+                    'honeynet_clickhouse_batch_size',
+                    'honeynet_vault_used_bytes',
+                    'honeynet_episodes_active',
+                    'honeynet_signal_convergence_ratio',
+                    'honeynet_response_leases_active',
+                    'honeynet_bgp_peers_state',
+                  ].map((metricName) => (
+                    <Tag key={metricName} size="small" color="arcoblue">{metricName}</Tag>
+                  ))}
+                </Space>
+              ),
+            },
+          ]}
+        />
+        <div className="code-block" style={{ marginTop: 12, paddingRight: 44 }}>
+          {`curl -fsS -H "Authorization: Bearer <METRICS_TOKEN>" "${typeof window !== 'undefined' ? window.location.origin : 'https://<server>'}/metrics"`}
+          <Button
+            type="text"
+            icon={<IconCopy />}
+            aria-label="复制 /metrics 抓取命令"
+            onClick={() => void copyText(
+              `curl -fsS -H "Authorization: Bearer <METRICS_TOKEN>" "${typeof window !== 'undefined' ? window.location.origin : 'https://<server>'}/metrics"`,
+              '/metrics 采集命令已复制',
+            )}
+          />
+        </div>
       </Card></Grid.Col>
     </Grid.Row>
 
@@ -329,11 +398,59 @@ export default function System() {
       <Typography.Paragraph type="secondary">规则未指定通道时，发送到已启用的普通通道。SOAR 需单独启用并在规则中明确选择。</Typography.Paragraph>
       <Table rowKey="id" pagination={false} loading={channels.isLoading} data={channels.data || []} columns={channelColumns} scroll={{ x: 820 }} />
     </Card>
-    <Card title="最近投递记录" className="panel-card" extra={<Button type="text" icon={<IconRefresh />} onClick={() => deliveries.refetch()}>刷新</Button>}>
-      <Table rowKey="id" loading={deliveries.isLoading} data={deliveries.data?.items || []} columns={deliveryColumns} pagination={false} scroll={{ x: 760 }} />
-    </Card>
+    <div ref={deliveriesCardRef}>
+      <Card title="最近投递记录" className="panel-card" extra={<Button type="text" icon={<IconRefresh />} onClick={() => deliveries.refetch()}>刷新</Button>}>
+        <Table
+          rowKey="id"
+          loading={deliveries.isLoading}
+          data={deliveries.data?.items || []}
+          columns={deliveryColumns}
+          pagination={{
+            current: deliveryPage,
+            pageSize: deliveryPageSize,
+            total: Number(deliveries.data?.total || 0),
+            sizeCanChange: true,
+            sizeOptions: [10, 20, 50, 100],
+            onChange: (nextPage, nextSize) => {
+              if (nextSize !== deliveryPageSize) {
+                setDeliveryPageSize(nextSize);
+                setDeliveryPage(1);
+              } else {
+                setDeliveryPage(nextPage);
+              }
+            },
+          }}
+          scroll={{ x: 760 }}
+        />
+      </Card>
+    </div>
     {role === 'admin' && <Card title="系统账号" className="panel-card" extra={<Button type="primary" icon={<IconPlus />} onClick={() => openUser()}>新建账号</Button>}><Alert type="info" content="账号禁用、角色或密码变更会立即撤销该账号的 HTTP Token 与已连接 WebSocket。" style={{ marginBottom: 12 }} /><Table rowKey="id" pagination={false} loading={users.isLoading} data={users.data || []} columns={userColumns} scroll={{ x: 860 }} /></Card>}
-    {role === 'admin' && <Card title="操作审计" className="panel-card" extra={<Button type="text" icon={<IconRefresh />} loading={auditLogs.isFetching} onClick={() => auditLogs.refetch()}>刷新</Button>}><Table rowKey="id" loading={auditLogs.isLoading} data={auditLogs.data?.items || []} columns={auditColumns} pagination={{ pageSize: 20 }} scroll={{ x: 980 }} /></Card>}
+    {role === 'admin' && (
+      <Card title="操作审计" className="panel-card" extra={<Button type="text" icon={<IconRefresh />} loading={auditLogs.isFetching} onClick={() => auditLogs.refetch()}>刷新</Button>}>
+        <Table
+          rowKey="id"
+          loading={auditLogs.isLoading}
+          data={auditLogs.data?.items || []}
+          columns={auditColumns}
+          pagination={{
+            current: auditPage,
+            pageSize: auditPageSize,
+            total: Number(auditLogs.data?.total || 0),
+            sizeCanChange: true,
+            sizeOptions: [10, 20, 50, 100],
+            onChange: (nextPage, nextSize) => {
+              if (nextSize !== auditPageSize) {
+                setAuditPageSize(nextSize);
+                setAuditPage(1);
+              } else {
+                setAuditPage(nextPage);
+              }
+            },
+          }}
+          scroll={{ x: 980 }}
+        />
+      </Card>
+    )}
 
     <Modal title={editingChannel ? '编辑告警通道' : '新建告警通道'} visible={channelModal} onCancel={() => setChannelModal(false)} onOk={() => saveChannel.mutate()} confirmLoading={saveChannel.isPending} style={{ width: 'min(620px, calc(100vw - 24px))' }}>
       <Form form={form} layout="vertical" autoComplete="off">

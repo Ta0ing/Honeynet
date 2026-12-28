@@ -9,7 +9,7 @@ import { extractInterfaceIPs } from '../domains';
 import { preferredNodeAddress } from '../presentation';
 
 const coherenceStatusMeta: Record<string, { label: string; color: string }> = {
-  coherent: { label: '人格一致', color: 'green' },
+  coherent: { label: '特征一致', color: 'green' },
   warning: { label: '存在告警', color: 'orange' },
   contradictory: { label: '指纹矛盾', color: 'red' },
 };
@@ -78,7 +78,7 @@ export default function PersonaProfilesDrawer({
 
   const personaItems: any[] = personas.data?.items || [];
   const activePersona = personaItems.find((p) => p.id === (selectedPersonaID || personaItems[0]?.id));
-  const nodeItems: any[] = (nodes.data?.items || []).filter((n: any) => n.status !== 'revoked');
+  const nodeItems: any[] = (nodes.data?.items || []).filter((n: any) => n.status !== 'revoked' && n.status !== 'quarantined');
   const selectedNode = nodeItems.find((n) => n.id === watchNodeID);
 
   const bindIPOptions = useMemo(() => {
@@ -96,7 +96,7 @@ export default function PersonaProfilesDrawer({
     mutationFn: async (dryRun: boolean) => {
       const v = await form.validate();
       const personaID = selectedPersonaID || personaItems[0]?.id;
-      if (!personaID) throw new Error('请选择主机人格模板');
+      if (!personaID) throw new Error('请选择主机指纹配置');
       const rawBind = String(v.bind_ip || '').trim();
       const bindIP = !rawBind || rawBind === '0.0.0.0' || rawBind === '::' ? undefined : rawBind;
       return api.post<unknown, any>('/personas/apply', {
@@ -113,9 +113,9 @@ export default function PersonaProfilesDrawer({
     onSuccess: (res, dryRun) => {
       setApplyResult(res);
       if (dryRun) {
-        Message.info(`预校验完成：预计一致性评分 ${res?.coherence_score ?? '—'}`);
+        Message.info(`模拟校验完成：预计一致性评分 ${res?.coherence_score ?? '—'}`);
       } else {
-        Message.success('主机人格已下发至节点');
+        Message.success('主机指纹配置已下发至节点');
         void client.invalidateQueries({ queryKey: ['personas'] });
         onApplied();
       }
@@ -125,7 +125,7 @@ export default function PersonaProfilesDrawer({
       if (code === 'PORT_CONFLICT') {
         Message.error('目标节点存在端口冲突，请调整已有实例或启用替换现有实例');
       } else if (code === 'SERVICE_UNSUPPORTED' || code === 'NODE_CAPABILITIES_UNKNOWN') {
-        Message.error('目标节点缺少该人格所需的蜜罐服务能力，请核对 Agent 版本');
+        Message.error('目标节点缺少该指纹配置所需的蜜罐服务，请核对 Agent 版本');
       } else {
         Message.error(errorMessage(err));
       }
@@ -138,19 +138,19 @@ export default function PersonaProfilesDrawer({
   return <Drawer
     className="persona-drawer"
     width={760}
-    title="主机人格编排与反指纹一致性巡检"
+    title="主机指纹配置"
     visible={visible}
     footer={null}
     onCancel={onClose}
     unmountOnExit
   >
     <Tabs activeTab={tab} onChange={(k) => setTab(k as 'catalog' | 'coherence')} className="view-tabs">
-      <Tabs.TabPane key="catalog" title={`内置主机人格（${personaItems.length}）`} />
-      <Tabs.TabPane key="coherence" title={`反指纹一致性巡检${coherenceSummary?.contradictory_nodes ? ` (${coherenceSummary.contradictory_nodes} 冲突)` : ''}`} />
+      <Tabs.TabPane key="catalog" title={`内置指纹配置（${personaItems.length}）`} />
+      <Tabs.TabPane key="coherence" title={`指纹一致性检查${coherenceSummary?.contradictory_nodes ? ` (${coherenceSummary.contradictory_nodes} 项冲突)` : ''}`} />
     </Tabs>
 
     {tab === 'catalog' && <div className="persona-stack">
-      {personas.isError && <Alert type="warning" content="主机人格目录暂不可用。" />}
+      {personas.isError && <Alert type="warning" content="主机指纹配置目录暂不可用。" />}
       <div className="persona-grid">
         {personaItems.map((persona) => {
           const isSelected = (selectedPersonaID || personaItems[0]?.id) === persona.id;
@@ -170,7 +170,7 @@ export default function PersonaProfilesDrawer({
             <div className="persona-card-meta">
               {persona.tls_profile && <Tag size="small">TLS: {persona.tls_profile}</Tag>}
               <Tag size="small">{persona.recommended_pots?.length || 0} 个蜜罐服务</Tag>
-              {persona.recommended_decoys?.length > 0 && <Tag size="small" color="gold">{persona.recommended_decoys.length} 个联动蜜饵</Tag>}
+              {persona.recommended_decoys?.length > 0 && <Tag size="small" color="gold">{persona.recommended_decoys.length} 个联动诱饵</Tag>}
             </div>
           </button>;
         })}
@@ -182,13 +182,13 @@ export default function PersonaProfilesDrawer({
             <Typography.Title heading={6} style={{ margin: 0 }}>{activePersona.name}</Typography.Title>
             {activePersona.ssh_banner && <Typography.Text type="secondary" code>{activePersona.ssh_banner}</Typography.Text>}
           </div>
-          {activePersona.tls_profile && <Tag color="arcoblue">TLS 画像：{activePersona.tls_profile}</Tag>}
+          {activePersona.tls_profile && <Tag color="arcoblue">TLS 特征：{activePersona.tls_profile}</Tag>}
         </div>
         <div className="persona-pots-preview">
           {(activePersona.recommended_pots || []).map((pot: any, idx: number) => <div key={`${pot.service_code}-${idx}`} className="persona-pot-chip">
             <strong>{pot.name}</strong>
             <span>{pot.service_code.toUpperCase()} · :{pot.port}</span>
-            {pot.config?.stateful_sandbox && <Tag size="small" color="green">CoW 状态沙箱</Tag>}
+            {pot.config?.stateful_sandbox && <Tag size="small" color="green">会话沙箱</Tag>}
           </div>)}
         </div>
 
@@ -208,7 +208,7 @@ export default function PersonaProfilesDrawer({
             <Form.Item label="目标部署节点" field="node_id" rules={[{ required: true, message: '请选择目标节点' }]}>
               <Select
                 showSearch
-                placeholder="选择承载该主机人格的节点"
+                placeholder="选择承载该指纹配置的节点"
                 onChange={(v) => setTargetNodeID(v || '')}
                 options={nodeItems.map((n) => ({ label: `${n.name} (${preferredNodeAddress(n) || n.id})`, value: n.id }))}
               />
@@ -221,22 +221,22 @@ export default function PersonaProfilesDrawer({
             <Form.Item label="自动启动实例" field="auto_start" triggerPropName="checked" style={{ marginBottom: 0 }}>
               <Switch size="small" />
             </Form.Item>
-            <Form.Item label="部署推荐染色蜜饵" field="deploy_decoys" triggerPropName="checked" style={{ marginBottom: 0 }}>
+            <Form.Item label="部署推荐诱饵" field="deploy_decoys" triggerPropName="checked" style={{ marginBottom: 0 }}>
               <Switch size="small" />
             </Form.Item>
             <Form.Item label="覆盖冲突端口实例" field="replace_existing" triggerPropName="checked" style={{ marginBottom: 0 }}>
               <Switch size="small" />
             </Form.Item>
           </Space>
-          {watchDeployDecoys && <Form.Item label="染色蜜饵指向目标蜜罐（可选）" field="canary_target_pot_id">
+          {watchDeployDecoys && <Form.Item label="追踪令牌指向目标蜜罐（可选）" field="canary_target_pot_id">
             <Select allowClear showSearch placeholder="默认自动关联本次创建的蜜罐" options={(pots.data?.items || []).map((p: any) => ({ label: `${p.name} (${p.service_code}:${p.port})`, value: p.id }))} />
           </Form.Item>}
           <Space wrap>
             <Button type="primary" icon={<IconSafe />} loading={applyPersona.isPending} onClick={() => applyPersona.mutate(false)}>
-              应用画像至节点
+              应用至节点
             </Button>
             <Button loading={applyPersona.isPending} onClick={() => applyPersona.mutate(true)}>
-              预校验 (Dry-Run)
+              模拟校验
             </Button>
           </Space>
         </Form>}
@@ -244,9 +244,9 @@ export default function PersonaProfilesDrawer({
         {applyResult && <Alert
           style={{ marginTop: 14 }}
           type={applyResult.warnings?.length ? 'warning' : 'success'}
-          title={applyResult.dry_run ? `预校验通过 · 一致性评分 ${applyResult.coherence_score ?? 100}` : `已应用人格 · 一致性评分 ${applyResult.coherence_score ?? 100}`}
+          title={applyResult.dry_run ? `模拟校验通过 · 一致性评分 ${applyResult.coherence_score ?? 100}` : `已应用配置 · 一致性评分 ${applyResult.coherence_score ?? 100}`}
           content={<div style={{ display: 'grid', gap: 4 }}>
-            <span>预计/已创建蜜罐 {applyResult.applied_pots?.length ?? 0} 个 · 蜜饵 {applyResult.applied_decoys?.length ?? 0} 个 · 染色信标 {applyResult.created_breadcrumbs?.length ?? 0} 条</span>
+            <span>预计/已创建蜜罐 {applyResult.applied_pots?.length ?? 0} 个 · 诱饵 {applyResult.applied_decoys?.length ?? 0} 个 · 追踪令牌 {applyResult.created_breadcrumbs?.length ?? 0} 条</span>
             {Array.isArray(applyResult.warnings) && applyResult.warnings.map((w: string, i: number) => <span key={i}>{w}</span>)}
           </div>}
         />}
@@ -262,11 +262,11 @@ export default function PersonaProfilesDrawer({
           <Tag color="red">矛盾 {coherenceSummary?.contradictory_nodes ?? 0}</Tag>
           {typeof coherenceSummary?.average_score === 'number' && <Tag color="arcoblue">平均评分 {coherenceSummary.average_score}</Tag>}
         </Space>
-        <Button size="small" icon={<IconRefresh />} loading={coherence.isFetching} onClick={() => void coherence.refetch()}>重新巡检</Button>
+        <Button size="small" icon={<IconRefresh />} loading={coherence.isFetching} onClick={() => void coherence.refetch()}>重新检查</Button>
       </div>
-      {coherence.isError && <Alert type="warning" content="一致性巡检结果暂不可用。" />}
+      {coherence.isError && <Alert type="warning" content="指纹一致性检查结果暂不可用。" />}
       {coherenceItems.length === 0 && !coherence.isLoading
-        ? <Empty description="暂无节点反指纹巡检记录" />
+        ? <Empty description="暂无节点指纹一致性检查记录" />
         : coherenceItems.map((item) => {
           const meta = coherenceStatusMeta[item.status] || { label: item.status || '未知', color: 'gray' };
           return <div key={`${item.node_id}:${item.bind_ip || '*'}`} className={`persona-coherence-card status-${item.status}`}>
@@ -282,7 +282,7 @@ export default function PersonaProfilesDrawer({
                 setTargetNodeID(item.node_id);
                 setTargetBindIP(item.bind_ip || '0.0.0.0');
                 setTab('catalog');
-              }}>编排人格修复</Button>}
+              }}>一键对齐配置</Button>}
             </div>
             {Array.isArray(item.findings) && item.findings.length > 0 && <div className="persona-findings">
               {item.findings.map((f: any, idx: number) => <div key={`${f.code}-${idx}`} className="persona-finding">
@@ -295,7 +295,7 @@ export default function PersonaProfilesDrawer({
             </div>}
           </div>;
         })}
-      {coherence.data?.observed_at && <Typography.Text type="secondary">巡检时间：{formatTime(coherence.data.observed_at)}</Typography.Text>}
+      {coherence.data?.observed_at && <Typography.Text type="secondary">检查时间：{formatTime(coherence.data.observed_at)}</Typography.Text>}
     </div>}
   </Drawer>;
 }

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -24,13 +25,46 @@ type wsClient struct {
 }
 
 type Hub struct {
-	mu      sync.RWMutex
-	clients map[*wsClient]struct{}
+	mu          sync.RWMutex
+	clients     map[*wsClient]struct{}
+	onBroadcast func(topic string, payload any)
 }
 
 func NewHub() *Hub { return &Hub{clients: make(map[*wsClient]struct{})} }
 
+// SetBroadcastHook registers a callback invoked on every local Broadcast call
+// (used by HACoordinator to replicate console events across replicas).
+// BroadcastLocal deliberately bypasses this hook to prevent replica relay loops.
+func (h *Hub) SetBroadcastHook(fn func(topic string, payload any)) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.onBroadcast = fn
+	h.mu.Unlock()
+}
+
+// Broadcast sends a message to local WebSocket clients and forwards it to the
+// configured cross-replica broadcast hook, if any.
 func (h *Hub) Broadcast(messageType string, payload any) {
+	if h == nil {
+		return
+	}
+	h.BroadcastLocal(messageType, payload)
+	h.mu.RLock()
+	hook := h.onBroadcast
+	h.mu.RUnlock()
+	if hook != nil {
+		hook(messageType, payload)
+	}
+}
+
+// BroadcastLocal delivers a message solely to clients connected to this server
+// process without invoking the replication hook.
+func (h *Hub) BroadcastLocal(messageType string, payload any) {
+	if h == nil {
+		return
+	}
 	data, err := json.Marshal(WSMessage{Type: messageType, Payload: payload, TS: time.Now().Unix()})
 	if err != nil {
 		return
@@ -76,10 +110,7 @@ func (h *Hub) Serve(c *gin.Context, tokens *TokenManager) {
 		fail(c, 401, "TOKEN_INVALID", "登录状态已失效")
 		return
 	}
-	upgrader := websocket.Upgrader{Subprotocols: []string{raw}, CheckOrigin: func(r *http.Request) bool {
-		origin := r.Header.Get("Origin")
-		return origin == "" || strings.Contains(origin, r.Host)
-	}}
+	upgrader := websocket.Upgrader{Subprotocols: []string{raw}, CheckOrigin: checkWebSocketOrigin}
 	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		return
@@ -95,6 +126,51 @@ func (h *Hub) Serve(c *gin.Context, tokens *TokenManager) {
 	h.mu.Unlock()
 	close(client.send)
 	_ = conn.Close()
+}
+
+func checkWebSocketOrigin(r *http.Request) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" || u.User != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return false
+	}
+	if r.TLS != nil && scheme != "https" {
+		return false
+	}
+	if u.Path != "" && u.Path != "/" {
+		return false
+	}
+	reqURL, err := url.Parse(scheme + "://" + r.Host)
+	if err != nil || reqURL.Host == "" || reqURL.Hostname() == "" {
+		return false
+	}
+	if !strings.EqualFold(u.Hostname(), reqURL.Hostname()) {
+		return false
+	}
+	originPort := u.Port()
+	if originPort == "" {
+		if scheme == "https" {
+			originPort = "443"
+		} else {
+			originPort = "80"
+		}
+	}
+	reqPort := reqURL.Port()
+	if reqPort == "" {
+		if r.TLS != nil || scheme == "https" {
+			reqPort = "443"
+		} else {
+			reqPort = "80"
+		}
+	}
+	return originPort == reqPort
 }
 
 func (c *wsClient) writeLoop() {

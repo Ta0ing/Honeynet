@@ -86,7 +86,7 @@ func sendEmail(ctx context.Context, channel store.AlertChannel, message Message)
 }
 
 func emailBody(from string, to []string, message Message) string {
-	subject := "[Honeynet][" + strings.ToUpper(message.Alert.Level) + "] " + message.Alert.Title
+	subject := "[" + message.systemName() + "][" + strings.ToUpper(message.Alert.Level) + "] " + message.Alert.Title
 	encodedSubject := "=?UTF-8?B?" + base64.StdEncoding.EncodeToString([]byte(subject)) + "?="
 	return strings.Join([]string{
 		"From: " + from,

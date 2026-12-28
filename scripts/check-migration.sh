@@ -50,9 +50,15 @@ SELECT IF(COUNT(*)=7 OR (@require_new=0 AND COUNT(*)=0),'OK','BLOCK'),'node_upgr
 SELECT IF(COUNT(*)=2 OR (@require_new=0 AND COUNT(*)=0),'OK','BLOCK'),'task_confirmation_columns',COUNT(*)
   FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='upgrade_tasks'
     AND column_name IN ('confirmed_pot_revision','confirmed_rule_digest');
+SELECT IF(COUNT(*)=2 OR (@require_new=0 AND COUNT(*)=0),'OK','BLOCK'),'canary_challenge_columns',COUNT(*)
+  FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='canary_breadcrumbs'
+    AND column_name IN ('mysql_native_hash','nt_hash');
 SELECT IF(@require_new=0 OR COUNT(*)=6,'OK','BLOCK'),'operations_tables',COUNT(*)
   FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE'
     AND table_name IN ('operation_followups','coverage_scopes','incidents','incident_alerts','asset_markers','asset_marker_hits');
+SELECT IF(@require_new=0 OR COUNT(*)=10,'OK','BLOCK'),'v033_new_tables',COUNT(*)
+  FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE'
+    AND table_name IN ('attack_episodes','attacker_dossiers','web_bundles','response_leases','action_proposals','delegation_tokens','server_instances','server_leases','server_command_outboxes','console_broadcast_logs');
 SELECT IF(COUNT(*)=1,'OK','BLOCK'),'sense_cidr_columns',COUNT(*)
   FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='node_sense_configs'
     AND column_name IN ('ignored_cidrs','ignored_c_id_rs');
@@ -98,8 +104,8 @@ SQL
     shift
     clickhouse-client "$@" --readonly=1 --max_execution_time=30 --multiquery --format TSV <<'SQL' | report
 SELECT 'INFO','clickhouse',version(),currentDatabase();
-SELECT if(uniqExact(version)=2,'OK','BLOCK'),'required_migrations',uniqExact(version)
-  FROM schema_migrations FINAL WHERE version IN (1,2);
+SELECT if(uniqExact(version)=3,'OK','BLOCK'),'required_migrations',uniqExact(version)
+  FROM schema_migrations FINAL WHERE version IN (1,2,3);
 SELECT if(count()=3,'OK','BLOCK'),'expected_engines',count() FROM system.tables
   WHERE database=currentDatabase() AND (name,engine) IN (
     ('schema_migrations','ReplacingMergeTree'),('security_events','ReplacingMergeTree'),
@@ -109,7 +115,9 @@ SELECT 'INFO','physical_rows_bytes',total_rows,total_bytes FROM system.tables
 SELECT event_id,node_id,pot_id,decoy_id,service,event_type,event_time,ingested_at,
   src_ip,src_port,dst_ip,dst_port,geo,asn,raw_packet,payload,tags,detections,
   agent_rule_revision,server_rule_revision,session_id,has_credential,credential_username,
-  credential_password,credential_auth_response,credential_mechanism,record_version
+  credential_password,credential_auth_response,credential_mechanism,record_version,
+  network_domain_id,ingress_mode,client_fp,stack_hint,canary_breadcrumb_id,
+  artifact_sha256,episode_id
   FROM security_events LIMIT 0;
 SELECT day,event_ids FROM security_events_daily_mv LIMIT 0;
 SQL

@@ -133,8 +133,8 @@ func (r *schemaRows) Close() error                     { return nil }
 func (r *schemaRows) Err() error                       { return r.rowsErr }
 
 func TestValidateSchemaSuccessUsesDatabaseVersion(t *testing.T) {
-	if got := len(requiredEventColumns); got != 27 {
-		t.Fatalf("required event column count = %d, want 27", got)
+	if got := len(requiredEventColumns); got != 34 {
+		t.Fatalf("required event column count = %d, want 34", got)
 	}
 	repository, err := New(validSchemaConn(), defaultTable)
 	if err != nil {
@@ -187,6 +187,31 @@ func TestValidateSchemaRejectsMissingColumn(t *testing.T) {
 	repository, _ := New(connection, defaultTable)
 	if err := repository.ValidateSchema(context.Background()); err == nil || !strings.Contains(err.Error(), `column "server_rule_revision" is missing`) {
 		t.Fatalf("missing-column error = %v", err)
+	}
+}
+
+func TestValidateSchemaRequiresV3CorrelationColumns(t *testing.T) {
+	if minimumSchemaVersion != 3 {
+		t.Fatalf("minimumSchemaVersion = %d, want 3", minimumSchemaVersion)
+	}
+	if requiredEventColumns["stack_hint"] != "String" {
+		t.Fatalf("stack_hint type = %q, want String", requiredEventColumns["stack_hint"])
+	}
+	for _, col := range []string{
+		"network_domain_id",
+		"ingress_mode",
+		"client_fp",
+		"stack_hint",
+		"canary_breadcrumb_id",
+		"artifact_sha256",
+		"episode_id",
+	} {
+		connection := validSchemaConn()
+		delete(connection.columns, col)
+		repository, _ := New(connection, defaultTable)
+		if err := repository.ValidateSchema(context.Background()); err == nil || !strings.Contains(err.Error(), `column "`+col+`" is missing`) {
+			t.Fatalf("missing v3 column %q error = %v", col, err)
+		}
 	}
 }
 

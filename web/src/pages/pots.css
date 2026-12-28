@@ -1,6 +1,29 @@
+.pots-kpi-strip {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.entity-cell {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
 .pot-editor .arco-modal-content {
   max-height: calc(100dvh - 148px);
   overflow-y: auto;
+  padding-bottom: 24px;
+}
+.pot-editor .arco-modal-footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--panel-bg);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.06);
+  z-index: 2;
+}
+:root[data-theme="dark"] .pot-editor .arco-modal-footer {
+  box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.28);
+}
+.pot-editor .arco-select-disabled .arco-select-view,
+.pot-editor .arco-select-disabled .arco-select-view-value {
+  color: var(--text-2);
 }
 .pot-editor .arco-form-item { min-width: 0; margin-bottom: 16px; }
 .pot-pair {
@@ -62,10 +85,10 @@
   gap: 6px;
 }
 .persona-card:hover {
-  border-color: #165dff;
+  border-color: var(--accent-text, #165dff);
 }
 .persona-card.is-selected {
-  border-color: #165dff;
+  border-color: var(--accent-text, #165dff);
   background: rgba(22, 93, 255, 0.045);
 }
 .persona-card-head {
@@ -159,6 +182,112 @@
 }
 @media (max-width: 680px) {
   .persona-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pot-scenario-list {
+  display: grid;
+  gap: 12px;
+}
+.pot-scenario-card {
+  overflow: hidden;
+}
+.pot-scenario-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--panel-muted);
+}
+.pot-scenario-toggle {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-1);
+  cursor: pointer;
+  text-align: left;
+}
+.pot-scenario-rows {
+  display: grid;
+}
+.pot-scenario-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.2fr) minmax(200px, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border-soft);
+}
+@media (max-width: 900px) {
+  .pot-scenario-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+}
+
+.scenario-drawer-intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.scenario-comp-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.scenario-comp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  background: var(--panel-muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.scenario-comp-pill b {
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.scenario-comp-pill code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--code-text);
+}
+
+.scenario-comp-pill small {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.scenario-switches {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.scenario-deploy-receipt {
+  display: grid;
+  gap: 8px;
+}
+
+@media (max-width: 680px) {
+  .scenario-switches {
     grid-template-columns: 1fr;
   }
 }

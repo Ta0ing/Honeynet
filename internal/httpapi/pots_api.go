@@ -3,10 +3,13 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/honeynet/honeynet/internal/agent/pots"
 	"github.com/honeynet/honeynet/internal/store"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
@@ -42,8 +45,11 @@ func (a *API) listPotServices(c *gin.Context) {
 	}
 	type serviceView struct {
 		store.PotService
-		Capability    string `json:"capability"`
-		SupportStatus string `json:"support_status"`
+		Capability         string                    `json:"capability"`
+		SupportStatus      string                    `json:"support_status"`
+		EnterprisePersona  bool                      `json:"enterprise_persona,omitempty"`
+		VulnerabilityNotes []string                  `json:"vulnerability_notes,omitempty"`
+		EnvSchema          []pots.EnterpriseEnvParam `json:"env_schema,omitempty"`
 	}
 	views := make([]serviceView, 0, len(items))
 	for _, item := range items {
@@ -59,7 +65,17 @@ func (a *API) listPotServices(c *gin.Context) {
 				status = "unsupported"
 			}
 		}
-		views = append(views, serviceView{PotService: item, Capability: "pot." + item.Code, SupportStatus: status})
+		v := serviceView{PotService: item, Capability: "pot." + item.Code, SupportStatus: status}
+		if meta, ok := pots.LookupEnterprisePersonaMeta(item.Code); ok {
+			v.EnterprisePersona = true
+			if notes := splitVulnerabilityNotes(meta.VulnerabilityNotes); len(notes) > 0 {
+				v.VulnerabilityNotes = notes
+			}
+			if len(meta.EnvSchema) > 0 {
+				v.EnvSchema = meta.EnvSchema
+			}
+		}
+		views = append(views, v)
 	}
 	var categories []string
 	categoryQuery := a.db.Model(&store.PotService{})
@@ -68,6 +84,17 @@ func (a *API) listPotServices(c *gin.Context) {
 	}
 	categoryQuery.Distinct().Order("category").Pluck("category", &categories)
 	ok(c, gin.H{"items": views, "total": total, "page": p, "page_size": s, "categories": categories})
+}
+
+func splitVulnerabilityNotes(raw string) []string {
+	parts := strings.Split(raw, ";")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func requireNodeServiceCapability(c *gin.Context, node store.Node, serviceCode string) bool {
@@ -121,6 +148,9 @@ func (a *API) listPots(c *gin.Context) {
 		fail(c, 503, "ASSET_UNAVAILABLE", "蜜罐列表暂不可用")
 		return
 	}
+	for i := range items {
+		items[i].Config = redactDecoyConfigJSON(items[i].Config)
+	}
 	ok(c, pageResult(items, total, p, s))
 }
 
@@ -134,6 +164,7 @@ func (a *API) getPot(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "QUERY_FAILED", "查询蜜罐失败")
 		return
 	}
+	item.Config = redactDecoyConfigJSON(item.Config)
 	ok(c, item)
 }
 
@@ -145,6 +176,36 @@ type potRequest struct {
 	Config        json.RawMessage `json:"config"`
 	TemplateID    string          `json:"template_id"`
 	DesiredStatus string          `json:"desired_status"`
+}
+
+func (a *API) builtinReservedPorts() map[int]struct{} {
+	ports := make(map[int]struct{}, 2)
+	for _, raw := range []string{a.cfg.Addr, a.cfg.AgentAddr} {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		_, portStr, err := net.SplitHostPort(raw)
+		if err != nil {
+			continue
+		}
+		p, err := strconv.Atoi(strings.TrimSpace(portStr))
+		if err == nil && p > 0 && p <= 65535 {
+			ports[p] = struct{}{}
+		}
+	}
+	return ports
+}
+
+func (a *API) rejectReservedBuiltinPort(c *gin.Context, nodeID string, port int) bool {
+	if nodeID != store.BuiltinNodeID {
+		return true
+	}
+	if _, reserved := a.builtinReservedPorts()[port]; reserved {
+		fail(c, http.StatusConflict, "PORT_RESERVED", "管理端内置节点禁止占用控制台或 Agent 网关监听端口")
+		return false
+	}
+	return true
 }
 
 func (a *API) createPot(c *gin.Context) {
@@ -177,16 +238,7 @@ func (a *API) createPot(c *gin.Context) {
 		fail(c, 400, "INVALID_PORT", "蜜罐端口必须在 1-65535 范围内")
 		return
 	}
-	var templateID *string
-	if svc.Code == "web-template" {
-		req.TemplateID = strings.TrimSpace(req.TemplateID)
-		if req.TemplateID == "" {
-			fail(c, 400, "TEMPLATE_REQUIRED", "自定义 Web 蜜罐必须选择模板")
-			return
-		}
-		templateID = &req.TemplateID
-	} else if strings.TrimSpace(req.TemplateID) != "" {
-		fail(c, 400, "TEMPLATE_NOT_SUPPORTED", "只有自定义 Web 蜜罐可以绑定模板")
+	if !a.rejectReservedBuiltinPort(c, req.NodeID, req.Port) {
 		return
 	}
 	normalizedConfig, valid := a.checkedPotConfig(c, node, svc.Code, req.Config)
@@ -194,6 +246,21 @@ func (a *API) createPot(c *gin.Context) {
 		return
 	}
 	req.Config = normalizedConfig
+	var templateID *string
+	if svc.Code == "web-template" {
+		req.TemplateID = strings.TrimSpace(req.TemplateID)
+		if req.TemplateID == "" {
+			if !potConfigHasWebBundle(req.Config) {
+				fail(c, 400, "TEMPLATE_REQUIRED", "自定义 Web 蜜罐必须选择模板或关联 Web 资产包")
+				return
+			}
+		} else {
+			templateID = &req.TemplateID
+		}
+	} else if strings.TrimSpace(req.TemplateID) != "" {
+		fail(c, 400, "TEMPLATE_NOT_SUPPORTED", "只有自定义 Web 蜜罐可以绑定模板")
+		return
+	}
 	desiredStatus := strings.ToLower(strings.TrimSpace(req.DesiredStatus))
 	if desiredStatus == "" {
 		desiredStatus = "stopped"
@@ -211,6 +278,7 @@ func (a *API) createPot(c *gin.Context) {
 	}
 	a.db.Preload("Node").Preload("Service").Preload("Template").First(&item, "id = ?", item.ID)
 	_ = a.agents.SendPotApply(item.NodeID)
+	item.Config = redactDecoyConfigJSON(item.Config)
 	created(c, item)
 }
 
@@ -244,11 +312,15 @@ func (a *API) updatePot(c *gin.Context) {
 			fail(c, 400, "INVALID_PORT", "蜜罐端口必须在 1-65535 范围内")
 			return
 		}
+		if !a.rejectReservedBuiltinPort(c, item.NodeID, *req.Port) {
+			return
+		}
 		updates["port"] = *req.Port
 	}
 	candidateCfg := item.Config
 	if len(req.Config) > 0 {
-		normalizedConfig, valid := a.checkedPotConfig(c, store.Node{Base: store.Base{ID: item.NodeID}}, item.ServiceCode, req.Config)
+		mergedConfig := restoreRedactedDecoySecrets(req.Config, item.Config)
+		normalizedConfig, valid := a.checkedPotConfig(c, store.Node{Base: store.Base{ID: item.NodeID}}, item.ServiceCode, mergedConfig)
 		if !valid {
 			return
 		}
@@ -262,11 +334,16 @@ func (a *API) updatePot(c *gin.Context) {
 		}
 		templateID := strings.TrimSpace(*req.TemplateID)
 		if templateID == "" {
-			fail(c, 400, "TEMPLATE_REQUIRED", "自定义 Web 蜜罐必须选择模板")
-			return
+			if !potConfigHasWebBundle(json.RawMessage(candidateCfg)) {
+				fail(c, 400, "TEMPLATE_REQUIRED", "自定义 Web 蜜罐必须选择模板或关联 Web 资产包")
+				return
+			}
+			req.TemplateID = nil
+			updates["template_id"] = nil
+		} else {
+			req.TemplateID = &templateID
+			updates["template_id"] = templateID
 		}
-		req.TemplateID = &templateID
-		updates["template_id"] = templateID
 	}
 	if len(updates) > 0 {
 		updates["actual_status"] = "pending"
@@ -288,7 +365,20 @@ func (a *API) updatePot(c *gin.Context) {
 		fail(c, 500, "QUERY_FAILED", "查询蜜罐失败")
 		return
 	}
+	item.Config = redactDecoyConfigJSON(item.Config)
 	ok(c, item)
+}
+
+func potConfigHasWebBundle(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var cfg map[string]any
+	if json.Unmarshal(raw, &cfg) != nil {
+		return false
+	}
+	sha, ok := cfg["web_bundle_sha256"].(string)
+	return ok && strings.TrimSpace(sha) != ""
 }
 
 func (a *API) deletePot(c *gin.Context) {
@@ -327,6 +417,9 @@ func (a *API) potAction(status string) gin.HandlerFunc {
 			if !requireNodeServiceCapability(c, node, item.ServiceCode) {
 				return
 			}
+			if !a.rejectReservedBuiltinPort(c, item.NodeID, item.Port) {
+				return
+			}
 			if !a.checkInteractionFeatures(c, node, item.ServiceCode, potProtocolTarget(item).Config) {
 				return
 			}
@@ -339,8 +432,9 @@ func (a *API) potAction(status string) gin.HandlerFunc {
 		}
 		item.DesiredStatus = status
 		item.ActualStatus = "pending"
-		a.hub.Broadcast("pot.desired", item)
 		_ = a.agents.SendPotApply(item.NodeID)
+		item.Config = redactDecoyConfigJSON(item.Config)
+		a.hub.Broadcast("pot.desired", item)
 		ok(c, item)
 	}
 }
