@@ -12,9 +12,9 @@ require (
 	github.com/gorilla/websocket v1.5.3
 	github.com/ipipdotnet/ipdb-go v1.3.3
 	github.com/klauspost/compress v1.20.2
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/image v0.45.0
-	golang.org/x/net v0.64.0
+	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
 	gopkg.in/yaml.v3 v3.0.1
 	gorm.io/datatypes v1.2.7
