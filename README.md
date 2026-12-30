@@ -4,7 +4,7 @@
 
 轻量主动欺骗防御与蜜网运营平台——纯 Go 单二进制、10 平台 Agent、125 项可运行蜜罐，集流量牵引、空闲 IP 重定向、四级收敛与取证报告于一体。
 
-[下载 v1.1.0](https://github.com/Ta0ing/Honeynet/releases/tag/v1.1.0) · [在线演示](#在线演示环境) · [核心能力](#核心能力) · [界面预览](#界面预览) · [文档中心](#文档中心) · [授权说明](#授权与安全反馈)
+[下载 v1.1.0](https://github.com/Ta0ing/Honeynet/releases/tag/v1.1.0) · [在线演示](#在线演示环境) · [核心能力](#核心能力) · [界面预览](#界面预览) · [文档中心](#文档中心) · [社区群](#社区交流) · [授权说明](#授权与安全反馈)
 
 > [PolyForm Noncommercial License 1.0.0](LICENSE) — **禁止未授权商用**（仅限授权网络防御评估与非商业用途）。
 
@@ -94,6 +94,14 @@
 
 - **非商业授权**：Honeynet 自有代码遵循 [PolyForm Noncommercial License 1.0.0](LICENSE)，**未经版权持有人（Ta0ing）书面授权，禁止任何形式的商业使用**；再分发须保留 `Required Notice: Copyright 2026 Ta0ing`，第三方组件与规则遵循 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 - **安全与反馈**：仅限在自有或明确授权的网络中运行；一般问题请提 [GitHub Issue](https://github.com/Ta0ing/Honeynet/issues)，潜在安全漏洞请按 [SECURITY.md](SECURITY.md) 私下报告。
+
+## 社区交流
+
+欢迎扫码加入 **Honeynet蜜网-主动防御社区1群**（微信群），交流部署实践、反馈问题与分享经验：
+
+<img src="docs/assets/wechat-community-group.jpg" alt="Honeynet蜜网-主动防御社区1群 微信二维码" width="220" />
+
+> 二维码有效期至 **2027 年 1 月 6 日**（7 天内有效）；若已过期，请通过 [GitHub Issue](https://github.com/Ta0ing/Honeynet/issues) 联系更新。
 
 ## 友情链接
 
